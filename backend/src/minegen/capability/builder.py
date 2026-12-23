@@ -36,6 +36,7 @@ from minegen.capability.models import (
 )
 from minegen.core.enums import Capability, EdgeType, NodeType
 from minegen.core.models import EDGE_TYPE_DEFAULT_CAPABILITIES, Scenario
+from minegen.network.flow import edge_disjoint_path_counts
 from minegen.network.geometry_refs import GeometryRefError, resolve_owning_centerline
 from minegen.network.node_ids import shaft_collar_id, shaft_station_shaft_id
 
@@ -198,16 +199,9 @@ def _egress_route_counts(
     cap.add_node(super_surface)
     for sid in surface_ids:
         cap.add_edge(super_surface, sid, capacity=len(edges) + 1)
-    out: dict[str, int] = {}
-    for n in nodes:
-        if n.surface:
-            continue
-        if not nx.has_path(cap, n.node_id, super_surface):
-            out[n.node_id] = 0
-            continue
-        flow, _ = nx.maximum_flow(cap, n.node_id, super_surface, capacity="capacity")
-        out[n.node_id] = int(flow)
-    return out
+    return edge_disjoint_path_counts(
+        cap, [n.node_id for n in nodes if not n.surface], super_surface
+    )
 
 
 # --------------------------------------------------------------------------- #

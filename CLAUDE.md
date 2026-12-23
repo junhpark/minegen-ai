@@ -3179,3 +3179,51 @@ code, the code and the rule win and the map is corrected.
          autostep, spawn (`bodySpawnChainageM`) and the chase occlusion
          resolution are untouched, and a view change never remounts the
          body.
+229. Generation fast paths give the SAME OUTPUT (hardening PR-9, Park: "프로그램이
+     무거워 보일 수 있는데, 최적화 … 작업을 수행하자"). The excavation meshes were
+     slow because numpy was called once per triangle and once per bisection
+     step with one or two points — call overhead, not arithmetic (measured,
+     one development-mesh build of the default mine under cProfile:
+     `TubeEnvelope.signed_distance` 585,070 calls = 50 % of the build,
+     `_accumulate_normal` 839,263 calls = 34 %). PR-9 removes overhead ONLY;
+     every emitted byte is unchanged (the three GLBs of the default mine
+     hash identically before and after, and their reports differ in
+     `generationSeconds` alone). The contract for any later change to
+     `design/profile.py::{row_norms, cross_rows, gravity_frames}`,
+     `design/tunnel_mesh.py::{_row_dots, _accumulate_normals}` and
+     `design/junctions.py::TubeEnvelope.signed_distance`:
+     (a) BIT-IDENTITY, not closeness. `tests/test_mesh_exactness.py` holds
+         the pre-change formulations verbatim as ORACLES and compares the
+         float64 bits. A change that moves one bit is a GEOMETRY change
+         (the GLB bytes are the artifact revision; the junction clip
+         compares signed distances with a tolerance surface) and needs its
+         own measurement and approval — it is never a "performance" change.
+     (b) Two forms that look equal are not. A row dot product goes through
+         the stacked `row @ column` product (`_row_dots`), which numpy
+         evaluates with the same dot kernel as the 1-D `dot` of the scalar
+         reference; `einsum("ij,ij->i")` and `(a * b).sum(axis=1)`
+         associate differently and differ in the last bit for about a
+         third of random rows (measured: 113,022 and 84,918 of 400,000).
+         `acos` stays `math.acos` on the reference's own clamp expression.
+     (c) Memory LAYOUT is part of the value. An array with equal values but
+         another layout (a column-permuted temporary) makes a later
+         `einsum` sum in another order (measured). `cross_rows` therefore
+         writes into a fresh C-contiguous array, as `np.cross` returns one.
+     (d) Accumulation ORDER is preserved: `_accumulate_normals` adds per
+         triangle, corners a → b → c, through the unbuffered `np.add.at`,
+         in the same batches the sweep used to loop over.
+     (e) No sampling parameter moved: `CLIP_BISECTION_ITERATIONS`,
+         `CLIP_CHORD_SAMPLES`, `CLIP_MAX_SUBDIVISION_DEPTH`, the merge
+         distance and every tolerance are untouched. The per-window chord
+         memo of `signed_distance` is a pure function of the ring centers
+         and the window and is not part of the envelope's identity.
+     (f) PATH COUNTS are a max-flow VALUE. The MineNetwork surface-path
+         redundancy (rule 70) and the capability graph's EMERGENCY_EGRESS
+         route count share `network/flow.py::edge_disjoint_path_counts`:
+         one residual network per build, reused, value only, augmenting
+         paths. The value of a maximum flow is unique, so this is a cost
+         choice and never a result choice; `tests/test_network_flow.py`
+         compares it on every node with the pre-change call (one full
+         `nx.maximum_flow` per node — 483 of them were all of the network
+         stage and all of the capability stage of the default mine:
+         6.7 s → 0.2 s and 5.5 s → 0.2 s, `network.json` byte-identical).

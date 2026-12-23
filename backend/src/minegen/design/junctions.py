@@ -105,6 +105,7 @@ from minegen.design.profile import (
     boundary_points,
     floor_edge_index,
     gravity_frames,
+    row_norms,
     wall_edge_indices,
 )
 from minegen.network.node_ids import (
@@ -341,6 +342,12 @@ class TubeEnvelope:
     #: and ``with_end_planes``); the default declares neither, the
     #: +inf-beyond-the-span semantics every measurement instrument uses
     end_planes: tuple[bool, bool] = (False, False)
+    #: memo of ``signed_distance``: per ring window, its interval starts,
+    #: chords and squared chord lengths. A pure function of ``centers`` and the
+    #: window; never part of the envelope's identity (a ``replace`` starts empty)
+    _window_chords: dict[tuple[int, int], tuple[FloatArray, FloatArray, FloatArray]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     @classmethod
     def build(cls, centers: FloatArray, tangents: FloatArray, shape: ProfileShape) -> TubeEnvelope:
@@ -413,17 +420,24 @@ class TubeEnvelope:
         n = int(points.shape[0])
         if hi - lo < 2 or n == 0:
             return np.full(n, np.inf)
-        a = self.centers[lo : hi - 1]  # (M, 3) interval starts
-        b = self.centers[lo + 1 : hi]  # (M, 3) interval ends
-        ab = b - a
-        ab_len2 = np.maximum(np.einsum("ij,ij->i", ab, ab), 1e-18)
+        # the interval chords of a window depend on the window alone, and the
+        # junction bisection asks for the same window forty times per crossing
+        chords = self._window_chords.get((lo, hi))
+        if chords is None:
+            a = self.centers[lo : hi - 1]  # (M, 3) interval starts
+            b = self.centers[lo + 1 : hi]  # (M, 3) interval ends
+            ab = b - a
+            chords = (a, ab, np.maximum(np.einsum("ij,ij->i", ab, ab), 1e-18))
+            self._window_chords[(lo, hi)] = chords
+        a, ab, ab_len2 = chords
         # projection parameter of every point on every interval chord
-        ap = points[:, None, :] - a[None, :, :]  # (N, M, 3)
+        pn = points[:, None, :]
+        ap = pn - a[None, :, :]  # (N, M, 3)
         t = np.einsum("nmj,mj->nm", ap, ab) / ab_len2[None, :]
-        t_clamped = np.clip(t, 0.0, 1.0)
+        t_clamped = t.clip(0.0, 1.0)
         foot = a[None, :, :] + t_clamped[:, :, None] * ab[None, :, :]
-        dist2 = np.einsum("nmj,nmj->nm", points[:, None, :] - foot, points[:, None, :] - foot)
-        m = np.argmin(dist2, axis=1)  # nearest interval per point
+        dist2 = np.einsum("nmj,nmj->nm", pn - foot, pn - foot)
+        m = dist2.argmin(axis=1)  # nearest interval per point
         rows = np.arange(n)
         tt = t[rows, m]
         last = a.shape[0] - 1
@@ -433,18 +447,25 @@ class TubeEnvelope:
         # unjudged and reported outside
         cap_start = bool(self.end_planes[0]) and lo == 0
         cap_end = bool(self.end_planes[1]) and hi == int(self.centers.shape[0])
-        beyond = ((m == 0) & (tt < 0.0) & (not cap_start)) | (
-            (m == last) & (tt > 1.0) & (not cap_end)
-        )
-        tt = np.clip(tt, 0.0, 1.0)
+        beyond: BoolArray | None = None
+        if not cap_start:
+            at_start = m == 0
+            if bool(at_start.any()):
+                beyond = at_start & (tt < 0.0)
+        if not cap_end:
+            at_end = m == last
+            if bool(at_end.any()):
+                past_end = at_end & (tt > 1.0)
+                beyond = past_end if beyond is None else beyond | past_end
+        tt = tt.clip(0.0, 1.0)
         center = a[m] + tt[:, None] * ab[m]
         tan = self.tangents[lo + m] * (1.0 - tt)[:, None] + self.tangents[lo + m + 1] * tt[:, None]
-        tan = tan / np.maximum(np.linalg.norm(tan, axis=1, keepdims=True), 1e-12)
+        tan = tan / np.maximum(row_norms(tan), 1e-12)
         right, up = gravity_frames(tan)
         rel = points - center
-        x = np.einsum("ij,ij->i", rel, right)
-        y = np.einsum("ij,ij->i", rel, up)
-        local = np.stack([x, y], axis=1)  # (N, 2)
+        local = np.empty((n, 2), dtype=np.float64)  # (N, 2)
+        local[:, 0] = np.einsum("ij,ij->i", rel, right)
+        local[:, 1] = np.einsum("ij,ij->i", rel, up)
         # convex polygon: signed distance = max over edges of the half-plane
         # distance (exact outside near an edge, exact inside everywhere)
         d = local @ self.edge_normals.T - self.edge_offsets[None, :]  # (N, K)
@@ -456,7 +477,8 @@ class TubeEnvelope:
             sd = np.maximum(sd, -np.einsum("ij,j->i", points - self.centers[0], self.tangents[0]))
         if cap_end:
             sd = np.maximum(sd, np.einsum("ij,j->i", points - self.centers[-1], self.tangents[-1]))
-        sd[beyond] = np.inf
+        if beyond is not None:
+            sd[beyond] = np.inf
         return sd
 
 
@@ -619,9 +641,10 @@ def _boundary_crossings(
     m = int(p_in.shape[0])
     lo = np.zeros(m)
     hi = np.ones(m)
+    span = p_out - p_in
     for _ in range(CLIP_BISECTION_ITERATIONS):
         mid = 0.5 * (lo + hi)
-        pts = p_in + mid[:, None] * (p_out - p_in)
+        pts = p_in + mid[:, None] * span
         inside = other.signed_distance(pts, window) <= lvl
         lo = np.where(inside, mid, lo)
         hi = np.where(inside, hi, mid)
@@ -631,7 +654,7 @@ def _boundary_crossings(
     # then sits on the outside side of the terminal plane, so a chord between
     # two such crossings never samples the inside value of the plane itself
     t = hi
-    return p_in + t[:, None] * (p_out - p_in), t
+    return p_in + t[:, None] * span, t
 
 
 def _dedupe_loop(
