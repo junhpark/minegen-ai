@@ -13,7 +13,7 @@ import { resolveSelectedObject } from '@/walkthrough/selectionResolver'
 import { temporalSessionIdentity } from '@/walkthrough/temporalPlan'
 import { WalkthroughInspector } from '@/walkthrough/WalkthroughInspector'
 import { WalkthroughHUD } from '@/walkthrough/WalkthroughHUD'
-import { WalkthroughRuntime } from '@/walkthrough/WalkthroughRuntime'
+import { preloadWalkthroughRuntime, WalkthroughRuntime } from '@/walkthrough/lazyRuntime'
 import { API_BASE_URL } from '@/api/client'
 import { WALKTHROUGH_DPR } from '@/walkthrough/config'
 import { MinimapOverlay } from '@/walkthrough/MinimapOverlay'
@@ -155,6 +155,13 @@ export function MineCanvas() {
     readiness === 'READY' &&
     scene?.tunnelMesh?.meshUrl &&
     scene.smoothedDecline
+  // hardening PR-10: the Walk runtime (the physics engine) is a separate
+  // chunk; it is fetched as soon as the mine can be walked, so entering Walk
+  // does not wait for it
+  const walkAvailable = walkthroughReadiness(scene) === 'READY'
+  useEffect(() => {
+    if (walkAvailable) preloadWalkthroughRuntime()
+  }, [walkAvailable])
 
   return (
     <MineViewportShell

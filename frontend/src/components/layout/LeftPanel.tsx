@@ -1,5 +1,4 @@
-import { useCallback, useEffect } from 'react'
-import { AnalysisWorkspace } from '@/components/layout/AnalysisWorkspace'
+import { lazy, Suspense, useCallback, useEffect } from 'react'
 import { DemoPanel } from '@/components/layout/DemoPanel'
 import { DesignWorkspace } from '@/components/layout/DesignWorkspace'
 import { ResetFromHere } from '@/components/layout/ResetFromHere'
@@ -12,6 +11,13 @@ import { SetupPanel } from '@/components/panels/ScenarioPanel'
 import { useScenarioStore } from '@/stores/scenarioStore'
 import { useViewerStore } from '@/stores/viewerStore'
 import { tr } from '@/i18n/t'
+
+/** Hardening PR-10: the Analysis workspace is shown only in the Analysis step
+ * and is one of the two static routes to the charting library (the other is
+ * the 4D results card), so it loads when the step is first opened. */
+const AnalysisWorkspace = lazy(() =>
+  import('@/components/layout/AnalysisWorkspace').then((m) => ({ default: m.AnalysisWorkspace })),
+)
 
 /**
  * Hardening H1 §4.2 — the CONTROLS column: the current stage's parameters
@@ -106,7 +112,9 @@ export function AnalysisCenter({ split = false }: { split?: boolean }) {
       <div
         className={`mx-auto border-x border-rock-700 bg-rock-800 ${split ? '' : 'max-w-[1180px]'}`}
       >
-        <AnalysisWorkspace />
+        <Suspense fallback={null}>
+          <AnalysisWorkspace />
+        </Suspense>
       </div>
     </div>
   )

@@ -3227,3 +3227,47 @@ code, the code and the rule win and the map is corrected.
          `nx.maximum_flow` per node — 483 of them were all of the network
          stage and all of the capability stage of the default mine:
          6.7 s → 0.2 s and 5.5 s → 0.2 s, `network.json` byte-identical).
+230. Entry chunk and collider transport (hardening PR-10, the same request as
+     rule 229). Two loading contracts of the frontend; nothing a user sees or
+     reads changes, and no engineering number is computed in the browser.
+     (a) ENTRY CHUNK. The physics engine (`@react-three/rapier` →
+         `@dimforge/rapier3d-compat`, WASM inlined as base64) and the
+         charting library (`recharts`) load with the view that needs them,
+         through exactly three dynamic imports: `walkthrough/lazyRuntime.ts`
+         (the Walk runtime: prefetched once the mine is walkable and then
+         mounted DIRECTLY, through the lazy boundary only while the chunk is
+         still on its way; a chunk that cannot be fetched leaves Walk
+         through `onGeometryError`),
+         `LeftPanel.tsx::AnalysisCenter` (the Analysis workspace) and
+         `RightPanel.tsx` (the 4D results card). Measured: the app chunk
+         3,159,454 → 385,201 bytes (gzip 1,101,333 → 119,079); JavaScript
+         fetched before the shell is usable 4,468,035 → 1,693,788 bytes.
+         The canvas gets NO new `Suspense` boundary: a suspension of the
+         runtime is handled by the canvas root exactly as the physics
+         world's own always was. Measured on the way: a boundary of its own
+         kept the scene rendering while the runtime loaded, and a lazy
+         component suspends once even when its module is loaded — each made
+         entering Walk about a second slower than the static import.
+         `src/entryChunk.test.ts` walks the static import graph from
+         `main.tsx` and fails, naming the path, if either package becomes
+         statically reachable again. A dynamic import is a boundary only
+         while nothing else imports the same module statically.
+     (b) COLLIDER TRANSPORT. The runtime geometry keeps ONE transformed
+         vertex buffer per GLB and every collider unit addresses it through
+         its own index window (rules 100 / 104 — unchanged, still pinned by
+         the builder tests). What a unit hands to the physics engine and to
+         the interaction raycaster is its TRANSPORT form
+         (`walkthrough/colliderTransport.ts::compactColliderUnits`): the
+         vertices its own triangles reference, in first-use order, indices
+         re-pointed — the same triangles, order, winding and float32 bits.
+         The physics binding copies the whole vertex array per collider, so
+         on the shared buffer a TIMELINE_SNAPSHOT walk (one collider per
+         active piece) copied the whole development mesh several hundred
+         times. Measured on the default mine, Walk entered from 4D at day
+         1132.3 of 1133 (two alternating runs each): ready in 23.5 / 21.1 s
+         with the JS heap at 3,697 / 3,683 MB before; 3.5 / 2.8 s and
+         122 / 117 MB after. Walk entered from 3D: 3.3 / 2.1 s → 2.0 / 1.4 s.
+         Six seconds of the same input walk 10 → 35–36 m on both builds (the
+         last metre follows frame timing). The ramp units are compacted once
+         per geometry, BEFORE the active filter, so toggling a segment never
+         hands a remaining collider new arrays (rule 104).

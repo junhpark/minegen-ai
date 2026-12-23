@@ -1,12 +1,18 @@
-import { useCallback } from 'react'
+import { lazy, Suspense, useCallback } from 'react'
 import { SceneMigrationNotice } from '@/components/layout/SceneMigrationNotice'
 import { useShellStore } from '@/components/layout/shellStore'
 import { stepOf, stepSpec } from '@/components/layout/workflow'
 import { InspectorPanel } from '@/components/panels/InspectorPanel'
 import { ViewPanel } from '@/components/panels/ViewPanel'
-import { FourDResults } from '@/components/timeline/FourDResults'
 import { useViewerStore } from '@/stores/viewerStore'
 import { tr } from '@/i18n/t'
+
+/** Hardening PR-10: the 4D results card (charts) loads when the 4D view is
+ * first opened — with the Analysis workspace it is the only static route to
+ * the charting library. */
+const FourDResults = lazy(() =>
+  import('@/components/timeline/FourDResults').then((m) => ({ default: m.FourDResults })),
+)
 
 /**
  * Hardening H1 §4.2 — the STATUS & RESULTS column (the current step's stage
@@ -40,7 +46,11 @@ export function RightPanel({ visible = true }: { visible?: boolean }) {
       <SceneMigrationNotice />
       <div ref={host} data-testid="results-host" />
       {/* hardening PR-2 H3 §7: the 4D view's quantitative results (backend time series) */}
-      {fourD ? <FourDResults /> : null}
+      {fourD ? (
+        <Suspense fallback={null}>
+          <FourDResults />
+        </Suspense>
+      ) : null}
       <ViewPanel />
       <InspectorPanel />
     </aside>
