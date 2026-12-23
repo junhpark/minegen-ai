@@ -88,7 +88,7 @@ function DevelopmentRuntime(props: WalkthroughRuntimeProps & { developmentMeshUr
   return <WalkthroughRuntimeCore {...props} developmentGeometry={developmentGeometry} />
 }
 
-interface WalkthroughRuntimeProps {
+export interface WalkthroughRuntimeProps {
   meshUrl: string
   /** Phase 20D.2: STATIC_FINAL development GLB (null = ramp-only walkthrough) */
   developmentMeshUrl: string | null
