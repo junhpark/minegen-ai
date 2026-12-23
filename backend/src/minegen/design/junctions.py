@@ -448,7 +448,7 @@ class TubeEnvelope:
         # convex polygon: signed distance = max over edges of the half-plane
         # distance (exact outside near an edge, exact inside everywhere)
         d = local @ self.edge_normals.T - self.edge_offsets[None, :]  # (N, K)
-        sd = d.max(axis=1)
+        sd: FloatArray = d.max(axis=1)
         # a capped end plane is one more half-plane of the convex solid: the
         # signed distance to the plane (outward normal = −tangent at the
         # start, +tangent at the end) joins the max — continuous, 0 on it

@@ -656,3 +656,22 @@ Park(PR-4 리뷰, 같은 메시지): "트럭의 경우 앞을 너무 가려서 �
 | 게이트 | frontend 5종 · FAST · FULL — 수치는 규칙 126 보고에 |
 | 브라우저 수락 | 추적 고스트 / 운전석 / 1인칭 사람 / 드론 스크린샷 — 경로는 보고에. 같은 투어가 PR-5 라운드 2 회귀(§16.4)를 잡았고, 수정 뒤 "광산 생성"부터 굴착 메시 준비까지 212 s(개발 메시 PR-4 93 s → PR-5 158 s, 같은 상자·같은 아티팩트, 동시 FULL 부하 하 측정) |
 | 남은 것 | 캡 내부(계기판·필러)는 모델링하지 않음(규칙 15: 자산 없음); 고스트는 X-ray 식(겹치는 부품이 혼합) · 불투명도 상수; 운전석 시점의 미러·후방 카메라 없음 |
+
+## 18. PR-8 — 의존성 드리프트: mypy 2.5 (hardening-8-mypy-2.5-typing, base main `362b0ec`)
+
+PR #59 머지 뒤 main `362b0ec`의 FULL backend가 실패했다(2026-12-22 23:23 → 2026-12-23 00:09 UTC). 테스트는 2001 passed / 0 failed 그대로였고 mypy 게이트 하나만 실패했다 — PR #59가 건드리지 않은 파일에서.
+
+### 18.1 측정
+
+| 항목 | 값 |
+|---|---|
+| 실패 | `src/minegen/design/junctions.py:460: error: Returning Any from function declared to return "ndarray[tuple[Any, ...], dtype[float64]]"  [no-any-return]` → `FULL: FAIL … GATE_FAILED:mypy` |
+| 같은 트리의 이전 결과 | PR head `0ed4267`(머지 커밋과 트리 동일) FULL backend PASS, 2026-10-21 |
+| 두 CI 실행의 설치 버전 차이 | mypy 2.4.0 → 2.5.0 · numpy 2.5.4 → 2.5.5 · types-networkx 3.6.1.20261021 → 3.7.0.20261221 · ruff 0.17.1 → 0.17.8 · pytest 9.1.1 → 9.2.0 외(총 30개 패키지) |
+| 로컬 재현 | mypy 2.4.1 + numpy 2.5.5 + types-networkx 3.7.0.20261221 → `Success: no issues found in 205 source files`; mypy만 2.5.0으로 올리면 같은 오류 1건. 원인은 mypy 2.5.0(이 버전에서 `d`, `d.max(axis=1)`, `sd`가 모두 `Any`로 드러난다) |
+
+### 18.2 구현 · 결과
+
+`sd: FloatArray = d.max(axis=1)` — 선언 한 줄, 런타임 변화 없음. mypy 2.4.1 · 2.5.0 모두 `Success: no issues found in 205 source files`.
+
+남은 것(결정 사항): dev 의존성은 하한만 있다(`mypy>=1.10`, `ruff>=0.5`, `numpy>=1.26`, `types-networkx` 무제한). 코드가 그대로여도 새 릴리스가 나오면 main이 다시 실패할 수 있고, 이번이 그 사례다. 제약 파일로 고정할지는 하지 않고 남긴다.
