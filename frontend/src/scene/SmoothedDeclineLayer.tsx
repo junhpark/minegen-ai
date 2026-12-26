@@ -1,4 +1,4 @@
-import { Text } from '@react-three/drei'
+import { MineLabel3D } from './labels/MineLabel3D'
 import { useMemo } from 'react'
 import { mineToThree, positionsToThree } from '@/geometry/coordinateTransform'
 import type { SmoothedDeclinePayload } from '@/types/scene'
@@ -54,7 +54,7 @@ export function SmoothedDeclineLayer({ smoothed }: { smoothed: SmoothedDeclinePa
             <lineBasicMaterial color={s.color} />
           </line>
           {s.labelled ? (
-            <Text
+            <MineLabel3D
               position={mineToThree(s.end[0], s.end[1], s.end[2] + s.labelOffset)}
               fontSize={7}
               color={s.color}
@@ -62,7 +62,7 @@ export function SmoothedDeclineLayer({ smoothed }: { smoothed: SmoothedDeclinePa
               anchorY="bottom"
             >
               {s.label}
-            </Text>
+            </MineLabel3D>
           ) : null}
         </group>
       ))}

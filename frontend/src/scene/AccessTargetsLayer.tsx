@@ -1,4 +1,4 @@
-import { Text } from '@react-three/drei'
+import { MineLabel3D } from './labels/MineLabel3D'
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { mineToThree } from '@/geometry/coordinateTransform'
@@ -82,7 +82,7 @@ export function AccessTargetsLayer({ targets }: { targets: AccessTargetsPayload 
               opacity={0.7}
             />
           </line>
-          <Text
+          <MineLabel3D
             position={[l.labelPos[0] + 12, l.labelPos[1] + 4, l.labelPos[2]]}
             fontSize={7}
             color={l.nValid > 0 ? '#f0b84a' : '#d9655a'}
@@ -90,7 +90,7 @@ export function AccessTargetsLayer({ targets }: { targets: AccessTargetsPayload 
             anchorY="middle"
           >
             {`${l.id}  ${l.elevation.toFixed(0)} m`}
-          </Text>
+          </MineLabel3D>
         </group>
       ))}
 
@@ -98,7 +98,7 @@ export function AccessTargetsLayer({ targets }: { targets: AccessTargetsPayload 
         <coneGeometry args={[6, 14, 4]} />
         <meshStandardMaterial color="#e4dfd3" emissive="#e4dfd3" emissiveIntensity={0.3} />
       </mesh>
-      <Text
+      <MineLabel3D
         position={mineToThree(targets.portal[0], targets.portal[1], targets.portal[2] + 22)}
         fontSize={9}
         color="#e4dfd3"
@@ -106,7 +106,7 @@ export function AccessTargetsLayer({ targets }: { targets: AccessTargetsPayload 
         anchorY="middle"
       >
         {targets.portalGenerated ? 'PORTAL (auto)' : 'PORTAL'}
-      </Text>
+      </MineLabel3D>
     </group>
   )
 }

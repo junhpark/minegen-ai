@@ -1,6 +1,7 @@
 import { Suspense, useCallback, useState } from 'react'
 import { API_BASE_URL } from '@/api/client'
-import { Grid, Text } from '@react-three/drei'
+import { Grid } from '@react-three/drei'
+import { MineLabel3D } from './labels/MineLabel3D'
 import { mineToThree } from '@/geometry/coordinateTransform'
 import { useScenarioStore } from '@/stores/scenarioStore'
 import { useSliceStore } from '@/stores/sliceStore'
@@ -338,9 +339,15 @@ function AxisTriad({ origin, length }: AxisTriadProps) {
               </bufferGeometry>
               <lineBasicMaterial color={a.color} />
             </line>
-            <Text position={e} fontSize={18} color={a.color} anchorX="center" anchorY="middle">
+            <MineLabel3D
+              position={e}
+              fontSize={18}
+              color={a.color}
+              anchorX="center"
+              anchorY="middle"
+            >
               {a.label}
-            </Text>
+            </MineLabel3D>
           </group>
         )
       })}

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { useLabelForms } from '@/scene/labels/labelFont'
 import { WALKTHROUGH_LOCK_SURFACE_ID } from '@/walkthrough/lockSurface'
 
 /**
@@ -20,8 +21,17 @@ export function MineViewportShell({
   /** ordinary interactive UI outside the camera surface */
   overlayContent?: ReactNode
 }) {
+  // hardening M2: how the scene's 3D labels are drawn right now — typeset from
+  // the application's label font, or by the local stand-in (font on its way,
+  // refused or unreadable; a string the font does not cover)
+  const labels = useLabelForms()
   return (
-    <div className="relative h-full w-full bg-rock-950">
+    <div
+      className="relative h-full w-full bg-rock-950"
+      data-testid="mine-viewport"
+      data-labels-typeset={labels.typeset}
+      data-labels-standin={labels.standIn}
+    >
       <div id={WALKTHROUGH_LOCK_SURFACE_ID} className="absolute inset-0">
         {lockSurfaceContent}
       </div>

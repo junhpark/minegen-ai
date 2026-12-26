@@ -1,4 +1,4 @@
-import { Text } from '@react-three/drei'
+import { MineLabel3D } from './labels/MineLabel3D'
 import { useMemo } from 'react'
 import { mineToThree, positionsToThree } from '@/geometry/coordinateTransform'
 import type { LevelAccessesPayload } from '@/types/scene'
@@ -54,7 +54,7 @@ export function LevelAccessLayer({ accesses }: { accesses: LevelAccessesPayload 
                 <boxGeometry args={[3.5, 3.5, 3.5]} />
                 <meshBasicMaterial color={it.ok ? ENTRY_COLOR : FAILED_COLOR} />
               </mesh>
-              <Text
+              <MineLabel3D
                 position={mineToThree(it.entry[0], it.entry[1], it.entry[2] + 7)}
                 fontSize={6}
                 color={it.ok ? ENTRY_COLOR : FAILED_COLOR}
@@ -62,7 +62,7 @@ export function LevelAccessLayer({ accesses }: { accesses: LevelAccessesPayload 
                 anchorY="bottom"
               >
                 {it.label}
-              </Text>
+              </MineLabel3D>
             </>
           ) : null}
         </group>
