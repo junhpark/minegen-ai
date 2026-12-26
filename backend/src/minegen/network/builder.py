@@ -46,6 +46,7 @@ from minegen.core.artifacts import (
 )
 from minegen.core.models import Scenario
 from minegen.design.profile import build_profile
+from minegen.network.flow import edge_disjoint_path_counts
 from minegen.network.models import (
     CrossSection,
     EdgeType,
@@ -146,14 +147,7 @@ def _surface_path_counts(
     cap.add_node(super_surface)
     for pid in portal_ids:
         cap.add_edge(super_surface, pid, capacity=len(graph.edges()) + 1)
-    out: dict[str, int] = {}
-    for node in targets:
-        if not nx.has_path(cap, node, super_surface):
-            out[node] = 0
-            continue
-        flow, _ = nx.maximum_flow(cap, node, super_surface, capacity="capacity")
-        out[node] = int(flow)
-    return out
+    return edge_disjoint_path_counts(cap, targets, super_surface)
 
 
 class MineNetworkBuilder:

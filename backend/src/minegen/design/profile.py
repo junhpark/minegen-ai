@@ -171,6 +171,37 @@ def profile_envelope_reach(ramp: RampConstraints, profile: TunnelProfile) -> flo
     return float(np.linalg.norm(shape.points, axis=1).max())
 
 
+def row_norms(rows: FloatArray) -> FloatArray:
+    """Euclidean norm of every row of an (N, 3) float64 array, shape (N, 1) —
+    the SAME expression ``np.linalg.norm(rows, axis=1, keepdims=True)``
+    evaluates internally (``sqrt(add.reduce(x * x, axis))``), so the result is
+    bit-identical; only the per-call argument handling of ``linalg.norm`` is
+    skipped. That handling dominates when N is 1–4, which is what the junction
+    bisection asks for several hundred thousand times per mine."""
+    out: FloatArray = np.sqrt(np.add.reduce(rows * rows, axis=1, keepdims=True))
+    return out
+
+
+#: column orders of the cross product: (a_y b_z − a_z b_y, a_z b_x − a_x b_z, a_x b_y − a_y b_x)
+_YZX = np.array([1, 2, 0], dtype=np.intp)
+_ZXY = np.array([2, 0, 1], dtype=np.intp)
+
+
+def cross_rows(a: FloatArray, b: FloatArray) -> FloatArray:
+    """Row-wise cross product of two (N, 3) float64 arrays — the SAME three
+    multiply-then-subtract expressions ``np.cross`` evaluates for 3-vectors
+    (no fused multiply-add on either path), so the result is bit-identical;
+    ``np.cross`` spends most of a small call re-ordering axes. The result is
+    written into a fresh C-contiguous array, as ``np.cross`` returns one: a
+    column-permuted temporary is laid out differently in memory, and a later
+    ``einsum`` over it then sums in another order (measured: equal values in,
+    different last bits out)."""
+    out = np.empty((a.shape[0], 3), dtype=np.float64)
+    np.multiply(a[:, _YZX], b[:, _ZXY], out=out)
+    out -= a[:, _ZXY] * b[:, _YZX]
+    return out
+
+
 def gravity_frames(tangents: FloatArray) -> tuple[FloatArray, FloatArray]:
     """Vectorized rule-26 gravity-aligned frame for N unit tangents:
     ``up = normalize(Z − (Z·t)t)``, ``right = t × up`` — row-for-row equal to
@@ -179,9 +210,8 @@ def gravity_frames(tangents: FloatArray) -> tuple[FloatArray, FloatArray]:
     t = np.asarray(tangents, dtype=np.float64)
     up = -t[:, 2:3] * t
     up[:, 2] += 1.0
-    up = up / np.linalg.norm(up, axis=1, keepdims=True)
-    right = np.cross(t, up)
-    return right, up
+    up = up / row_norms(up)
+    return cross_rows(t, up), up
 
 
 def boundary_points(centers: FloatArray, tangents: FloatArray, shape: ProfileShape) -> FloatArray:

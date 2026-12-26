@@ -18,7 +18,7 @@ geometry is never persisted silently.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any, Literal
@@ -40,6 +40,7 @@ from minegen.design.profile import (
     ProfileShape,
     boundary_points,
     build_profile,
+    cross_rows,
 )
 
 FloatArray = npt.NDArray[np.float64]
@@ -703,10 +704,8 @@ def build_render_mesh(
                 continue
             seg_tris[seg].extend(quad)
             interval_counts[i] += 6
-    for t in all_tris:
-        _accumulate_normal(positions, normals, t)
-    for t in replacement_tris:
-        _accumulate_normal(positions, normals, t)
+    _accumulate_normals(positions, normals, all_tris)
+    _accumulate_normals(positions, normals, replacement_tris)
 
     # caps: own flat-shaded vertices (removable primitives, rule 66)
     cap_prims: list[RenderPrimitive] = []
@@ -773,11 +772,10 @@ def build_render_mesh(
         # omitted fan triangle still shapes its neighbours, exactly as an
         # omitted tube quad does — and the new clip vertices from their own
         # replacement fans (a flat cap: one normal either way)
-        for tri_c in full_c:
-            _accumulate_normal(positions, normals, tri_c)
-        for tri_c in tris_c:
-            if tri_c[0] >= base + k + 1:
-                _accumulate_normal(positions, normals, tri_c)
+        _accumulate_normals(positions, normals, full_c)
+        _accumulate_normals(
+            positions, normals, [tri_c for tri_c in tris_c if tri_c[0] >= base + k + 1]
+        )
         cap_extras: dict[str, Any] = {"role": cap_name}
         if wanted:
             cap_omitted += omit_n
@@ -903,6 +901,9 @@ def build_render_mesh(
 def _accumulate_normal(
     positions: FloatArray, normals: FloatArray, tri: tuple[int, int, int]
 ) -> None:
+    """Angle-weighted geometric normal of ONE triangle added to its three
+    render vertices. The REFERENCE definition: ``_accumulate_normals`` is the
+    batch form the sweep calls and is tested bit-for-bit against this."""
     a, b, c = tri
     va, vb, vc = positions[a], positions[b], positions[c]
     n = np.cross(vb - va, vc - va)
@@ -916,6 +917,57 @@ def _accumulate_normal(
         denom = float(np.linalg.norm(e1) * np.linalg.norm(e2))
         angle = math.acos(max(-1.0, min(1.0, float(np.dot(e1, e2)) / max(denom, 1e-12))))
         normals[idx] += n * angle
+
+
+def _row_dots(a: FloatArray, b: FloatArray) -> FloatArray:
+    """Row-wise dot of two C-contiguous (M, 3) float64 arrays as the stacked
+    ``row @ column`` product. numpy evaluates each stacked product with the
+    SAME dot kernel the 1-D ``np.dot(e1, e2)`` and ``np.linalg.norm(n)``
+    (= ``sqrt(n.dot(n))``) of the scalar reference use, so every value is
+    bit-identical. ``einsum("ij,ij->i")`` and ``(a * b).sum(axis=1)`` are NOT:
+    they associate the three products differently and differ in the last bit
+    for a third of random rows (measured), which would change emitted
+    normals."""
+    a = np.ascontiguousarray(a, dtype=np.float64)
+    b = np.ascontiguousarray(b, dtype=np.float64)
+    out: FloatArray = np.matmul(a[:, None, :], b[:, :, None])[:, 0, 0]
+    return out
+
+
+def _accumulate_normals(
+    positions: FloatArray, normals: FloatArray, tris: Sequence[tuple[int, int, int]]
+) -> None:
+    """``_accumulate_normal`` for a whole list of triangles: the same values
+    accumulated in the same order (triangle by triangle, corners a, b, c), so
+    ``normals`` ends bit-identical to the one-at-a-time loop. Per-triangle
+    arithmetic is elementwise (IEEE-exact in any batch size), the dot products
+    go through ``_row_dots``, ``acos`` stays ``math.acos`` on the reference's
+    own clamp expression, and ``np.add.at`` adds unbuffered in index order.
+    The default mine emits ~840,000 triangles; one numpy round trip per
+    triangle was a third of the development-mesh build."""
+    if len(tris) == 0:
+        return
+    t = np.asarray(tris, dtype=np.intp).reshape(-1, 3)
+    va, vb, vc = positions[t[:, 0]], positions[t[:, 1]], positions[t[:, 2]]
+    n = cross_rows(vb - va, vc - va)
+    norm = np.sqrt(_row_dots(n, n))
+    keep = ~(norm < 1e-12)
+    if not bool(keep.all()):
+        t, va, vb, vc, n, norm = t[keep], va[keep], vb[keep], vc[keep], n[keep], norm[keep]
+        if t.shape[0] == 0:
+            return
+    n = n / norm[:, None]
+    contrib = np.empty((t.shape[0], 3, 3), dtype=np.float64)
+    for corner, (o, p, q) in enumerate(((va, vb, vc), (vb, vc, va), (vc, va, vb))):
+        e1 = p - o
+        e2 = q - o
+        denom = np.sqrt(_row_dots(e1, e1)) * np.sqrt(_row_dots(e2, e2))
+        ratio = _row_dots(e1, e2) / np.maximum(denom, 1e-12)
+        angle = np.array(
+            [math.acos(max(-1.0, min(1.0, x))) for x in ratio.tolist()], dtype=np.float64
+        )
+        contrib[:, corner, :] = n * angle[:, None]
+    np.add.at(normals, t.ravel(), contrib.reshape(-1, 3))
 
 
 def _geometrically_closed(positions: FloatArray, prims: list[RenderPrimitive]) -> bool:
