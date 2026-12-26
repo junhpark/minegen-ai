@@ -236,3 +236,195 @@ def test_the_e2e_component_prepares_the_full_toolchain_the_browser_test_needs(
     assert 'pip install -e ".[dev]"' in runs
     assert "playwright install" in runs and "chromium" in runs
     _assert_evidence_upload(_upload(job, FULL_ARTIFACTS["full-e2e"]))
+
+
+# --------------------------------------------------------------------------- #
+# M1 — the pinned verification environment (reproducible gates)
+# --------------------------------------------------------------------------- #
+
+#: the ONE pinned set every Python verification install uses (CPython 3.12)
+CONSTRAINTS_REL = "constraints/verify-py312.txt"
+CONSTRAINTS = ROOT / "backend" / CONSTRAINTS_REL
+PINNED_INSTALL = f'python -m pip install -e ".[dev]" -c {CONSTRAINTS_REL}'
+#: every job that installs the backend to run a gate: (workflow, job id)
+PYTHON_INSTALL_JOBS = (("fast", "fast"), ("full", "full-backend"), ("full", "full-e2e"))
+#: tools and libraries a gate's result depends on — each must carry an exact pin
+PINNED_PACKAGES = (
+    "mypy",
+    "ruff",
+    "pytest",
+    "types-networkx",
+    "numpy",
+    "scipy",
+    "scikit-image",
+    "networkx",
+    "pydantic",
+    "pydantic-core",
+    "fastapi",
+    "starlette",
+    "uvicorn",
+    "httpx",
+    "pyyaml",
+    "playwright",
+)
+
+
+def _pinned_install_problems(workflows: dict[str, dict[str, Any]]) -> list[str]:
+    """What is wrong with the pinned install of the three Python jobs — empty
+    when every job installs with the constraints, checks the result and keys
+    its pip cache on BOTH inputs of the environment."""
+    problems: list[str] = []
+    for wf, job_id in PYTHON_INSTALL_JOBS:
+        job = workflows[wf]["jobs"].get(job_id)
+        if job is None:
+            problems.append(f"{wf}:{job_id}: job missing")
+            continue
+        installs = [r for r in _run_steps(job) if "pip install" in r and ".[dev]" in r]
+        if len(installs) != 1:
+            problems.append(f"{wf}:{job_id}: {len(installs)} backend install steps")
+            continue
+        run = installs[0]
+        step = next(s for s in job["steps"] if s.get("run") == run)
+        if step.get("working-directory") != "backend":
+            problems.append(f"{wf}:{job_id}: the install does not run in backend/")
+        if PINNED_INSTALL not in run:
+            problems.append(f"{wf}:{job_id}: the install does not apply {CONSTRAINTS_REL}")
+        if "python -m pip check" not in run:
+            problems.append(f"{wf}:{job_id}: the installed set is not checked (pip check)")
+        if "--upgrade" in run or " -U " in run:
+            problems.append(f"{wf}:{job_id}: the install upgrades past the pins")
+        setups = _steps_using(job, "actions/setup-python")
+        cache_inputs = str(setups[0].get("with", {}).get("cache-dependency-path", "")).split()
+        for needed in ("backend/pyproject.toml", f"backend/{CONSTRAINTS_REL}"):
+            if needed not in cache_inputs:
+                problems.append(f"{wf}:{job_id}: pip cache key ignores {needed}")
+        if str(setups[0].get("with", {}).get("python-version")) != "3.12":
+            problems.append(f"{wf}:{job_id}: not the Python the pins were resolved for")
+    return problems
+
+
+def test_m1_every_python_gate_installs_the_same_pinned_set(
+    full: dict[str, Any], fast: dict[str, Any]
+) -> None:
+    assert _pinned_install_problems({"full": full, "fast": fast}) == []
+
+
+@pytest.mark.parametrize(("wf", "job_id"), PYTHON_INSTALL_JOBS)
+def test_m1_an_install_without_the_pins_is_detected(wf: str, job_id: str) -> None:
+    """Negative control: the same workflows with the constraints dropped from
+    ONE job (and, separately, from its cache key) are reported for that job."""
+    import copy
+
+    def mutated(edit: Any) -> list[str]:
+        workflows = {"full": copy.deepcopy(_load(FULL)), "fast": copy.deepcopy(_load(FAST))}
+        edit(workflows[wf]["jobs"][job_id])
+        return _pinned_install_problems(workflows)
+
+    def drop_constraint(job: dict[str, Any]) -> None:
+        for step in job["steps"]:
+            if "pip install" in str(step.get("run", "")):
+                step["run"] = str(step["run"]).replace(f" -c {CONSTRAINTS_REL}", "")
+
+    def drop_check(job: dict[str, Any]) -> None:
+        for step in job["steps"]:
+            if "pip install" in str(step.get("run", "")):
+                step["run"] = str(step["run"]).replace("python -m pip check", "true")
+
+    def drop_cache_input(job: dict[str, Any]) -> None:
+        for step in _steps_using(job, "actions/setup-python"):
+            step["with"]["cache-dependency-path"] = "backend/pyproject.toml"
+
+    here = f"{wf}:{job_id}"
+    assert mutated(drop_constraint) == [f"{here}: the install does not apply {CONSTRAINTS_REL}"]
+    assert mutated(drop_check) == [f"{here}: the installed set is not checked (pip check)"]
+    assert mutated(drop_cache_input) == [f"{here}: pip cache key ignores backend/{CONSTRAINTS_REL}"]
+
+
+def _pins() -> dict[str, str]:
+    """name → exact version of every requirement line of the constraints file"""
+    pins: dict[str, str] = {}
+    for raw in CONSTRAINTS.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        requirement = line.split(";", 1)[0].strip()
+        name, sep, version = requirement.partition("==")
+        assert sep == "==" and version, f"not an exact pin: {raw!r}"
+        assert name not in pins, f"pinned twice: {name}"
+        pins[name.lower().replace("_", "-")] = version
+    return pins
+
+
+def test_m1_the_constraints_file_pins_every_gate_tool_exactly_and_nothing_local() -> None:
+    assert CONSTRAINTS.is_file(), f"{CONSTRAINTS_REL} is part of the repository (M1)"
+    text = CONSTRAINTS.read_text(encoding="utf-8")
+    pins = _pins()
+    for name in PINNED_PACKAGES:
+        assert name in pins, f"{name} carries no pin"
+    # a portable statement of versions: nothing of the machine that generated it
+    requirement_lines = [
+        line.strip()
+        for line in text.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    for line in requirement_lines:
+        assert not line.startswith(("-", "/", ".")), f"an option or a path: {line!r}"
+        assert "file:" not in line and " @ " not in line, f"a local source: {line!r}"
+        assert "://" not in line, f"a URL: {line!r}"
+    assert "minegen" not in pins, "the project itself is never pinned"
+    # the header says how the file was produced (the refresh command is reproducible)
+    assert "uv pip compile pyproject.toml --extra dev --python-version 3.12" in text
+    assert "--exclude-newer" in text
+
+
+def test_m1_the_pins_satisfy_what_pyproject_supports() -> None:
+    """pyproject.toml stays the statement of the supported range: every direct
+    dependency (runtime and dev) is pinned, at or above its declared floor."""
+    import tomllib
+
+    project = tomllib.loads((ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8"))
+    declared = [*project["project"]["dependencies"]]
+    declared += project["project"]["optional-dependencies"]["dev"]
+    pins = _pins()
+
+    def key(version: str) -> tuple[int, ...]:
+        return tuple(int(p) for p in version.split(".") if p.isdigit())
+
+    for spec in declared:
+        name = spec.split(">=")[0].split("[")[0].strip().lower().replace("_", "-")
+        assert name in pins, f"{name} (declared in pyproject) is not pinned"
+        if ">=" in spec:
+            floor = spec.split(">=")[1].strip()
+            assert key(pins[name]) >= key(floor), f"{name}=={pins[name]} is below the floor {floor}"
+
+
+def test_m1_local_setup_and_docs_use_the_same_pinned_install() -> None:
+    backend_script = (ROOT / "scripts" / "bin" / "backend").read_text(encoding="utf-8")
+    # the same command CI runs, the same check, re-run when EITHER input changes
+    assert 'python -m pip install -e ".[dev]" -c "$constraints"' in backend_script
+    assert f'constraints="{CONSTRAINTS_REL}"' in backend_script
+    assert "python -m pip check" in backend_script
+    assert 'want="$(sha256_of pyproject.toml) $(sha256_of "$constraints") $mode"' in backend_script
+    # the stamp is dropped BEFORE the install and written only after install + check
+    order = [
+        backend_script.index('rm -f "$stamp"'),
+        backend_script.index('python -m pip install -e ".[dev]" -c "$constraints"'),
+        backend_script.index("python -m pip check"),
+        backend_script.index('printf \'%s\\n\' "$want" >"$stamp"'),
+    ]
+    assert order == sorted(order)
+    assert "set -euo pipefail" in backend_script
+    # no unconditional upgrade of pip past what the interpreter ships
+    assert "--upgrade pip" not in backend_script
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert PINNED_INSTALL in readme and "python -m pip check" in readme
+    verification = (ROOT / "docs" / "verification.md").read_text(encoding="utf-8")
+    assert PINNED_INSTALL in verification
+    assert "uv pip compile pyproject.toml --extra dev --python-version 3.12" in verification
+
+
+def test_m1_the_runtime_image_gets_the_pins_and_no_dev_tools() -> None:
+    dockerfile = (ROOT / "backend" / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY constraints ./constraints" in dockerfile
+    assert f"pip install --no-cache-dir -e . -c {CONSTRAINTS_REL}" in dockerfile
+    assert "[dev]" not in dockerfile

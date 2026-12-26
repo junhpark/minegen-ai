@@ -3,10 +3,20 @@
 # Start the MineGen-AI backend dev server (http://localhost:8000, /docs).
 #
 # Idempotent setup: creates ``backend/.venv`` and runs the editable install on
-# first use, and re-installs whenever ``pyproject.toml`` changes — so a fresh
-# clone, a rebuilt Codespace or a venv that predates a new dependency all
-# recover without a manual step. Set MINEGEN_SETUP_ONLY=1 to do the setup and
-# exit without starting uvicorn (what ``scripts/bin/dev-setup`` does).
+# first use, and re-installs whenever ``pyproject.toml`` OR the pinned
+# verification set (``constraints/verify-py312.txt``, M1) changes — so a fresh
+# clone, a rebuilt Codespace or a venv that predates a new dependency or a
+# refreshed pin all recover without a manual step. Set MINEGEN_SETUP_ONLY=1 to
+# do the setup and exit without starting uvicorn (what
+# ``scripts/bin/dev-setup`` does).
+#
+# The install is the one CI runs (``docs/verification.md``, "Pinned
+# verification environment"): the same command, the same constraints, the
+# same ``pip check``. pip itself is NOT upgraded here: CI uses the pip its
+# interpreter ships, and the constraints — not the pip version — decide which
+# packages are installed. Set MINEGEN_UNPINNED=1 to install without the
+# constraints (an interpreter or platform the pins have no wheels for); such
+# an environment is not the verified one and says so.
 #
 # Codespaces: the browser loads the frontend from
 # https://<codespace>-5173.<forwarding domain>, which is NOT the default CORS
@@ -47,17 +57,34 @@ if [ -z "$py" ]; then
   exit 1
 fi
 
-# -- venv + editable install, re-run only when pyproject changes ------------- #
+# -- venv + editable install, re-run when pyproject OR the pins change ------- #
 [ -d .venv ] || "$py" -m venv .venv
 # shellcheck source=/dev/null
 source .venv/bin/activate
 
-stamp=".venv/.pyproject.sha256"
-want="$(sha256_of pyproject.toml)"
+constraints="constraints/verify-py312.txt"
+if [ ! -f "$constraints" ]; then
+  echo "backend: $constraints is missing — the pinned verification set is part of the repository." >&2
+  exit 1
+fi
+# the stamp names the INPUTS of the installed environment: both files, and
+# whether the pins were applied
+stamp=".venv/.install-inputs.sha256"
+mode="pinned"
+[ -n "${MINEGEN_UNPINNED:-}" ] && mode="unpinned"
+want="$(sha256_of pyproject.toml) $(sha256_of "$constraints") $mode"
 if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$want" ]; then
-  echo "backend: installing dependencies (pyproject.toml changed or first run)…"
-  python -m pip install --quiet --upgrade pip
-  python -m pip install -e ".[dev]"
+  echo "backend: installing dependencies (pyproject.toml / $constraints changed, or first run)…"
+  # a failed install must not leave a stamp that says it succeeded: drop the
+  # old one first, write the new one only after install AND check passed
+  rm -f "$stamp" .venv/.pyproject.sha256
+  if [ "$mode" = "pinned" ]; then
+    python -m pip install -e ".[dev]" -c "$constraints"
+  else
+    echo "backend: MINEGEN_UNPINNED set — installing WITHOUT the verification pins (not the verified environment)." >&2
+    python -m pip install -e ".[dev]"
+  fi
+  python -m pip check
   printf '%s\n' "$want" >"$stamp"
 fi
 
