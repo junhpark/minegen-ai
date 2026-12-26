@@ -3237,7 +3237,7 @@ code, the code and the rule win and the map is corrected.
          (the Walk runtime: prefetched once the mine is walkable and then
          mounted DIRECTLY, through the lazy boundary only while the chunk is
          still on its way; a chunk that cannot be fetched leaves Walk
-         through `onGeometryError`),
+         through `onGeometryError` — shown and recoverable, (c)),
          `LeftPanel.tsx::AnalysisCenter` (the Analysis workspace) and
          `RightPanel.tsx` (the 4D results card). Measured: the app chunk
          3,159,454 → 385,201 bytes (gzip 1,101,333 → 119,079); JavaScript
@@ -3271,3 +3271,58 @@ code, the code and the rule win and the map is corrected.
          last metre follows frame timing). The ramp units are compacted once
          per geometry, BEFORE the active filter, so toggling a segment never
          hands a remaining collider new arrays (rule 104).
+     (c) LATE AND REFUSED CHUNKS (R0 independent review, B1 / B2). A
+         dynamic import can be late and can be refused; neither is the
+         section being shown, and neither may take the shell down.
+         COMPLETION — the Analysis stage (rule 191) is completed by
+         `AnalysisWorkspace` itself: an effect of the lazily loaded
+         workspace, in the Analysis mode, over a scene, for the scene
+         revision on screen. Never by `AnalysisCenter`, the frame that loads
+         it — a frame is mounted while the chunk is on its way and stays
+         mounted when the chunk failed. An import that settles after the
+         user left mounts nothing and completes nothing.
+         ISOLATION — the Analysis workspace and the 4D results card are
+         mounted through `components/ui/LazySection.tsx`, an error boundary
+         around the `Suspense`: a refused chunk (their own, or the charting
+         chunk both import) fails IN ITS PANEL with the browser's reason,
+         Retry and Reload page (Korean and English); navigation, the open
+         mine, the other panels and the timeline keep working, and an error
+         screen completes nothing. The boundary also keeps an exception
+         thrown while the section RENDERS in the section; a refused import is
+         tagged (`ChunkLoadError`) so only it is called a download.
+         `React.lazy` keeps a rejection for good,
+         so every attempt gets its own lazy component — Retry is a new
+         `import()`. Nothing retries or reloads on its own: a reload is a
+         click, and the text says what it costs (the application restarts;
+         stored mines reopen from File › Open…, unsaved form edits are lost).
+         WALK — one Walk ENTRY has ONE lazy boundary and ONE import attempt,
+         keyed by an entry id the canvas holds in committed state. A mounting
+         subtree that suspends keeps no state of its own, so a lazy
+         component built during render is rebuilt by every retry render:
+         with a refused chunk that was a request loop that never left Walk
+         (caught by the failure-injection run, before it was committed). A
+         failed entry returns to the view it was entered from and shows
+         `WalkRuntimeNotice` (Try Walk again through the same readiness
+         gate · Reload page · Dismiss); the next entry is a new request, a
+         refused prefetch is silent, and a recovery never re-mounts a
+         running runtime. `React.lazy` is called in `LazySection.tsx` and
+         `lazyRuntime.ts` only (pinned by `LazySection.test.tsx`).
+         EVIDENCE — the real chunks of the production build, held or refused
+         by a Playwright route registered before the first navigation, a new
+         browser context per case, chunk names from the build output, the
+         interception asserted. Before (`94572db`): with the Analysis chunk
+         held the flow read Analysis DONE / Export NEXT with no workspace
+         on screen — also for ANOTHER complete mine opened meanwhile; a
+         refused Analysis, 4D results or charting chunk emptied the React
+         root ("Failed to fetch dynamically imported module" as a page
+         error); after a refused Walk chunk the Walk button made 0 requests
+         and never entered again with the connection back. After: Analysis
+         NEXT / Export WAITING until the workspace is shown; the failure in
+         its panel with the shell intact and Retry loading it; one request
+         per Walk entry, 0 while idle, the notice's retry reaching a running
+         walk from 3D and from 4D. Six of these are tests of the required
+         browser e2e (`backend/tests/test_shell_e2e.py`, which now also
+         builds and serves the production bundle). The boundary, the notice
+         and their strings add 6,747 bytes to the app chunk (385,201 →
+         391,948; gzip 119,079 → 121,134) and the completion effect 199 to
+         the Analysis chunk; the other chunks are unchanged.

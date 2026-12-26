@@ -89,6 +89,85 @@ own inside the canvas, which keeps the scene rendering while the runtime loads (
 without a GPU), and mounting through `React.lazy` unconditionally — a lazy component
 suspends once on its first render even when its module is already loaded.
 
+## Review round R0 — a late chunk completed Analysis, a refused chunk took the application down
+
+An independent review of the three open PRs (R0, 2026-12-27 KST, head `94572db`) blocked
+this one on two findings. Both come from the same omission: the lazy boundaries handled a
+chunk that arrives, not one that arrives late or not at all.
+
+**B1 — the Analysis stage was completed before the workspace was shown.** The completion
+effect ran in `AnalysisCenter`, the frame around the lazily loaded workspace, which is
+mounted while the chunk is still on its way. Rule 191 completes the stage when the
+workspace was actually shown.
+
+**B2 — a refused chunk was not contained.** A rejected `React.lazy` throws while
+rendering; with no error boundary that unmounts the application. The Walk runtime kept
+one module-level lazy component, which resolved to its fail-closed component on the first
+failure and stayed that way for the life of the page.
+
+Reproduced first, on the production build of `94572db`, with the real chunks held or
+refused by a Playwright route registered before the first navigation, a new browser
+context per case, chunk names read from the build output and the interception asserted:
+
+| case | before (`94572db`) | after |
+| --- | --- | --- |
+| Analysis chunk held | flow reads Analysis DONE / Export NEXT with no workspace on screen | Analysis NEXT / Export WAITING; DONE only once the workspace is shown |
+| leave to another stage while held, then the response arrives | already DONE | the late response completes nothing |
+| switch to an incomplete mine while held, and back (control) | pass | pass |
+| open ANOTHER complete mine while held | that mine reads Analysis DONE / Export NEXT | that mine reads NEXT / WAITING until its own workspace is shown |
+| Analysis chunk refused | React root emptied, page error | failure in the panel, shell intact, 4D reachable, Retry loads it, then DONE |
+| 4D results chunk refused | React root emptied, page error | failure in the card's place, timeline usable, Retry loads it |
+| shared charting chunk refused | React root emptied, page error | failure in each of the two panels, Retry loads both |
+| Walk chunk refused, entered from 3D | back in 3D with no message; 0 requests on re-entry; no entry with the connection back | back in 3D with a notice; 1 request per entry, 0 while idle; orbit camera answers; the notice's retry reaches a running walk, left to 3D |
+| the same, entered from 4D on the last day | as above | back in 4D with the timeline; the retry reaches a running snapshot walk, left to 4D |
+
+What changed:
+
+1. **Completion lives in the workspace.** `AnalysisWorkspace` records the completion from
+   an effect of its own: after its content is committed, in the Analysis mode, over a
+   scene, for the scene revision on screen. An import that settles after the user left
+   mounts nothing, so it completes nothing. The store's idempotence and revision binding
+   are unchanged.
+2. **`LazySection`** — an error boundary around the `Suspense` — mounts the Analysis
+   workspace and the 4D results card. A refused chunk fails in its own panel with the
+   browser's reason, Retry and Reload page, in Korean and English. `React.lazy` keeps a
+   rejection for good, so every attempt gets its own lazy component: Retry is a new
+   `import()`. Nothing retries or reloads on its own; the reload is a click and the text
+   says what it costs. The same boundary keeps an exception thrown while a section
+   renders inside the section; a refused import is tagged (`ChunkLoadError`), so only a
+   failed download is called one.
+3. **Walk: one entry, one boundary, one attempt.** A failed entry returns to the view it
+   was entered from and shows a notice (Try Walk again through the same readiness gate,
+   Reload page, Dismiss). The next entry is a new request; a refused prefetch is silent; a
+   recovery never re-mounts a running runtime.
+
+Caught on the way, before it was committed: the first version built the entry's lazy
+component during render. A subtree that suspends while it mounts keeps no state, so every
+retry render built a new one — a new `import()`, suspended again — and with a refused
+chunk that was a request loop that never left Walk. The failure-injection run showed it
+(Walk never returned to its view, and the same request kept failing in the console). The
+boundary now lives outside render, keyed by an entry id the canvas holds in committed
+state.
+
+With the same build settings the boundary, the notice and their strings add 6,747 bytes to
+the app chunk (385,201 → 391,948 B; gzip 119,079 → 121,134) and the completion effect 199
+to the Analysis chunk (91,777 → 91,976 B); JavaScript fetched before the shell is usable
+goes 1,693,788 → 1,700,543 B. The Walk runtime, charting and 4D results chunks are
+unchanged.
+
+Six of the cases are tests of the required browser e2e (`test_shell_e2e.py`), which now
+also builds this tree's production bundle and serves it with `vite preview`; run against
+the unfixed source, all six fail. Unit tests: `lazyRuntime.test.ts` (6) for the loader's
+attempt / failure / recovery contract, `LazySection.test.tsx` (10) for what a loading and
+a failed section show and for where the completion and the `React.lazy` calls live.
+
+Observed, not changed: leaving Walk to 4D — a normal exit or a failed entry — remounts the
+timeline control, which restarts at the first day. After a failed entry from 4D the day
+has to be scrubbed again before "Try Walk again" is enabled; while it is disabled it shows
+the Walk button's own readiness message. A browser that remembers a failed dynamic import
+for the life of the page (the Chromium measured here asked again) and a deployment that
+replaced the files cannot be recovered by Retry; the manual reload is the way out there.
+
 ## Not changed, recorded as open
 
 * The 4D results charts re-render on every animation frame while the schedule plays

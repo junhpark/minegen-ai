@@ -16,6 +16,16 @@ it from File › Demos — read-only demo mode (badge, demo panel, ONE primary
 "Clone to edit", 4D Loop on, the 4D results card), the full-window Analysis
 workspace (no canvas, KPI tiles, Show 3D context) and the Export download.
 
+Hardening PR-10 (R0 review B1 / B2): the same stack also serves the
+PRODUCTION bundle of this tree (``npm run build`` + ``vite preview``), where
+the lazily loaded parts of the shell are real chunks. Each of those tests
+starts in a NEW browser context, registers its request interception BEFORE
+the first navigation, takes the chunk file names from the build output and
+asserts the interception really fired: the Analysis chunk HELD (the stage
+must not complete before the workspace is shown), and the Analysis, 4D
+results, shared charting and Walk runtime chunks REFUSED (the failure stays
+in its own place, the shell keeps working, and a retry is a new request).
+
 The stack is real: a uvicorn backend on a temporary data directory and the
 Vite dev server pointed at it, both on free ports; the browser is the
 Playwright Chromium (``MINEGEN_E2E_CHROMIUM`` or the Playwright default).
@@ -27,9 +37,12 @@ FAILURE: a required gate never skips. Marker ``e2e`` + ``slow`` (FULL only).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -129,13 +142,15 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
         _unavailable("frontend toolchain (npm + node_modules) not available")
     data_dir = tmp_path_factory.mktemp("shell-e2e-data")
     _bake_cut_fill_demo(data_dir / "demos")
-    api_port, web_port = _free_port(), _free_port()
+    api_port, web_port, production_port = _free_port(), _free_port(), _free_port()
     api = f"http://127.0.0.1:{api_port}"
     web = f"http://127.0.0.1:{web_port}"
+    # hardening PR-10: the production bundle is served on its own origin
+    production_web = f"http://127.0.0.1:{production_port}"
     env = {
         **os.environ,
         "MINEGEN_DATA_DIR": str(data_dir),
-        "MINEGEN_CORS_ORIGINS": json.dumps([web]),
+        "MINEGEN_CORS_ORIGINS": json.dumps([web, production_web]),
         # PR #54 review B1: the e2e bakes its one demo itself (above); the
         # server under test must not start baking the other two
         "MINEGEN_DEMOS_AUTOBAKE": "0",
@@ -183,7 +198,13 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
     try:
         _wait_http(f"{api}/api/v1/health", 60)
         _wait_http(web, 60)
-        yield {"api": api, "web": web, "data_dir": data_dir}
+        yield {
+            "api": api,
+            "web": web,
+            "data_dir": data_dir,
+            "production_web": production_web,
+            "production_port": production_port,
+        }
     finally:
         for proc in (frontend, backend):
             proc.terminate()
@@ -193,43 +214,55 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
                 proc.kill()
 
 
+def _route_font_cdn(page: Any) -> None:
+    """Serve the 3D label font resolver hermetically (see ``LOCAL_FONTS``)."""
+    font = next((f for f in LOCAL_FONTS if f.exists()), None)
+    if font is None:
+        return
+    font_bytes = font.read_bytes()
+
+    def route_cdn(route: Any, request: Any) -> None:
+        url = request.url
+        if "codepoint-index" in url:
+            body = '[1,{"en":{"latin":"' + "o" * 43 + '"}}]'
+            route.fulfill(status=200, content_type="application/json", body=body)
+        elif "font-meta" in url:
+            body = (
+                '[1,{"id":"latin","typeforms":{"sans-serif":{"normal":[400]}},"ranges":"0-FFFF"}]'
+            )
+            route.fulfill(status=200, content_type="application/json", body=body)
+        elif "font-files" in url:
+            route.fulfill(status=200, content_type="font/ttf", body=font_bytes)
+        else:
+            route.abort()
+
+    page.route(FONT_CDN, route_cdn)
+
+
 @pytest.fixture(scope="module")
-def browser(stack: dict[str, Any]) -> Iterator[tuple[Any, list[str]]]:
+def chromium() -> Iterator[Any]:
+    """ONE Playwright Chromium for the module: the dev-server page of the two
+    flow tests and the fresh contexts of the production-build tests."""
     exe = _chromium_path()
     with playwright.sync_playwright() as p:
         try:
-            browser = p.chromium.launch(executable_path=exe) if exe else p.chromium.launch()
+            launched = p.chromium.launch(executable_path=exe) if exe else p.chromium.launch()
         except Exception as e:
             _unavailable(f"Playwright Chromium not available: {str(e)[:120]}")
             raise
-        pg = browser.new_page(viewport={"width": 1600, "height": 950})
-        font = next((f for f in LOCAL_FONTS if f.exists()), None)
-        if font is not None:
-            font_bytes = font.read_bytes()
+        yield launched
+        launched.close()
 
-            def route_cdn(route: Any, request: Any) -> None:
-                url = request.url
-                if "codepoint-index" in url:
-                    body = '[1,{"en":{"latin":"' + "o" * 43 + '"}}]'
-                    route.fulfill(status=200, content_type="application/json", body=body)
-                elif "font-meta" in url:
-                    body = (
-                        '[1,{"id":"latin","typeforms":{"sans-serif":{"normal":[400]}},'
-                        '"ranges":"0-FFFF"}]'
-                    )
-                    route.fulfill(status=200, content_type="application/json", body=body)
-                elif "font-files" in url:
-                    route.fulfill(status=200, content_type="font/ttf", body=font_bytes)
-                else:
-                    route.abort()
 
-            pg.route(FONT_CDN, route_cdn)
-        errors: list[str] = []
-        pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.goto(stack["web"])
-        pg.wait_for_selector('[data-testid="flow-graph"]', timeout=60_000)
-        yield pg, errors
-        browser.close()
+@pytest.fixture(scope="module")
+def browser(stack: dict[str, Any], chromium: Any) -> Iterator[tuple[Any, list[str]]]:
+    pg = chromium.new_page(viewport={"width": 1600, "height": 950})
+    _route_font_cdn(pg)
+    errors: list[str] = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.goto(stack["web"])
+    pg.wait_for_selector('[data-testid="flow-graph"]', timeout=60_000)
+    yield pg, errors
 
 
 # --------------------------------------------------------------------------- #
@@ -575,3 +608,353 @@ def test_cut_fill_demo_opens_read_only_then_analysis_and_export(
     }
     assert after == before
     assert errors == []
+
+
+# --------------------------------------------------------------------------- #
+# hardening PR-10 (R0 review B1 / B2) — the lazy chunks of the PRODUCTION build,
+# held and refused
+# --------------------------------------------------------------------------- #
+
+VIEW = '[data-testid="view-switcher"] button[data-view="{}"]'
+ANALYSIS_WORKSPACE = '[data-testid="analysis-workspace"]'
+LAZY_ERROR = '[data-testid="lazy-error"][data-area="{}"]'
+WALK_NOTICE = '[data-testid="walk-unavailable"]'
+#: the Walk HUD's position readout — written by the running player only
+WALK_READOUT_JS = "document.body.innerText.match(/RL\\s+-?\\d+\\s+m\\s+CH\\s+\\d+\\s+m/) !== null"
+#: the 4D day readout has left the first day
+DAY_ADVANCED_JS = """() => {
+    const m = document.body.innerText.match(/day (\\d+\\.\\d) \\/ \\d+/)
+    return m !== null && Number(m[1]) > 0
+}"""
+#: gives a WRONG state time to show up before a negative assertion — never a pass criterion
+SETTLE_MS = 1500
+
+
+@pytest.fixture(scope="module")
+def production(
+    stack: dict[str, Any], tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[dict[str, Any]]:
+    """The production bundle of THIS tree, built into a temporary directory
+    and served by ``vite preview`` against the stack's backend, plus the names
+    of its lazy chunks read from the build output."""
+    dist = tmp_path_factory.mktemp("shell-e2e-dist")
+    build = subprocess.run(
+        ["npm", "run", "--silent", "build", "--", "--outDir", str(dist), "--emptyOutDir"],
+        cwd=FRONTEND,
+        env={**os.environ, "VITE_API_BASE_URL": stack["api"], "VITE_DEFAULT_LOCALE": "en"},
+        capture_output=True,
+        text=True,
+        timeout=1200,
+        check=False,
+    )
+    assert build.returncode == 0, (
+        f"npm run build failed:\n{build.stdout[-1500:]}\n{build.stderr[-1500:]}"
+    )
+    assets = dist / "assets"
+
+    def chunk(prefix: str) -> str:
+        names = sorted(p.name for p in assets.glob(f"{prefix}-*.js"))
+        assert len(names) == 1, f"{prefix}: expected one chunk, found {names}"
+        return names[0]
+
+    def static_imports(name: str) -> set[str]:
+        return set(re.findall(r'from"\./([^"]+\.js)"', (assets / name).read_text()))
+
+    analysis, fourd, walk = (
+        chunk("AnalysisWorkspace"),
+        chunk("FourDResults"),
+        chunk("WalkthroughRuntime"),
+    )
+    # what index.html loads up front; a lazy chunk among them would be no lazy chunk
+    entry = set(re.findall(r"/assets/([\w.-]+\.js)", (dist / "index.html").read_text()))
+    assert not entry & {analysis, fourd, walk}, entry
+    # the charting chunk: imported statically by BOTH chart routes, by nothing loaded up front
+    shared = (static_imports(analysis) & static_imports(fourd)) - entry
+    assert len(shared) == 1, f"expected one shared charting chunk, found {shared}"
+    preview = subprocess.Popen(
+        [
+            "npx",
+            "vite",
+            "preview",
+            "--outDir",
+            str(dist),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(stack["production_port"]),
+            "--strictPort",
+        ],
+        cwd=FRONTEND,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        # its own process group: terminating `npx` alone leaves its node child serving
+        start_new_session=True,
+    )
+    try:
+        _wait_http(stack["production_web"], 60)
+        yield {
+            "web": stack["production_web"],
+            "chunks": {"analysis": analysis, "fourd": fourd, "charts": shared.pop(), "walk": walk},
+        }
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(preview.pid, signal.SIGTERM)
+        try:
+            preview.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(preview.pid, signal.SIGKILL)
+
+
+class _ChunkGate:
+    """ONE chunk of the production build under the test's control: every
+    request for it is counted and HELD (parked until ``allow``) or REFUSED
+    (aborted until ``allow``). Registered before the first navigation."""
+
+    def __init__(self, page: Any, name: str, mode: str) -> None:
+        assert mode in ("hold", "refuse")
+        self.name = name
+        self.requests = 0
+        self._mode = mode
+        self._parked: list[Any] = []
+        page.route(f"**/assets/{name}", self._handle)
+
+    def _handle(self, route: Any) -> None:
+        self.requests += 1
+        if self._mode == "hold":
+            self._parked.append(route)
+        elif self._mode == "refuse":
+            route.abort()
+        else:
+            route.continue_()
+
+    def allow(self) -> None:
+        """The network is back: parked requests continue, later ones pass."""
+        self._mode = "allow"
+        parked, self._parked = self._parked, []
+        for route in parked:
+            route.continue_()
+
+    def wait_requested(self, page: Any, more_than: int = 0, timeout: float = 60.0) -> None:
+        """Until the chunk has really been asked for — the interception fired."""
+        deadline = time.monotonic() + timeout
+        while self.requests <= more_than:
+            if time.monotonic() > deadline:
+                raise AssertionError(
+                    f"{self.name}: {self.requests} request(s) intercepted, wanted > {more_than}"
+                )
+            page.wait_for_timeout(100)
+
+
+@contextlib.contextmanager
+def _fresh_page(chromium: Any) -> Iterator[tuple[Any, list[str]]]:
+    """A page in a NEW browser context (no module, HTTP or storage state of
+    another test), with the page errors it raises."""
+    context = chromium.new_context(viewport={"width": 1600, "height": 950})
+    page = context.new_page()
+    _route_font_cdn(page)
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        yield page, errors
+    finally:
+        context.close()
+
+
+def _open_production_demo(page: Any, production: dict[str, Any]) -> None:
+    """First navigation to the production bundle, then File › Demos › the
+    baked CUT_AND_FILL demo: a COMPLETE mine, so Analysis is the next stage
+    and Export waits behind it — the state right after the last Systems stage."""
+    page.goto(production["web"])
+    page.wait_for_selector('[data-testid="flow-graph"]', timeout=60_000)
+    page.click('header button:has-text("File")')
+    page.click('[role="menu"] [role="menuitem"]:has-text("Demos")')
+    page.wait_for_selector('[data-testid="demo-list"] button:not([disabled])')
+    page.click('[data-testid="demo-list"] button:not([disabled])')
+    page.wait_for_selector('[data-testid="demo-badge"]')
+    _wait_glyph(page, "SENSORS", "DONE")
+    _wait_glyph(page, "ANALYSIS", "NEXT")
+    _wait_glyph(page, "EXPORT", "WAITING")
+
+
+def _assert_shell_alive(page: Any, where: str) -> None:
+    """The application shell is still mounted: navigation, both columns, the flow."""
+    for testid in ("ribbon-band", "controls-column", "results-column", "flow-graph"):
+        assert page.locator(f'[data-testid="{testid}"]').count() == 1, f"{testid} gone {where}"
+    assert page.locator('[data-testid="demo-badge"]').count() == 1, f"the open mine is gone {where}"
+
+
+def _pressed_view(page: Any) -> str | None:
+    loc = page.locator('[data-testid="view-switcher"] button[aria-pressed="true"]')
+    return str(loc.get_attribute("data-view")) if loc.count() else None
+
+
+def _scrub_to_last_day(page: Any) -> None:
+    """4D: drag the timeline to its last day (the range input, as a user would)
+    and wait for the day readout and the Walk gate to follow."""
+    slider = page.locator('[data-testid="timeline-play"]').locator("xpath=..")
+    slider = slider.locator('input[type="range"]')
+    slider.wait_for(state="visible")
+    slider.evaluate(
+        """el => {
+            const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+            set.call(el, el.max)
+            el.dispatchEvent(new Event('input', { bubbles: true }))
+            el.dispatchEvent(new Event('change', { bubbles: true }))
+        }"""
+    )
+    page.wait_for_function(DAY_ADVANCED_JS)
+    page.wait_for_selector(f"{VIEW.format('WALK')}:enabled")
+
+
+def test_production_analysis_is_completed_by_the_shown_workspace_only(
+    chromium: Any, production: dict[str, Any]
+) -> None:
+    """R0 review B1 — the Analysis stage is completed by the workspace being
+    SHOWN (rule 191), not by its frame being mounted while the chunk is still
+    on its way, and not by a response that arrives for a screen the user left."""
+    with _fresh_page(chromium) as (page, errors):
+        gate = _ChunkGate(page, production["chunks"]["analysis"], "hold")
+        _open_production_demo(page, production)
+        _click_stage(page, "ANALYSIS")
+        page.wait_for_selector('[data-testid="analysis-center"] [data-testid="lazy-pending"]')
+        gate.wait_requested(page)
+        page.wait_for_timeout(SETTLE_MS)
+        # the frame is up, the workspace is not: nothing was shown, nothing is completed
+        assert page.locator(ANALYSIS_WORKSPACE).count() == 0
+        glyphs = _glyphs(page)
+        assert (glyphs["ANALYSIS"], glyphs["EXPORT"]) == ("NEXT", "WAITING"), glyphs
+        # the user leaves while it loads; the response arrives for a screen that was left
+        _click_stage(page, "SCHEDULE")
+        page.wait_for_selector('[data-testid="view-switcher"]')
+        gate.allow()
+        page.wait_for_timeout(SETTLE_MS)
+        assert page.locator(ANALYSIS_WORKSPACE).count() == 0
+        glyphs = _glyphs(page)
+        assert (glyphs["ANALYSIS"], glyphs["EXPORT"]) == ("NEXT", "WAITING"), glyphs
+        # shown: completed, for the revision on screen — and Export follows
+        _click_stage(page, "ANALYSIS")
+        page.wait_for_selector(ANALYSIS_WORKSPACE)
+        page.wait_for_selector('[data-testid="analysis-kpis"]')
+        _wait_glyph(page, "ANALYSIS", "DONE")
+        _wait_glyph(page, "EXPORT", "NEXT")
+        assert gate.requests >= 1
+        assert errors == []
+
+
+@pytest.mark.parametrize("refused", ["analysis", "fourd", "charts"])
+def test_production_refused_chart_route_fails_in_its_own_panel_and_recovers(
+    chromium: Any, production: dict[str, Any], refused: str
+) -> None:
+    """R0 review B2 — a chunk of a chart route that cannot be fetched (the
+    Analysis workspace, the 4D results card, or the charting chunk both
+    import) fails in its own panel with Retry and a manual reload: the shell,
+    the open mine, the timeline and the other views keep working, nothing is
+    completed by an error screen, and Retry is a new request that loads it."""
+    with _fresh_page(chromium) as (page, errors):
+        gate = _ChunkGate(page, production["chunks"][refused], "refuse")
+        _open_production_demo(page, production)
+        analysis_card = page.locator(LAZY_ERROR.format("analysis"))
+        fourd_card = page.locator(LAZY_ERROR.format("fourd-results"))
+        if refused != "analysis":
+            # 4D: the results card fails in its place — the timeline still answers
+            page.click(VIEW.format("4D"))
+            fourd_card.wait_for()
+            assert gate.requests >= 1
+            _assert_shell_alive(page, "after the 4D results card failed")
+            for action in ("retry", "reload"):
+                assert fourd_card.locator(f'[data-action="{action}"]').count() == 1, action
+            assert page.locator('[data-testid="fourd-results"]').count() == 0
+            _scrub_to_last_day(page)
+            assert _pressed_view(page) == "4D"
+        if refused != "fourd":
+            _click_stage(page, "ANALYSIS")
+            analysis_card.wait_for()
+            assert gate.requests >= 1
+            _assert_shell_alive(page, "after the Analysis workspace failed")
+            for action in ("retry", "reload"):
+                assert analysis_card.locator(f'[data-action="{action}"]').count() == 1, action
+            # an error screen is not the workspace: the stage stays open
+            assert page.locator(ANALYSIS_WORKSPACE).count() == 0
+            glyphs = _glyphs(page)
+            assert (glyphs["ANALYSIS"], glyphs["EXPORT"]) == ("NEXT", "WAITING"), glyphs
+            # another stage and its 3D view stay reachable, and coming back asks again
+            _click_stage(page, "SCHEDULE")
+            page.wait_for_selector("canvas")
+            assert _pressed_view(page) == "3D"
+            _click_stage(page, "ANALYSIS")
+            analysis_card.wait_for()
+        # the connection is back: Retry is a NEW request, and what it loads is shown
+        before = gate.requests
+        gate.allow()
+        if refused != "fourd":
+            analysis_card.locator('[data-action="retry"]').click()
+            page.wait_for_selector(ANALYSIS_WORKSPACE)
+            _wait_glyph(page, "ANALYSIS", "DONE")
+            assert analysis_card.count() == 0
+        if refused == "fourd":
+            fourd_card.locator('[data-action="retry"]').click()
+        elif refused == "charts":
+            _click_stage(page, "SCHEDULE")
+            page.click(VIEW.format("4D"))
+        if refused != "analysis":
+            page.wait_for_selector('[data-testid="fourd-results"]')
+            assert fourd_card.count() == 0
+        assert gate.requests > before
+        assert errors == []
+
+
+@pytest.mark.parametrize("origin", ["3D", "4D"])
+def test_production_walk_runtime_failure_returns_to_its_view_and_recovers(
+    chromium: Any, production: dict[str, Any], origin: str
+) -> None:
+    """R0 review B2 — the Walk runtime chunk refused on the prefetch and on
+    the entry: Walk returns to the view it was entered from and says so; every
+    entry is ONE new request (never the first failure again, never a loop);
+    with the connection back the same entry reaches a running walk."""
+    with _fresh_page(chromium) as (page, errors):
+        gate = _ChunkGate(page, production["chunks"]["walk"], "refuse")
+        _open_production_demo(page, production)
+        gate.wait_requested(page)  # the prefetch of a walkable mine
+        notice = page.locator(WALK_NOTICE)
+
+        def at_origin() -> None:
+            # returning to 4D restarts the timeline at its first day (as after every
+            # Walk), where there is nothing to walk yet: scrub again, as a user would
+            if origin == "4D":
+                _scrub_to_last_day(page)
+
+        page.click(VIEW.format(origin))
+        page.wait_for_selector(f"{VIEW.format(origin)}[aria-pressed='true']")
+        at_origin()
+        page.wait_for_timeout(SETTLE_MS)
+        assert notice.count() == 0  # a refused prefetch is silent
+        for attempt in (1, 2):
+            before = gate.requests
+            page.click(VIEW.format("WALK"))
+            page.wait_for_selector(f'{WALK_NOTICE}[data-attempts="{attempt}"]')
+            assert _pressed_view(page) == origin
+            # one entry, one request: a new one each time, and no more than one
+            assert gate.requests == before + 1, (attempt, before, gate.requests)
+            _assert_shell_alive(page, f"after failed Walk entry {attempt}")
+            assert page.locator("canvas").count() == 1
+            for action in ("retry", "reload", "dismiss"):
+                assert notice.locator(f'[data-action="{action}"]').count() == 1, action
+            at_origin()
+        # nobody asks while nobody enters
+        idle = gate.requests
+        page.wait_for_timeout(2 * SETTLE_MS)
+        assert gate.requests == idle
+        assert _pressed_view(page) == origin
+        # the connection is back: the same entry, offered by the notice, reaches a running walk
+        gate.allow()
+        notice.locator('[data-action="retry"]').click()
+        page.wait_for_function(WALK_READOUT_JS, timeout=JOB_TIMEOUT_MS)
+        assert _pressed_view(page) == "WALK"
+        assert notice.count() == 0
+        assert gate.requests == idle + 1
+        # and Walk is left to the view it was entered from
+        page.click(VIEW.format(origin))
+        page.wait_for_selector(f"{VIEW.format(origin)}[aria-pressed='true']")
+        assert notice.count() == 0
+        assert errors == []

@@ -162,6 +162,16 @@ export function MineCanvas() {
   useEffect(() => {
     if (walkAvailable) preloadWalkthroughRuntime()
   }, [walkAvailable])
+  // R0 review B2: one Walk ENTRY — one mount of the runtime — has one
+  // identity, held in committed state (a mounting subtree that suspends keeps
+  // none of its own). The runtime's lazy boundary is keyed by it, so every
+  // render of an entry shares ONE import attempt and the next entry makes a
+  // new one — never the outcome of the previous entry
+  const walkMounted = Boolean(walkable)
+  const [walkEntry, setWalkEntry] = useState({ id: 0, mounted: false })
+  if (walkEntry.mounted !== walkMounted) {
+    setWalkEntry({ id: walkMounted ? walkEntry.id + 1 : walkEntry.id, mounted: walkMounted })
+  }
 
   return (
     <MineViewportShell
@@ -190,6 +200,7 @@ export function MineCanvas() {
             {cameraMode === 'orbit' ? <CameraPresets onTarget={setTarget} /> : null}
             {walkable ? (
               <WalkthroughRuntime
+                entry={walkEntry.id}
                 meshUrl={`${API_BASE_URL}${scene.tunnelMesh!.meshUrl}`}
                 developmentMeshUrl={
                   developmentPhysics.mount ? `${API_BASE_URL}${developmentPhysics.meshUrl}` : null

@@ -7,6 +7,7 @@ import {
   temporalWalkthroughReadiness,
   walkthroughReadiness,
 } from '@/walkthrough/readiness'
+import { WalkRuntimeNotice } from '@/walkthrough/WalkRuntimeNotice'
 import { tr } from '@/i18n/t'
 
 const VIEWS: { id: ViewMode; label: string }[] = [
@@ -21,6 +22,10 @@ const VIEWS: { id: ViewMode; label: string }[] = [
  * keeps its readiness gate: from 4D the TEMPORAL readiness at the current
  * day (rule 111), otherwise the static walkthrough readiness. Switching the
  * view never changes the stage, generates or mutates anything.
+ *
+ * R0 review B2: a Walk entry whose runtime chunk could not be loaded returns
+ * to the view it came from; the notice under the switcher says so and offers
+ * the same entry again (through the same readiness gate) or a manual reload.
  */
 export function ViewSwitcher() {
   const view = useViewerStore((s) => s.viewMode())
@@ -35,35 +40,44 @@ export function ViewSwitcher() {
       : walkthroughReadiness(scene)
   const walkTooltip = temporalReadinessMessage(readiness)
   return (
-    <div
-      className="pointer-events-auto absolute right-3 top-3 z-20 flex rounded-md border border-rock-600/80 bg-rock-800/85 p-0.5 shadow-float backdrop-blur"
-      role="group"
-      aria-label={tr('view mode')}
-      data-testid="view-switcher"
-    >
-      {VIEWS.map((v) => {
-        const active = v.id === view
-        const walkDisabled = v.id === 'WALK' && readiness !== 'READY' && !active
-        return (
-          <button
-            key={v.id}
-            type="button"
-            onClick={() => setViewMode(v.id)}
-            aria-pressed={active}
-            disabled={walkDisabled}
-            title={v.id === 'WALK' && walkTooltip ? tr(walkTooltip) : undefined}
-            data-view={v.id}
-            className={[
-              'plate rounded-sm px-2.5 py-0.5 text-[12px] transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-              active
-                ? 'bg-rock-700 text-lamp'
-                : 'text-chalk-dim hover:bg-rock-700/60 hover:text-chalk',
-            ].join(' ')}
-          >
-            {tr(v.label)}
-          </button>
-        )
-      })}
-    </div>
+    <>
+      <div
+        className="pointer-events-auto absolute right-3 top-3 z-20 flex rounded-md border border-rock-600/80 bg-rock-800/85 p-0.5 shadow-float backdrop-blur"
+        role="group"
+        aria-label={tr('view mode')}
+        data-testid="view-switcher"
+      >
+        {VIEWS.map((v) => {
+          const active = v.id === view
+          const walkDisabled = v.id === 'WALK' && readiness !== 'READY' && !active
+          return (
+            <button
+              key={v.id}
+              type="button"
+              onClick={() => setViewMode(v.id)}
+              aria-pressed={active}
+              disabled={walkDisabled}
+              title={v.id === 'WALK' && walkTooltip ? tr(walkTooltip) : undefined}
+              data-view={v.id}
+              className={[
+                'plate rounded-sm px-2.5 py-0.5 text-[12px] transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                active
+                  ? 'bg-rock-700 text-lamp'
+                  : 'text-chalk-dim hover:bg-rock-700/60 hover:text-chalk',
+              ].join(' ')}
+            >
+              {tr(v.label)}
+            </button>
+          )
+        })}
+      </div>
+      {view === 'WALK' ? null : (
+        <WalkRuntimeNotice
+          canRetry={readiness === 'READY'}
+          retryHint={walkTooltip ? tr(walkTooltip) : undefined}
+          onRetry={() => setViewMode('WALK')}
+        />
+      )}
+    </>
   )
 }
