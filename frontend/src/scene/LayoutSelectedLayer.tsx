@@ -1,4 +1,4 @@
-import { Text } from '@react-three/drei'
+import { MineLabel3D } from './labels/MineLabel3D'
 import { useMemo } from 'react'
 import { mineToThree, positionsToThree } from '@/geometry/coordinateTransform'
 import type { SmoothedDeclinePayload } from '@/types/scene'
@@ -32,7 +32,7 @@ export function LayoutSelectedLayer({ selected }: { selected: SmoothedDeclinePay
             </bufferGeometry>
             <lineBasicMaterial color={PREVIEW_COLOR} transparent opacity={0.6} />
           </line>
-          <Text
+          <MineLabel3D
             position={mineToThree(s.end[0], s.end[1], s.end[2] + 8)}
             fontSize={6}
             color={PREVIEW_COLOR}
@@ -40,7 +40,7 @@ export function LayoutSelectedLayer({ selected }: { selected: SmoothedDeclinePay
             anchorY="bottom"
           >
             {`${s.key.replace('RAMP_JUNCTION:', '⊢ ')} (selected)`}
-          </Text>
+          </MineLabel3D>
         </group>
       ))}
     </group>

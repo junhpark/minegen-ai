@@ -1,4 +1,4 @@
-import { Text } from '@react-three/drei'
+import { MineLabel3D } from './labels/MineLabel3D'
 import { useMemo } from 'react'
 import { mineToThree, positionsToThree } from '@/geometry/coordinateTransform'
 import type { ShaftsPayload } from '@/types/scene'
@@ -81,7 +81,7 @@ export function ShaftLayer({ shafts }: { shafts: ShaftsPayload }) {
                 <boxGeometry args={[3, 1.5, 3]} />
                 <meshBasicMaterial color={AXIS_COLOR} />
               </mesh>
-              <Text
+              <MineLabel3D
                 position={mineToThree(it.collar[0], it.collar[1], it.collar[2] + 8)}
                 fontSize={6}
                 color={AXIS_COLOR}
@@ -89,7 +89,7 @@ export function ShaftLayer({ shafts }: { shafts: ShaftsPayload }) {
                 anchorY="bottom"
               >
                 {it.label}
-              </Text>
+              </MineLabel3D>
             </>
           ) : null}
         </group>

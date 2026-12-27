@@ -178,6 +178,98 @@ that does. A FULL summary is release evidence only for its own
 `certifiedSha`, and `fullAuthority` values recorded in phase documents before
 AC-01A were produced under the weaker expression.
 
+## Pinned verification environment (M1)
+
+A gate is evidence only for the tools that ran it. Until M1 the backend was
+installed from the lower bounds of `pyproject.toml`, so a new release of any
+tool could change a gate without a commit — `main` went red on 2026-12-22 on
+mypy 2.5.0 with no code change (hardening PR-8, `docs/hardening-plan.md` §18).
+
+**Two files, two jobs.** `backend/pyproject.toml` states what the project
+supports (the direct dependencies and their floors; `requires-python >= 3.12`)
+and is not narrowed. `backend/constraints/verify-py312.txt` pins the ONE set
+the verification gates run against: every runtime, dev and transitive package,
+by exact version. A constraints file installs nothing by itself — it only
+fixes the version of what an install asks for.
+
+**The install** (CI's three Python jobs, `scripts/bin/backend`, the README):
+
+    cd backend
+    python -m pip install -e ".[dev]" -c constraints/verify-py312.txt
+    python -m pip check
+
+A missing constraints file fails the install (pip cannot open it), and
+`tests/test_verification_workflows.py` fails when a job drops the constraints,
+the `pip check` or the cache input. The pip cache of the three jobs is keyed on
+`pyproject.toml` AND the constraints file.
+
+**Refreshing the pins** is a deliberate change, made by a developer, never by
+an install:
+
+    cd backend
+    uv pip compile pyproject.toml --extra dev --python-version 3.12 --universal \
+        --exclude-newer <UTC timestamp> -o constraints/verify-py312.txt
+
+Generated with `uv` 0.11.32. `--exclude-newer` makes the resolution a function
+of the two inputs and the timestamp (the command is recorded in the file's
+header), `--universal` keeps the platform markers (`colorama` on Windows,
+`uvloop` off Windows), so the one file is valid on Linux, macOS and Windows.
+A refresh is reviewed like code: install it into a fresh environment, run
+FULL, commit the file together with whatever the new versions required.
+
+**Comparing two environments.** The installed set is compared as normalized
+`name==version` lines, without the project itself (an editable install whose
+version is the checkout's) and without the installer (`pip`, and `setuptools` /
+`wheel` where the interpreter's `venv` seeds them):
+
+    python -m pip freeze --exclude-editable --all \
+      | grep -viE '^(pip|setuptools|wheel)==' | tr 'A-Z_' 'a-z-' | sort
+
+Two fresh CPython 3.12 environments on the same platform installed with the
+command above must give the same list.
+
+**What is pinned, and what still varies.**
+
+| | pinned | note |
+| --- | --- | --- |
+| every installed runtime / dev / transitive package | yes | exact versions, with platform markers |
+| the Python minor | CI: 3.12 | the pins were resolved for 3.12; see the policy below |
+| `pip` | no | the interpreter's own; the pins, not pip, decide what is installed. `scripts/bin/backend` no longer upgrades pip, so local and CI differ only by the pip the interpreter ships |
+| `setuptools` / `wheel` of the isolated build | no | they only build the project's own editable metadata (`setuptools>=69` from `pyproject.toml`); `-c` does not reach the build environment and nothing they produce is a dependency |
+| wheel build per platform | no | the same version can be a different binary wheel on another OS / architecture |
+| the browser of the e2e | no | provisioned by the environment (`playwright install`), its revision follows the pinned `playwright` package |
+
+**Other Python minors and platforms.** CPython 3.12 on Linux x86-64 is the
+verified combination (CI and the local FULL). The file carries markers, so it
+can be used unchanged on macOS / Windows and on a newer minor where the pinned
+versions publish wheels; a result from such an environment is a local result,
+not the verified one. Where a pinned version has no wheel for the interpreter,
+install without the constraints (`MINEGEN_UNPINNED=1 scripts/bin/backend`, or
+the plain `pip install -e ".[dev]"`) and treat every gate result as unverified
+until a constraints file for that minor exists (`verify-py313.txt`, generated
+with the same command and `--python-version 3.13`, installed by a CI job of
+that minor).
+
+**The escape is one value.** `scripts/bin/backend` lifts the pins for
+`MINEGEN_UNPINNED=1` and for nothing else: unset, empty and `0` are pinned,
+and any other value (`true`, `yes`, `on`, `2`, …) is not honoured — the script
+says so and installs WITH the pins. A constraints file that is missing is a
+failure in either mode, and it takes the success stamp of an earlier install
+with it: an environment whose inputs can no longer be named is installed again
+once the file is back, never trusted as it was. `tests/test_verification_workflows.py`
+executes the real script for each of these cases (a stand-in interpreter
+records the pip calls; no network).
+
+**Runtime image.** `backend/Dockerfile` installs the project WITHOUT its dev
+extra, with the same constraints: the image gets the verified versions of the
+runtime dependencies and none of pytest / mypy / ruff / Playwright. The
+development environment is a superset of the deployed one by exactly the `dev`
+extra and its transitive packages.
+
+**Rollback.** The pins, the lock file and the workflows are one compatible
+combination: revert the commit that changed them together. Never restore a
+gate by deleting the constraints from one install path.
+
 ## CI (AC-01H — one release authority)
 
 Two workflows, three roles:

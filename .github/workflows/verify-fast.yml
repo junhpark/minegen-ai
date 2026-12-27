@@ -20,10 +20,19 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/pyproject.toml
+          # M1: the pinned verification set is an input of the installed
+          # environment — a change of either file is a new cache key
+          cache-dependency-path: |
+            backend/pyproject.toml
+            backend/constraints/verify-py312.txt
       - name: Install
         working-directory: backend
-        run: pip install -e ".[dev]"
+        # M1: the SAME pinned verification set in every Python job (a missing
+        # constraints file fails the step); then the installed set must be
+        # self-consistent
+        run: |
+          python -m pip install -e ".[dev]" -c constraints/verify-py312.txt
+          python -m pip check
       - name: verify fast
         run: python scripts/verify.py fast
       - name: Upload verification summary

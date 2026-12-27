@@ -1,4 +1,4 @@
-import { Text } from '@react-three/drei'
+import { MineLabel3D } from './labels/MineLabel3D'
 import { useMemo } from 'react'
 import { mineToThree, positionsToThree } from '@/geometry/coordinateTransform'
 import type { DeclinePayload } from '@/types/scene'
@@ -50,7 +50,7 @@ export function RawDeclineLayer({ decline }: { decline: DeclinePayload }) {
             />
           </line>
           {s.selected ? (
-            <Text
+            <MineLabel3D
               position={mineToThree(s.end[0], s.end[1], s.end[2] + 8)}
               fontSize={7}
               color={s.color}
@@ -58,7 +58,7 @@ export function RawDeclineLayer({ decline }: { decline: DeclinePayload }) {
               anchorY="bottom"
             >
               {s.label}
-            </Text>
+            </MineLabel3D>
           ) : null}
         </group>
       ))}

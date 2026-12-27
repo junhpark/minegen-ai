@@ -59,7 +59,8 @@ Codespace or a VS Code devcontainer two commands are enough:
     frontend    # vite on :5173
 
 Both are idempotent: they create `backend/.venv` / `frontend/node_modules` on
-first use and re-install when `pyproject.toml` / `package-lock.json` changes.
+first use and re-install when `pyproject.toml`, the pinned verification set
+(`backend/constraints/verify-py312.txt`) or `package-lock.json` changes.
 In a Codespace they also wire the forwarded origins (`MINEGEN_CORS_ORIGINS`,
 `VITE_API_BASE_URL`) — set port 8000 to **Public** in the Ports panel so the
 browser may call it. `scripts/bin/dev-setup` prepares both without starting a
@@ -70,18 +71,33 @@ Backend (http://localhost:8000, OpenAPI at `/docs`):
 
     cd backend
     python -m venv .venv && source .venv/bin/activate
-    pip install -e ".[dev]"
+    python -m pip install -e ".[dev]" -c constraints/verify-py312.txt
+    python -m pip check
     uvicorn minegen.main:app --reload --app-dir src
+
+`constraints/verify-py312.txt` pins every package of the verification
+environment (CPython 3.12) — the same file CI installs with, so a new release
+of a tool cannot change a gate without a commit. `pyproject.toml` stays the
+statement of what the project supports. How the file is generated, refreshed
+and compared, and what to do on another Python or platform:
+`docs/verification.md`, "Pinned verification environment".
 
 Frontend (http://localhost:5173):
 
     cd frontend
-    npm install
+    npm ci
     npm run dev
+
+`npm ci` installs exactly `package-lock.json` (what CI and `scripts/bin/frontend`
+do); `npm install` is for changing a dependency on purpose.
 
 Set `VITE_API_BASE_URL` if the backend is not on `localhost:8000`.
 
-Or both with Docker: `docker compose up`.
+Or both with Docker: `docker compose up`. The backend image installs the
+runtime dependencies only (no dev tools), pinned by the same constraints file;
+the frontend service keeps `npm install` because `./frontend` is a host mount
+and `npm ci` would delete the host's `node_modules` first. A compose session is
+a development convenience, not a verification environment.
 
 ## Continuous integration
 
