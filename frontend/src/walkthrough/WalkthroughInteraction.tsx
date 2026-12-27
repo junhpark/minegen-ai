@@ -15,6 +15,7 @@ import { computeFocus } from './interactionRay'
 import type { WalkthroughInteractableAsset } from './interactableAssets'
 import type { TunnelRuntimeGeometry } from './tunnelRuntimeGeometry'
 import { buildColliderUnits } from './tunnelRuntimeGeometry'
+import { compactColliderUnits } from './colliderTransport'
 
 const DIR = new Vector3()
 
@@ -49,10 +50,13 @@ export function WalkthroughInteraction({
   // coordinates, double-sided so interior/exterior winding cannot leak rays
   const occluder = useMemo(() => {
     // identical triangle set to the Phase 13 physics colliders: built from
-    // the same collider units (shared vertex buffer, exact source indices)
+    // the same collider units in the same transport form (hardening PR-10:
+    // per unit, the vertices its triangles reference — on the shared buffer
+    // every unit's bounding sphere was the whole tunnel, so the ray tested
+    // every triangle of the ramp on every frame)
     const group = new Group()
     const material = new MeshBasicMaterial({ side: DoubleSide })
-    for (const unit of buildColliderUnits(geometry)) {
+    for (const unit of compactColliderUnits(buildColliderUnits(geometry))) {
       const g = new BufferGeometry()
       g.setAttribute('position', new BufferAttribute(unit.vertices, 3))
       g.setIndex(new BufferAttribute(unit.indices, 1))

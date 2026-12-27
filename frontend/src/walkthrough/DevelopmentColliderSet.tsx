@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { RigidBody, TrimeshCollider } from '@react-three/rapier'
+import { compactColliderUnits } from './colliderTransport'
 import {
   buildDevelopmentColliderUnits,
   type DevelopmentColliderSelection,
@@ -23,8 +24,12 @@ export function DevelopmentColliderSet({
   geometry: DevelopmentRuntimeGeometry
   selection?: DevelopmentColliderSelection | null
 }) {
+  // hardening PR-10: the units in their transport form — per collider, the
+  // vertices its own triangles reference. A snapshot walk mounts one collider
+  // per active piece, and the physics binding copies the vertex array per
+  // collider; on the shared buffer that was the whole development mesh each
   const units = useMemo(
-    () => buildDevelopmentColliderUnits(geometry, selection),
+    () => compactColliderUnits(buildDevelopmentColliderUnits(geometry, selection)),
     [geometry, selection],
   )
   return (

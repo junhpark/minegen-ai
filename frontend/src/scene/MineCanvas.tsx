@@ -13,7 +13,7 @@ import { resolveSelectedObject } from '@/walkthrough/selectionResolver'
 import { temporalSessionIdentity } from '@/walkthrough/temporalPlan'
 import { WalkthroughInspector } from '@/walkthrough/WalkthroughInspector'
 import { WalkthroughHUD } from '@/walkthrough/WalkthroughHUD'
-import { WalkthroughRuntime } from '@/walkthrough/WalkthroughRuntime'
+import { preloadWalkthroughRuntime, WalkthroughRuntime } from '@/walkthrough/lazyRuntime'
 import { API_BASE_URL } from '@/api/client'
 import { WALKTHROUGH_DPR } from '@/walkthrough/config'
 import { MinimapOverlay } from '@/walkthrough/MinimapOverlay'
@@ -155,6 +155,23 @@ export function MineCanvas() {
     readiness === 'READY' &&
     scene?.tunnelMesh?.meshUrl &&
     scene.smoothedDecline
+  // hardening PR-10: the Walk runtime (the physics engine) is a separate
+  // chunk; it is fetched as soon as the mine can be walked, so entering Walk
+  // does not wait for it
+  const walkAvailable = walkthroughReadiness(scene) === 'READY'
+  useEffect(() => {
+    if (walkAvailable) preloadWalkthroughRuntime()
+  }, [walkAvailable])
+  // R0 review B2: one Walk ENTRY — one mount of the runtime — has one
+  // identity, held in committed state (a mounting subtree that suspends keeps
+  // none of its own). The runtime's lazy boundary is keyed by it, so every
+  // render of an entry shares ONE import attempt and the next entry makes a
+  // new one — never the outcome of the previous entry
+  const walkMounted = Boolean(walkable)
+  const [walkEntry, setWalkEntry] = useState({ id: 0, mounted: false })
+  if (walkEntry.mounted !== walkMounted) {
+    setWalkEntry({ id: walkMounted ? walkEntry.id + 1 : walkEntry.id, mounted: walkMounted })
+  }
 
   return (
     <MineViewportShell
@@ -183,6 +200,7 @@ export function MineCanvas() {
             {cameraMode === 'orbit' ? <CameraPresets onTarget={setTarget} /> : null}
             {walkable ? (
               <WalkthroughRuntime
+                entry={walkEntry.id}
                 meshUrl={`${API_BASE_URL}${scene.tunnelMesh!.meshUrl}`}
                 developmentMeshUrl={
                   developmentPhysics.mount ? `${API_BASE_URL}${developmentPhysics.meshUrl}` : null

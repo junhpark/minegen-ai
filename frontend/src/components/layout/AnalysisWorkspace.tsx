@@ -1,7 +1,9 @@
+import { useEffect } from 'react'
 import { AnalysisPanel } from '@/components/panels/AnalysisPanel'
 import { SimulationResultsPanel } from '@/components/panels/SimulationResultsPanel'
 import { ANALYSIS_PANEL_ID, ANALYSIS_TABS } from '@/components/panels/workflowTabs'
 import { PanelTabs } from '@/components/ui/PanelTabs'
+import { useScenarioStore } from '@/stores/scenarioStore'
 import { useViewerStore } from '@/stores/viewerStore'
 import { tr } from '@/i18n/t'
 
@@ -13,15 +15,39 @@ import { tr } from '@/i18n/t'
  * queries keep their lifetime; switching a tab performs no request and no
  * mutation (Phase 20E §19). Phase 23C adds the Simulation Results tab as a
  * SEPARATE container (its own import / list / frame queries) — no new mode.
+ *
+ * Rule 191 / R0 review B1 — THIS component being committed is what completes
+ * the Analysis stage: it is the workspace the user sees (it renders its
+ * header and tabs whatever the mine has to show — a mine without economics
+ * still opens it). It is loaded through a dynamic import (PR-10), so the
+ * completion cannot live in the frame around it: a frame is mounted while
+ * the chunk is still on its way, and stays mounted when the chunk fails. The
+ * effect below runs only after React has committed this workspace's own
+ * content; it records the completion for the scene revision on screen, in
+ * the Analysis mode, over a scene. An import that resolves after the user
+ * left never mounts this component, so a late response completes nothing; a
+ * scene that changes while the workspace stays open completes again for the
+ * new revision (the user is looking at the new mine's analysis). The store
+ * keeps the record idempotent and bound to one revision (round 3 B2).
  */
 export function AnalysisWorkspace() {
   const tab = useViewerStore((s) => s.analysisTab)
   const setTab = useViewerStore((s) => s.setAnalysisTab)
   const show3d = useViewerStore((s) => s.analysisShow3d)
   const setShow3d = useViewerStore((s) => s.setAnalysisShow3d)
+  const shownInAnalysis = useViewerStore((s) => s.mode) === 'ANALYSIS'
+  const hasScene = useScenarioStore((s) => s.scene !== null)
+  const sceneRevision = useScenarioStore((s) => s.sceneRevision)
+  const markViewerStageComplete = useViewerStore((s) => s.markViewerStageComplete)
+  useEffect(() => {
+    if (shownInAnalysis && hasScene) markViewerStageComplete('ANALYSIS', sceneRevision)
+  }, [shownInAnalysis, hasScene, sceneRevision, markViewerStageComplete])
   return (
     <>
-      <header className="flex items-center justify-between border-b border-rock-700 px-4 py-2">
+      <header
+        className="flex items-center justify-between border-b border-rock-700 px-4 py-2"
+        data-testid="analysis-workspace"
+      >
         <h2 className="plate text-[13px] text-chalk">{tr('Analysis')}</h2>
         <label className="flex items-center gap-1.5 text-[11px] text-chalk-dim">
           <input

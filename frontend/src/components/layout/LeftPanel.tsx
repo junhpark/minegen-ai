@@ -1,5 +1,4 @@
-import { useCallback, useEffect } from 'react'
-import { AnalysisWorkspace } from '@/components/layout/AnalysisWorkspace'
+import { useCallback } from 'react'
 import { DemoPanel } from '@/components/layout/DemoPanel'
 import { DesignWorkspace } from '@/components/layout/DesignWorkspace'
 import { ResetFromHere } from '@/components/layout/ResetFromHere'
@@ -9,9 +8,16 @@ import { STAGE_LABEL, stepOf } from '@/components/layout/workflow'
 import { AccessPanel } from '@/components/panels/AccessPanel'
 import { ExportPanel } from '@/components/panels/ExportPanel'
 import { SetupPanel } from '@/components/panels/ScenarioPanel'
+import { LazySection, type LazyLoader } from '@/components/ui/LazySection'
 import { useScenarioStore } from '@/stores/scenarioStore'
 import { useViewerStore } from '@/stores/viewerStore'
 import { tr } from '@/i18n/t'
+
+/** Hardening PR-10: the Analysis workspace is shown only in the Analysis step
+ * and is one of the two static routes to the charting library (the other is
+ * the 4D results card), so it loads when the step is first opened. */
+const loadAnalysisWorkspace: LazyLoader = () =>
+  import('@/components/layout/AnalysisWorkspace').then((m) => ({ default: m.AnalysisWorkspace }))
 
 /**
  * Hardening H1 §4.2 — the CONTROLS column: the current stage's parameters
@@ -83,18 +89,17 @@ export function LeftPanel({ visible = true }: { visible?: boolean }) {
 }
 
 /** the centre workspace of the Analysis step (PR-1: the existing Analysis
- * panel placed full-window; charts follow in PR-2). Round 3 B1: being
- * MOUNTED — actually shown — over a scene is what completes the Analysis
- * stage for that scene revision; a stage click alone never does. A scene
- * that changes while the workspace stays open completes again for the new
- * revision (the user is looking at the new mine's analysis). */
+ * panel placed full-window; charts follow in PR-2).
+ *
+ * This is only the FRAME. Round 3 B1 / rule 191: the Analysis stage is
+ * completed by the workspace being actually SHOWN over a scene, and since
+ * PR-10 the workspace arrives through a dynamic import — so the completion
+ * lives in `AnalysisWorkspace` itself (R0 review B1), which exists only once
+ * its chunk has loaded and its content has been committed. The frame being
+ * mounted proves nothing: while the chunk is on its way it shows a loading
+ * line, and when the chunk cannot be loaded it shows the failure with a way
+ * back (`LazySection`, R0 review B2) — neither completes the stage. */
 export function AnalysisCenter({ split = false }: { split?: boolean }) {
-  const hasScene = useScenarioStore((s) => s.scene !== null)
-  const sceneRevision = useScenarioStore((s) => s.sceneRevision)
-  const markViewerStageComplete = useViewerStore((s) => s.markViewerStageComplete)
-  useEffect(() => {
-    if (hasScene) markViewerStageComplete('ANALYSIS', sceneRevision)
-  }, [hasScene, sceneRevision, markViewerStageComplete])
   return (
     <div
       className={`absolute inset-y-0 right-0 z-10 overflow-y-auto bg-rock-900 ${
@@ -106,7 +111,11 @@ export function AnalysisCenter({ split = false }: { split?: boolean }) {
       <div
         className={`mx-auto border-x border-rock-700 bg-rock-800 ${split ? '' : 'max-w-[1180px]'}`}
       >
-        <AnalysisWorkspace />
+        <LazySection
+          area="analysis"
+          title="The Analysis workspace could not be loaded"
+          load={loadAnalysisWorkspace}
+        />
       </div>
     </div>
   )

@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { RigidBody, TrimeshCollider } from '@react-three/rapier'
+import { compactColliderUnits } from './colliderTransport'
 import {
   buildColliderUnits,
   PORTAL_CAP_COLLIDER_ID,
@@ -29,7 +30,12 @@ export function TunnelColliderSet({
   includePortalCap?: boolean
   includeTerminalCap?: boolean
 }) {
-  const units = useMemo(() => buildColliderUnits(geometry), [geometry])
+  // hardening PR-10: the units in their transport form — per collider, the
+  // vertices its own triangles reference (the physics binding copies the
+  // vertex array per collider). Built ONCE per geometry, before the active
+  // filter, so toggling a segment never hands another collider new arrays
+  // (rule 104: no rebuild of the colliders that stay)
+  const units = useMemo(() => compactColliderUnits(buildColliderUnits(geometry)), [geometry])
   const active = useMemo(() => {
     const wanted = new Set(activeSegmentIds.map(segmentColliderId))
     return units.filter((u) => {

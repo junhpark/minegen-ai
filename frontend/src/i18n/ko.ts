@@ -1003,4 +1003,17 @@ export const KO: Record<string, string> = {
   'Cab / Chase': '운전석 / 추적 시점',
   'First person / Chase': '1인칭 / 추적 시점',
   'body drawn translucent in the chase view': '추적 시점에서는 차체를 반투명으로 표시',
+  'A part of the application could not be downloaded — the connection dropped, or the application was updated while this page was open. Everything else keeps working.':
+    '애플리케이션의 일부를 내려받지 못했습니다 — 연결이 끊겼거나, 이 페이지를 열어 둔 사이 애플리케이션이 업데이트되었습니다. 나머지 기능은 그대로 사용할 수 있습니다.',
+  'If Retry keeps failing, reload the page. Reloading restarts the application: generated mines stay stored (File › Open…), unsaved form edits are lost.':
+    '다시 시도해도 계속 실패하면 페이지를 새로고침하세요. 새로고침하면 애플리케이션이 다시 시작됩니다: 생성한 광산은 저장되어 있으며(파일 › 열기…), 저장하지 않은 입력 내용은 사라집니다.',
+  'This part of the application stopped with an error while it was being shown. Everything else keeps working.':
+    '애플리케이션의 이 부분이 표시되는 중 오류로 멈췄습니다. 나머지 기능은 그대로 사용할 수 있습니다.',
+  'Retry failed again.': '다시 시도했지만 또 실패했습니다.',
+  'Reload page': '페이지 새로고침',
+  'The Analysis workspace could not be loaded': '분석 워크스페이스를 불러오지 못했습니다',
+  'The 4D results card could not be loaded': '4D 결과 카드를 불러오지 못했습니다',
+  'Walk could not be loaded': '워크스루를 불러오지 못했습니다',
+  'Try Walk again': '워크스루 다시 시도',
+  Dismiss: '닫기',
 }

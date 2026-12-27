@@ -548,3 +548,85 @@ after a step. No target value is promised in advance.
 * the number of lifecycle sites a new artifact must touch.
 * for a behaviour-preserving extraction: payload, geometry, ranking and
   failure differences — required to be **0**.
+
+## 12. Weight review (2026-12, main `362b0ec`)
+
+Park asked for an overall check of the architecture and for optimization or
+consolidation of what makes the program heavy. This section is the measured
+review and its register. Like §10 it records findings and their status; it
+changes no rule, gate, threshold or engineering judgement. Everything was
+measured on one machine (4 vCPU, no GPU) on the default mine (seed 42:
+13 levels, 247 developments, 204 stopes, 496 network edges) unless a row
+says otherwise.
+
+### 12.1 Size, against the AC-01B baseline
+
+| | AC-01B baseline `d58c794` | main `362b0ec` |
+|---|---|---|
+| backend `src/minegen` | 29,152 lines · 99 `.py` files | 60,976 lines · 205 files (171 non-`__init__` modules) |
+| backend tests | 604 tests | 2,003 tests · 54,006 lines · 133 files |
+| frontend non-test TS/TSX | 12,676 lines | 32,811 lines · 208 files (+ 94 test files) |
+| `CLAUDE.md` | 186 rules | 228 rules · 3,181 lines · 206 KB |
+| FULL backend on CI | — | 46 · 57 · 70 min (the three most recent runs: `362b0ec`, `3acfd90`, `0ed4267`) |
+
+The package map of §2 / §5 is stale in one place the review touched:
+`geometry/` is no longer an empty marker (`geometry/mesh_qa.py`, 117 lines,
+imported by `mining/methods/solids.py` and `exchange/geometry/qa.py`).
+`simulation/` is still three one-line `__init__` files with no importer.
+
+### 12.2 Where generation time goes
+
+Every stage regenerated in process from the saved mine, levels onward, then
+the layout search; both columns under the same concurrent load.
+
+| stage | main `362b0ec` | after PR-9 |
+|---|---|---|
+| development mesh | 146.0 s | 73.0 s |
+| layout search | 24.6 s | 20.7 s (not changed; run-to-run) |
+| ramp tunnel mesh | 14.7 s | 7.1 s |
+| network | 6.7 s | 0.2 s |
+| capability graph | 5.5 s | 0.2 s |
+| shaft mesh | 1.7 s | 0.3 s |
+| levels · shafts · production · timeline · communication · sensors · cold world load | 1.9 s together | 1.7 s together |
+| **total** | **200.9 s** | **103.2 s** |
+
+Reads are not the weight: `GET …/scene` answers 6.29 MB in 0.37–0.80 s, every
+other GET of the mine in ≤ 0.16 s, the 14.2 MB development GLB in 0.05 s.
+
+### 12.3 What the browser loads
+
+| | before PR-10 | after PR-10 |
+|---|---|---|
+| app chunk | 3,159,454 B (gzip 1,101,333): physics engine 71.6 %, charting 13.0 %, application source 15.3 % | 385,201 B (gzip 119,079) |
+| JavaScript before the shell is usable | 4,468,035 B | 1,693,788 B |
+| Walk entered from 4D on the last day (two runs) | ready in 23.5 · 21.1 s, JS heap 3,697 · 3,683 MB | 3.5 · 2.8 s, 122 · 117 MB |
+| derived artifacts of one mine | GLB 19.2 MB (development 14.2, ramp 4.2, shaft 0.8), scene JSON 6.3 MB — unchanged | unchanged |
+
+### 12.4 Register
+
+| id | finding | evidence | status |
+|---|---|---|---|
+| W01 | excavation meshes: numpy called once per triangle and once per bisection step | §12.2; `docs/findings/pr9-generation-speed.md` | **resolved by PR-9** (bytes identical) — the bisection call count itself is W04 |
+| W02 | network and capability stages: one full `nx.maximum_flow` per node for a value | 483 calls = all of both stages | **resolved by PR-9** (`network/flow.py`, one shared function for the two identical loops) |
+| W03 | the entry chunk carries the Walk physics engine and the charting library | §12.3; `docs/findings/pr10-frontend-load.md` | **resolved by PR-10** (three dynamic imports, guarded by `entryChunk.test.ts`) |
+| W04 | junction clip bisection: 585,070 `signed_distance` calls of one or two points; what is left of the development mesh | profile after PR-9: 78 of 118 s under the profiler | open — batching across quads restructures the clip and needs byte identity proved again |
+| W05 | layout search 20–25 s, spread over the per-level access search | `access._search_level` 897 calls, `build_connector` 49,014, `nearest_on_polyline` 26,808 (7.1 s own time) | open — feeds ranking goldens; not profiled further |
+| W06 | a snapshot Walk copied the whole vertex buffer per collider | §12.3 | **resolved by PR-10** (`colliderTransport.ts`) |
+| W07 | FULL backend takes 46–70 min; expensive pipelines are rebuilt per test module | seven module fixtures build the same small-scenario search (`test_layout_v2.py:87`, `test_layout_stages.py:722`, `test_layout_policy_restore.py:98`, `test_service_reference.py:53`, `test_level_access.py:61`, `test_layout_boundaries.py:45`, `test_development_mesh.py:47`); eight full-stack API chains for three configurations; the only session fixtures are the two WARPED-301 ones | open — a session fixture must stay out of `EXPENSIVE_FIXTURES` or tier membership moves; tests that corrupt files in place need a per-module copy |
+| W08 | the reader re-validates `levels.json` and `stopes.json` each time it classifies a downstream artifact | `artifact_reader.py::_legacy_upstream` (called at `:1259`) runs the full parse-and-validate of both to learn one flag; the static audit counts up to nine validations of each per scene GET — the count was not measured | open, low — §12.2: reads are not the weight |
+| W09 | one `POST …/levels` reaches the 3 MB `layout_v2.json` through four separate reads | `design_service.py::generate_levels` — `effective_ramp`, `active_level_accesses`, `_active_clearance_policy`, `_catalogue_level_exclusions` (`:1058 / 1059 / 1061 / 1077`); static audit, not measured | open, low |
+| W10 | 4D: the four result charts re-render on every animation frame; their "current day" marker is on a categorical axis and renders only when the day equals a bucket end | `FourDResults.tsx`; 6.2–7.8 ms per tick in a server-render proxy | open — making the marker visible changes what the chart shows |
+| W11 | the canvas renders continuously while idle and `MineScene` re-renders on every orbit event | no `frameloop="demand"`; no `memo` in the repository | open — not measurable here (no GPU) |
+| W12 | the 3D label font is resolved from a CDN at runtime | reproduced: with that host unreachable a click on the Saved-mines disclosure does not change its state; with the three resolver requests answered locally it does | open — robustness on a closed network; cause not investigated |
+| W13 | dev dependencies have lower bounds only; a new release can fail main with no code change | PR-8: mypy 2.4 → 2.5 failed `362b0ec` on a tree that passed on 2026-10-21 | open — decision (a constraints file) |
+| W14 | unreferenced files and names | `minegen-ai-phase04.tar.gz` (158 KB) and `phase-16-navigation.bundle` (45 KB) at the repository root, referenced by no file; about 45 lines of zero-reference names (`layout/validation.py::point_valid`, `core/models.py::Vector3D` and `distance_to`, `results/models.py::json_ready`, `shafts/planner.py::ShaftPlanningError`, …); the `simulation/` placeholder | open — decision |
+| W15 | mechanical duplication, about 150 lines | mesh publish tail ×3 and fingerprint digest ×8 in `design_service.py` / `infrastructure_service.py`, the JOB_ALREADY_RUNNING body ×4 in `api/design.py` (the helper exists and is used once), `analyze` inlining its own two helpers | open — handled with the module that is touched next (as F10–F16) |
+| W16 | `CLAUDE.md` is 206 KB and is read in full by every session | §12.1 (F14) | open — decision |
+| W17 | GLBs and the scene document are served uncompressed | 19.2 MB and 6.3 MB per mine | open — matters only off localhost |
+
+Checked and found not to be a problem: every router maps errors through
+`api/errors.guard`; atomic writes exist only in `core/publication.py`; there
+is one fingerprint capture; the GLB writers use `tobytes()`; the frontend
+fetches and parses each GLB once (3D, 4D and Walk share the cache), instances
+routers and sensors, batches stopes, and re-reads the whole scene only on
+open, method change, access apply and reset.
