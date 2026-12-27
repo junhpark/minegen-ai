@@ -124,6 +124,7 @@ export function TimelineControl() {
       ))}
       <input
         type="range"
+        data-testid="timeline-day"
         min={startDay}
         max={endDay}
         step={(endDay - startDay) / 2000 || 1}

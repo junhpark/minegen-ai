@@ -16,6 +16,7 @@ import { cubic, fmt0, fmt1, money, tonnes } from '@/components/panels/analysisFo
 import { Metrics } from '@/components/ui/MetricRow'
 import { useScenarioStore } from '@/stores/scenarioStore'
 import { useTimelineStore } from '@/stores/timelineStore'
+import { fillCycleCountsAt, type FillCycleCounts } from '@/timeline/fillCycles'
 import {
   chartRows,
   cumulativeAtDay,
@@ -67,6 +68,7 @@ export function FourDResults() {
         currentDay={currentDay}
         loading={series.isPending && ready}
         error={errorText}
+        fillCycles={ready ? fillCycleCountsAt(scene?.timeline, currentDay) : null}
       />
     </section>
   )
@@ -77,11 +79,15 @@ export function FourDResultsBody({
   currentDay,
   loading,
   error,
+  fillCycles = null,
 }: {
   payload: TimeseriesPayload | null
   currentDay: number
   loading: boolean
   error: string | null
+  /** E1 (rule 232): the Cut & Fill PANEL_LIFT_V2 cycles on `currentDay`
+   * (`timeline/fillCycles.ts`); null for every other schedule */
+  fillCycles?: FillCycleCounts | null
 }) {
   const rows = useMemo(() => (payload ? chartRows(payload) : []), [payload])
   const asOf = payload ? cumulativeAtDay(payload, currentDay) : null
@@ -137,8 +143,33 @@ export function FourDResultsBody({
                   ? 'NOT_CONFIGURED'
                   : null,
           },
+          fillCycles
+            ? {
+                label: 'Fill cycles',
+                value: (
+                  <span data-testid="fourd-fill-cycles">
+                    {tr(
+                      '{released} released · {filled} filled, curing · {open} open · {waiting} not started',
+                      {
+                        released: fillCycles.released,
+                        filled: fillCycles.filledNotReleased,
+                        open: fillCycles.open,
+                        waiting: fillCycles.notStarted,
+                      },
+                    )}
+                  </span>
+                ),
+              }
+            : null,
         ]}
       />
+      {fillCycles ? (
+        <p className="text-[10px] text-mute">
+          {tr(
+            'A cut can be shown as backfilled before its fill cycle is released: the cycle is released when its one cure ends.',
+          )}
+        </p>
+      ) : null}
       <p className="text-[10px] text-mute">
         Cumulative at the end of the last complete {fmt0(payload.bucketDays)}-day bucket; backend
         series, linear over each task window.

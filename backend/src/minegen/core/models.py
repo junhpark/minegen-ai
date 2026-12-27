@@ -521,6 +521,55 @@ StopingDirection = Literal["OVERHAND", "UNDERHAND"]
 BlockOrder = Literal["SHALLOW_TO_DEEP", "DEEP_TO_SHALLOW"]
 
 
+#: E1 — the Cut & Fill FILL CYCLE: which cuts are prepared, filled and cured as
+#: ONE operation. ``PER_CUT_V1`` (rule 196: PREP → STOPING → MUCKING →
+#: BACKFILL → CURE for EVERY cut) is the retained default and is expressed by
+#: the ABSENCE of ``fillCycle`` — there is exactly one representation of it, so
+#: a V1 document, payload and timeline carry no new key. ``PANEL_LIFT_V2``
+#: (rule 232) is the explicit research cycle: one panel × one lift is prepared
+#: once, its cuts are stoped and mucked in the snake order, filled together
+#: and cured once.
+FillCycleMode = Literal["PER_CUT_V1", "PANEL_LIFT_V2"]
+PER_CUT_V1: FillCycleMode = "PER_CUT_V1"
+PANEL_LIFT_V2: FillCycleMode = "PANEL_LIFT_V2"
+
+
+class CutFillFillCycle(ApiModel):
+    """E1 (rule 232) — the explicit ``PANEL_LIFT_V2`` fill cycle of a Cut &
+    Fill scenario. Both numbers are REQUIRED, finite and positive: nothing
+    is defaulted, clamped or corrected.
+
+    ``preparationDaysPerCycle`` is the ONLY preparation duration a V2 cycle
+    uses (``schedule.stopePreparationDays`` is the V1 per-cut value and is
+    never added to it): a time proxy for setting up / re-entering the working
+    area, not the panel access crosscut (that is a development task) and not
+    drilling, blasting, ventilation or ground support (those stay inside the
+    effective stoping rate — they are not modelled separately).
+
+    ``maxCycleStrikeM`` is the user-DECLARED upper bound of the strike length
+    one cycle may open (checked against the actual ``max(uMax) − min(uMin)``
+    of the cycle). A cycle above it FAILS production generation with the
+    panel, the lift, the actual and the declared value — it is never split,
+    never raised and never a silent return to PER_CUT_V1. It is a scenario
+    assumption: NOT an unsupported span, a stability criterion or any other
+    geotechnical value."""
+
+    mode: Literal["PANEL_LIFT_V2"]
+    preparation_days_per_cycle: PositiveFloat
+    max_cycle_strike_m: PositiveFloat
+
+    @model_validator(mode="before")
+    @classmethod
+    def _one_representation_of_v1(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("mode") == PER_CUT_V1:
+            raise ValueError(
+                "fillCycle.mode PER_CUT_V1 is the default fill cycle and is selected by "
+                "OMITTING fillCycle; the fillCycle object declares PANEL_LIFT_V2 only "
+                "(mode, preparationDaysPerCycle, maxCycleStrikeM)"
+            )
+        return data
+
+
 class CutFillParameters(ApiModel):
     """Phase 21B CUT_AND_FILL production parameters — SYNTHETIC planning
     assumptions, never fill-strength, binder or geotechnical design values.
@@ -557,6 +606,24 @@ class CutFillParameters(ApiModel):
     #: cure of a cemented sill-mat fill (days); non-cemented fill cures with
     #: ``schedule.backfillCureDays``
     sill_mat_cure_days: PositiveFloat = Field(default=28.0, alias="sillMatCureDays")
+    #: E1 (rule 232): the explicit PANEL_LIFT_V2 fill cycle. ABSENT == the
+    #: retained PER_CUT_V1 cycle of rule 196, and OMITTED from serialization
+    #: when absent so every pre-E1 Cut & Fill document round-trips unchanged
+    fill_cycle: CutFillFillCycle | None = None
+
+    @property
+    def fill_cycle_mode(self) -> FillCycleMode:
+        """The resolved fill cycle (absence is PER_CUT_V1)."""
+        return PER_CUT_V1 if self.fill_cycle is None else PANEL_LIFT_V2
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_fill_cycle(self, handler: SerializerFunctionWrapHandler) -> Any:
+        out = handler(self)
+        if isinstance(out, dict):
+            for key in ("fillCycle", "fill_cycle"):
+                if key in out and out[key] is None:
+                    del out[key]
+        return out
 
     @model_validator(mode="after")
     def _rib_pillar_inside_panel(self) -> CutFillParameters:

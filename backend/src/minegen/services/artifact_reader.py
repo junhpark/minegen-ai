@@ -100,6 +100,7 @@ from minegen.layout.certification import (
 from minegen.legacy.pr53_cut_fill import validate_pr53_cut_fill
 from minegen.legacy.pr53_levels import validate_pr53_levels
 from minegen.levels.models import LevelsPayload
+from minegen.mining.methods.fill_cycle_contract import verify_fill_cycle_timeline
 from minegen.mining.models import CUT_FILL_MODEL_VERSION, parse_production_payload
 from minegen.network.models import NetworkPayload
 from minegen.scheduling.models import TimelinePayload
@@ -926,6 +927,67 @@ def _levels_cut_fill_version_check(
     )
 
 
+def _timeline_fill_cycle_check(
+    document: dict[str, Any], snapshot: ArtifactSnapshot
+) -> tuple[ReadState, Exception] | None:
+    """E1 (rule 232): a re-read ``timeline.json`` that carries Cut & Fill
+    PANEL_LIFT_V2 fill cycles — or sits beside a production artifact that
+    declares a fill-cycle plan — is held to the fill-cycle contract against
+    the ``stopes.json`` of the SAME snapshot (``mining/methods/
+    fill_cycle_contract.py``: the plan of the artifact's own cuts, the
+    3·N + 2·G task set, PREP / CURE ownership, precedence, bases, times, the
+    cuts' state boundaries and ``releaseDay == CURE.endDay``). A stored file
+    with a dropped access dependency, an early fill or cure, a plain cure on
+    a cemented cycle, a mis-anchored PREP / CURE, a link into another cycle,
+    a task swapped for a duplicate, or a fill-cycle result present on one
+    side only is MALFORMED — never served, never read as PER_CUT_V1.
+
+    The timeline is a file derived from the level development, so every
+    snapshot that reads it already observes ``stopes.json`` (``_files_of``).
+    A PER_CUT_V1 pair is recognized without parsing the production document
+    (neither side names a fill cycle) and costs nothing. The rates of the
+    scenario are not a file of ``derived/``: here every task type must use
+    ONE rate; the analysis and MineExchange, which hold the scenario, check
+    the configured values too."""
+    if document.get("status") != "SUCCESS":
+        return None
+    block = document.get("production")
+    metrics = document.get("metrics")
+    has_result = (
+        isinstance(block, dict)
+        and (block.get("fillCycles") is not None or block.get("fillCycleMode") is not None)
+    ) or (isinstance(metrics, dict) and metrics.get("fillCycleCount") is not None)
+    obs = snapshot.observation(STOPES_ARTIFACT)
+    if obs is None or not obs.present or obs.data is None:
+        return None  # the production artifact's own read reports its state
+    if not has_result and b'"fillCyclePlan"' not in obs.data:
+        return None  # PER_CUT_V1, Longhole, Room & Pillar: no fill cycle on either side
+    try:
+        production = json.loads(obs.data)
+    except ValueError:
+        return None  # stopes.json's own read reports MALFORMED
+    usable = (
+        isinstance(production, dict)
+        and production.get("method") == "CUT_AND_FILL"
+        and production.get("status") == "SUCCESS"
+    )
+    if not usable:
+        if not has_result:
+            return None
+        return (
+            STATE_MALFORMED,
+            ArtifactMalformedError(
+                TIMELINE_ARTIFACT,
+                "it carries Cut & Fill fill cycles but stopes.json is not a SUCCESS Cut & Fill "
+                "production artifact",
+            ),
+        )
+    failure = verify_fill_cycle_timeline(production, document)
+    if failure is None:
+        return None
+    return (STATE_MALFORMED, ArtifactMalformedError(TIMELINE_ARTIFACT, failure))
+
+
 #: the artifacts that CARRY the Cut & Fill model version — the LEGACY sources
 #: the PR #54 review B2 migration recognizes (the LEVELS stage closure is what
 #: it discards, ``services/workflow_stages.py``)
@@ -1093,7 +1155,12 @@ READ_SPECS: Mapping[str, ReadSpec] = {
         pre_checks=(_stopes_cut_fill_legacy_check,),
     ),
     TIMELINE_ARTIFACT: _spec(
-        TIMELINE_ARTIFACT, absent_error=TimelineNotGeneratedError, model=TimelinePayload
+        TIMELINE_ARTIFACT,
+        absent_error=TimelineNotGeneratedError,
+        model=TimelinePayload,
+        # E1 (rule 232): the Cut & Fill fill-cycle contract against the
+        # production artifact of the same snapshot (PANEL_LIFT_V2 only)
+        checks=(_timeline_fill_cycle_check,),
     ),
     COMMUNICATION_ARTIFACT: _spec(
         COMMUNICATION_ARTIFACT,

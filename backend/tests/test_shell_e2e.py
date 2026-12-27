@@ -57,7 +57,9 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -1295,3 +1297,298 @@ def test_production_label_font_failure_stays_in_the_labels(
             assert gate.requests == 1
         assert errors == []
         assert guard.problems() == []
+
+
+# --------------------------------------------------------------------------- #
+# E1 (rule 232) — Cut & Fill fill cycles in the browser, over the real API
+# --------------------------------------------------------------------------- #
+
+FILL_SELECT = '[data-testid="fill-cycle-select"]'
+FILL_PREP = '[data-testid="fill-cycle-preparationDaysPerCycle"]'
+FILL_LIMIT = '[data-testid="fill-cycle-maxCycleStrikeM"]'
+FILL_PROBLEM = '[data-testid="fill-cycle-problem"]'
+FILL_CAVEATS = '[data-testid="fill-cycle-caveats"]'
+FILL_NOTE = '[data-testid="fill-cycle-note"]'
+FOURD_CYCLES = '[data-testid="fourd-fill-cycles"]'
+#: move the 4D day slider to a day (React reads the native value setter)
+SET_DAY_JS = """(day) => {
+    const el = document.querySelector('[data-testid="timeline-day"]')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, String(day))
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+}"""
+#: open every collapsed "Details" disclosure of the page
+EXPAND_DETAILS_JS = """() => document
+    .querySelectorAll('button[aria-expanded="false"]')
+    .forEach((b) => { if (/detail/i.test(b.textContent || '')) b.click() })"""
+
+
+def _api_call(stack: dict[str, Any], method: str, path: str, body: Any = None) -> tuple[int, Any]:
+    request = urllib.request.Request(
+        f"{stack['api']}/api/v1{path}",
+        method=method,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={"content-type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=JOB_TIMEOUT_MS / 1000) as res:
+            return res.status, json.loads(res.read() or b"null")
+    except urllib.error.HTTPError as err:
+        return err.code, json.loads(err.read() or b"null")
+
+
+def _to_levels(stack: dict[str, Any], sid: str) -> None:
+    """Layout → activation → level development through the API (the stages
+    before the ones this test is about; every derived file was cleared by the
+    scenario PUT the UI just made)."""
+    status, catalogue = _api_call(stack, "POST", f"/scenarios/{sid}/design/layout-v2?sync=true")
+    assert status == 200 and catalogue["winnerId"], catalogue
+    status, _ = _api_call(
+        stack,
+        "POST",
+        f"/scenarios/{sid}/design/layout-v2/activate",
+        {"candidateId": catalogue["winnerId"]},
+    )
+    assert status == 200
+    status, levels = _api_call(stack, "POST", f"/scenarios/{sid}/design/levels")
+    assert status == 200 and levels["status"] == "SUCCESS", levels
+
+
+def _open_saved(page: Any, web: str, name: str, stage: str, glyph: str) -> None:
+    page.goto(web)
+    page.wait_for_selector('[data-testid="flow-graph"]', timeout=60_000)
+    page.click('header button:has-text("File")')
+    page.click('[role="menu"] [role="menuitem"]:has-text("Open…")')
+    page.locator('[role="menu"] ul [role="menuitem"]', has_text=name).first.click()
+    _wait_glyph(page, stage, glyph)
+
+
+def _apply_method(page: Any) -> list[str]:
+    """Apply the edited method through the reset-plan dialog; returns the
+    files the backend plan says the change deletes."""
+    _controls(page, "Apply method").click()
+    page.wait_for_selector('[role="dialog"]')
+    listed: list[str] = page.locator('[data-testid="method-will-delete"] li').all_inner_texts()
+    page.click('[role="dialog"] button:has-text("Apply method")')
+    page.wait_for_selector('[role="dialog"]', state="detached", timeout=JOB_TIMEOUT_MS)
+    _wait_glyph(page, "LAYOUT", "NEXT")
+    return listed
+
+
+def test_cut_fill_fill_cycle_is_chosen_generated_shown_and_reverted(
+    chromium: Any, stack: dict[str, Any]
+) -> None:
+    """E1 (rule 232) / directive T8 — the user path in a real browser over the
+    real API, on a small Cut & Fill mine: the per-cut cycle is the default;
+    choosing the per-panel-and-lift cycle leaves both numbers EMPTY and Apply
+    disabled until both are valid; a declared limit the panels exceed fails
+    production with the panel, the lift, the actual and the declared value;
+    the corrected input generates 84 cycles for 336 cuts, shown in the
+    production and schedule cards, the 4D readout (a filled cycle that is not
+    yet released), the Analysis workspace and the export; a second browser
+    context reads the stored mine back; Korean shows the reviewed labels;
+    switching back to the per-cut cycle lists and deletes the stale results.
+    The baked demo beside it is not touched."""
+    from tests.conftest import small_scenario
+
+    demos_dir = stack["data_dir"] / "demos"
+    demos_before = {
+        str(p.relative_to(demos_dir)): (p.stat().st_size, p.stat().st_mtime_ns)
+        for p in sorted(demos_dir.rglob("*"))
+        if p.is_file()
+    }
+    name = "E1 fill cycle mine"
+    document = small_scenario(with_fault=True).model_dump(
+        mode="json", by_alias=True, exclude={"id", "schema_version"}
+    )
+    document["name"] = name
+    document["mining"]["method"] = "CUT_AND_FILL"
+    status, created = _api_call(stack, "POST", "/scenarios", document)
+    assert status == 201, created
+    sid = str(created["id"])
+    assert "fillCycle" not in created["mining"]["methodParameters"]  # the default is per cut
+    assert _api_call(stack, "POST", f"/scenarios/{sid}/world/generate")[0] == 200
+
+    def scenario_fill() -> Any:
+        return _api_call(stack, "GET", f"/scenarios/{sid}")[1]["mining"]["methodParameters"].get(
+            "fillCycle"
+        )
+
+    context = chromium.new_context(viewport={"width": 1600, "height": 950}, accept_downloads=True)
+    guard = _ExternalGuard(context, (stack["web"], stack["api"]))
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        _open_saved(page, stack["web"], name, "SCENARIO", "DONE")
+        _click_stage(page, "METHOD")
+        page.wait_for_selector(FILL_SELECT)
+        apply = _controls(page, "Apply method")
+        # -- the per-cut cycle is what a new mine has ------------------------- #
+        assert page.input_value(FILL_SELECT) == "PER_CUT_V1"
+        assert page.locator(FILL_NOTE).count() == 1
+        assert page.locator(FILL_PREP).count() == 0 and page.locator(FILL_CAVEATS).count() == 0
+        assert apply.is_disabled()
+        # -- choosing V2: both numbers empty, Apply blocked, the reason shown -- #
+        page.select_option(FILL_SELECT, "PANEL_LIFT_V2")
+        page.wait_for_selector(FILL_PROBLEM)
+        assert page.input_value(FILL_PREP) == "" and page.input_value(FILL_LIMIT) == ""
+        assert "preparation time per cycle" in page.locator(FILL_PROBLEM).inner_text()
+        assert apply.is_disabled()
+        caveats = page.locator(FILL_CAVEATS).inner_text()
+        assert "Research scenario" in caveats and "not an unsupported span" in caveats
+        assert "per-cut stope preparation of the schedule is not used" in caveats
+        assert page.locator(FILL_NOTE).count() == 0
+        page.fill(FILL_PREP, "5")
+        assert "strike length limit" in page.locator(FILL_PROBLEM).inner_text()
+        assert apply.is_disabled()
+        page.fill(FILL_LIMIT, "0")
+        assert page.locator(FILL_PROBLEM).count() == 1 and apply.is_disabled()
+        # a declared limit BELOW the 50 m panels of this mine
+        page.fill(FILL_LIMIT, "30")
+        page.wait_for_selector(FILL_PROBLEM, state="detached")
+        assert not apply.is_disabled()
+        _apply_method(page)
+        assert scenario_fill() == {
+            "mode": "PANEL_LIFT_V2",
+            "preparationDaysPerCycle": 5.0,
+            "maxCycleStrikeM": 30.0,
+        }
+        # -- the limit is not met: production FAILS, nothing is split ---------- #
+        _to_levels(stack, sid)
+        page.reload()
+        _open_saved(page, stack["web"], name, "LEVELS", "DONE")
+        _click_stage(page, "PRODUCTION")
+        _controls(page, "Generate Cut & Fill").click()
+        _wait_glyph(page, "PRODUCTION", "FAILED")
+        failure = page.locator("body").inner_text()
+        assert "FILL_CYCLE_STRIKE_LIMIT_EXCEEDED: 84 of 84 fill cycles" in failure
+        assert "maxCycleStrikeM 30.0 m" in failure and "50.000000 m of strike" in failure
+        assert "panel PANEL:" in failure and "lift 0 of block BLOCK:" in failure
+        status, stored = _api_call(stack, "GET", f"/scenarios/{sid}/design/production")
+        assert stored["status"] == "FAILED" and stored["cuts"] == []
+        # -- the user corrects the input; the stale results are listed --------- #
+        _click_stage(page, "METHOD")
+        page.wait_for_selector(FILL_LIMIT)
+        assert (page.input_value(FILL_PREP), page.input_value(FILL_LIMIT)) == ("5", "30")
+        page.fill(FILL_LIMIT, "50")
+        deleted = _apply_method(page)
+        assert {"levels.json", "stopes.json", "layout_v2.json"} <= set(deleted), deleted
+        assert _api_call(stack, "GET", f"/scenarios/{sid}/design/production")[0] == 409
+        _to_levels(stack, sid)
+        page.reload()
+        _open_saved(page, stack["web"], name, "LEVELS", "DONE")
+        _generate(page, "NETWORK", "Build network")
+        _generate(page, "PRODUCTION", "Generate Cut & Fill")
+        _generate(page, "SCHEDULE", "Schedule development")
+        timeline = _api_call(stack, "GET", f"/scenarios/{sid}/design/timeline")[1]
+        assert timeline["metrics"]["productionTaskCount"] == 1176 == 3 * 336 + 2 * 84
+        assert timeline["metrics"]["fillCycleCount"] == 84
+        # -- shown: production card, schedule card ------------------------------ #
+        _click_stage(page, "PRODUCTION")
+        page.evaluate(EXPAND_DETAILS_JS)
+        results = page.locator("body").inner_text()
+        for text in (
+            "Fill per panel and lift (research)",
+            "84 for 336 cuts (up to 4 cuts per cycle)",
+            "50.00 m of the declared 50 m",
+            "8 cemented (sill mat cure 28 days) · 76 plain (backfill cure)",
+        ):
+            assert text in results, text
+        _click_stage(page, "SCHEDULE")
+        page.evaluate(EXPAND_DETAILS_JS)
+        assert (
+            "Fill cycles (one preparation and one cure each)" in page.locator("body").inner_text()
+        )
+        # -- 4D: a cycle that is filled and NOT released ------------------------ #
+        page.click('[data-testid="view-switcher"] button:has-text("4D")')
+        page.wait_for_selector(FOURD_CYCLES, timeout=JOB_TIMEOUT_MS)
+        assert page.locator(FOURD_CYCLES).inner_text() == (
+            "0 released · 0 filled, curing · 0 open · 84 not started"
+        )
+        tasks = {t["id"]: t for t in timeline["tasks"]}
+        first = timeline["production"]["fillCycles"][0]
+        curing = 0.5 * (tasks[first["cureTaskId"]]["startDay"] + first["releaseDay"])
+        page.evaluate(SET_DAY_JS, curing)
+        page.wait_for_function(
+            "(sel) => /[1-9]\\d* filled, curing/.test("
+            "document.querySelector(sel)?.textContent ?? '')",
+            arg=FOURD_CYCLES,
+        )
+        assert page.locator(FOURD_CYCLES).inner_text().startswith("0 released")
+        page.evaluate(SET_DAY_JS, timeline["endDay"])
+        page.wait_for_function(
+            "(sel) => (document.querySelector(sel)?.textContent ?? '')"
+            ".startsWith('84 released · 0 filled, curing · 0 open · 0 not started')",
+            arg=FOURD_CYCLES,
+        )
+        # -- Analysis names the cycle its numbers were built on ----------------- #
+        _click_stage(page, "ANALYSIS")
+        page.wait_for_selector('[data-testid="analysis-center"]')
+        page.wait_for_selector('[data-testid="analysis-kpis"]')
+        page.evaluate(EXPAND_DETAILS_JS)
+        page.wait_for_function("document.body.innerText.includes('84 (8 cemented)')")
+        # -- Korean: the reviewed labels ---------------------------------------- #
+        _click_stage(page, "METHOD")
+        page.wait_for_selector(FILL_SELECT)
+        page.click('[data-testid="locale-switch"] [data-locale="ko"]')
+        page.wait_for_function(
+            "(sel) => [...document.querySelectorAll(sel + ' option')]"
+            ".map((o) => o.textContent).join('|') === "
+            "'구간별 충전(기존)|패널·리프트별 충전(연구용)'",
+            arg=FILL_SELECT,
+        )
+        assert (
+            "무지보 허용 경간이나 안정성 판정값이 아닙니다"
+            in page.locator(FILL_CAVEATS).inner_text()
+        )
+        page.click('[data-testid="locale-switch"] [data-locale="en"]')
+        page.wait_for_selector('[data-testid="ribbon-tabs"] [data-step="SETUP"]:has-text("Setup")')
+        # -- export: the bundle declares and carries the cycles ----------------- #
+        _click_stage(page, "EXPORT")
+        with page.expect_download(timeout=JOB_TIMEOUT_MS) as download:
+            _controls(page, "Export MineExchange").click()
+        with zipfile.ZipFile(download.value.path()) as bundle:
+            entries = {n.split("/", 1)[1]: n for n in bundle.namelist()}
+            manifest = json.loads(bundle.read(entries["manifest.json"]))
+            exported = json.loads(bundle.read(entries["operations/timeline.json"]))
+        assert manifest["mineExchangeVersion"] == "1.3.1"
+        extension = manifest["extensions"]["cutFillFillCycles"]
+        assert (extension["mode"], extension["cycleCount"]) == ("PANEL_LIFT_V2", 84)
+        assert [c["releaseDay"] for c in exported["fillCycles"]] == [
+            c["releaseDay"] for c in timeline["production"]["fillCycles"]
+        ]
+        # -- save → resume: another browser context reads the stored mine ------- #
+        other = chromium.new_context(viewport={"width": 1600, "height": 950})
+        other_guard = _ExternalGuard(other, (stack["web"], stack["api"]))
+        try:
+            resumed = other.new_page()
+            _open_saved(resumed, stack["web"], name, "SCHEDULE", "DONE")
+            _click_stage(resumed, "METHOD")
+            resumed.wait_for_selector(FILL_LIMIT)
+            assert resumed.input_value(FILL_SELECT) == "PANEL_LIFT_V2"
+            assert (resumed.input_value(FILL_PREP), resumed.input_value(FILL_LIMIT)) == ("5", "50")
+            assert _controls(resumed, "Apply method").is_disabled()  # nothing pending
+            assert other_guard.problems() == []
+        finally:
+            other.close()
+        # -- back to the per-cut cycle: stale results listed and deleted -------- #
+        _click_stage(page, "METHOD")
+        page.wait_for_selector(FILL_SELECT)
+        page.select_option(FILL_SELECT, "PER_CUT_V1")
+        assert page.locator(FILL_PREP).count() == 0 and page.locator(FILL_NOTE).count() == 1
+        deleted = _apply_method(page)
+        assert {"stopes.json", "timeline.json", "network.json", "levels.json"} <= set(deleted)
+        assert scenario_fill() is None
+        for route in ("design/production", "design/timeline"):
+            assert _api_call(stack, "GET", f"/scenarios/{sid}/{route}")[0] == 409, route
+        _wait_glyph(page, "PRODUCTION", "WAITING")
+        assert errors == []
+        assert guard.problems() == []
+    finally:
+        context.close()
+    # the read-only demo beside it: byte- and stat-identical
+    assert {
+        str(p.relative_to(demos_dir)): (p.stat().st_size, p.stat().st_mtime_ns)
+        for p in sorted(demos_dir.rglob("*"))
+        if p.is_file()
+    } == demos_before

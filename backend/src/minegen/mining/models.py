@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Final, Literal
 
-from pydantic import Field
+from pydantic import Field, SerializerFunctionWrapHandler, model_serializer
 
 from minegen.core.enums import MiningMethodType
 from minegen.core.models import ApiModel
@@ -313,6 +313,74 @@ class CutFillMetrics(ApiModel):
     actual_mean_panel_length: float
 
 
+class CutFillCycle(ApiModel):
+    """E1 (rule 232) — ONE fill cycle of the ``PANEL_LIFT_V2`` plan: the cuts
+    of one panel × one lift, prepared once, stoped and mucked in the panel's
+    snake order, filled together and cured once. A cycle OWNS NO GEOMETRY: it
+    references its cuts (and their 1:1 backfills) by id; the bounds here are
+    the union of the member cuts' local bounds, recorded so the declared
+    strike limit can be read against the actual opening.
+
+    ``id`` is built from the block / panel / lift identity only — never from a
+    cut count or cut index — so it survives a re-partition of the same panel
+    × lift into a different number of cuts. ``prepTaskId`` / ``cureTaskId``
+    are the deterministic task identities the schedule creates for the
+    cycle (the PREP is anchored on the FIRST cut, the CURE on the LAST)."""
+
+    id: str
+    block_id: str
+    panel_id: str
+    panel_index: int
+    lift_index: int
+    lift_index_in_block: int
+    lower_level_id: str
+    upper_level_id: str
+    #: the production access CROSSCUT every cut of the cycle is mined from
+    access_development_id: str
+    #: every backfill of the cycle is a cemented sill-mat fill (True) or
+    #: every one is plain (False) — a mixed cycle is refused
+    cemented: bool
+    #: member cuts in mining order (the panel's snake order inside the lift)
+    cut_ids: list[str]
+    #: the 1:1 backfill records of ``cutIds``, in the same order
+    backfill_ids: list[str]
+    local_bounds: LocalBounds
+    #: actual opened strike length ``max(uMax) − min(uMin)`` (metres)
+    strike_length: float
+    down_dip_span: float
+    vertical_height: float
+    thickness: float
+    #: Σ cut volume == Σ backfill volume: the largest void the cycle opens
+    geometric_volume_m3: float = Field(alias="geometricVolumeM3")
+    tonnes: float
+    prep_task_id: str
+    cure_task_id: str
+
+
+class CutFillCyclePlan(ApiModel):
+    """E1 (rule 232) — the persisted ``PANEL_LIFT_V2`` fill-cycle plan of a
+    Cut & Fill production artifact: the resolved cycle inputs (echo of
+    ``CutFillParameters.fillCycle``, the ONE authority the schedule and every
+    consumer read) plus every cycle in start order (panel start order, then
+    lifts bottom → top). Present ONLY for PANEL_LIFT_V2 — a PER_CUT_V1
+    artifact carries no ``fillCyclePlan`` key at all.
+
+    ``maxCycleStrikeM`` is the user-declared assumption the cycles were
+    accepted under and ``maxCycleStrikeLength`` the largest ACTUAL one;
+    neither is an unsupported span, a stability criterion or any other
+    geotechnical value."""
+
+    mode: Literal["PANEL_LIFT_V2"]
+    preparation_days_per_cycle: float
+    max_cycle_strike_m: float
+    cycle_count: int
+    cemented_cycle_count: int
+    max_cuts_per_cycle: int
+    max_cycle_strike_length: float
+    max_cycle_volume_m3: float = Field(alias="maxCycleVolumeM3")
+    cycles: list[CutFillCycle]
+
+
 class CutFillPayload(ApiModel):
     status: Literal["SUCCESS", "FAILED"]
     failure_reason: str | None
@@ -330,6 +398,21 @@ class CutFillPayload(ApiModel):
     backfills: list[CutFillBackfill]
     rib_pillars: list[CutFillRibPillar]
     metrics: CutFillMetrics | None
+    #: E1 (rule 232): the PANEL_LIFT_V2 fill-cycle plan; ``None`` — and
+    #: OMITTED from serialization — for the retained PER_CUT_V1 cycle, whose
+    #: document is byte-for-byte the pre-E1 one. ``cutFillModelVersion`` stays
+    #: 2: the block is optional and additive, and a version bump would turn
+    #: every stored V1 artifact LEGACY
+    fill_cycle_plan: CutFillCyclePlan | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_fill_cycle_plan(self, handler: SerializerFunctionWrapHandler) -> Any:
+        out = handler(self)
+        if isinstance(out, dict):
+            for key in ("fillCyclePlan", "fill_cycle_plan"):
+                if key in out and out[key] is None:
+                    del out[key]
+        return out
 
 
 # -- Room & Pillar (Phase 21C) ----------------------------------------------- #

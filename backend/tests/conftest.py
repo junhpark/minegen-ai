@@ -69,6 +69,11 @@ MODULE_MARKERS: dict[str, tuple[str, ...]] = {
     "test_exchange_timeline_e2e": ("e2e",),
     "test_adapters_e2e": ("e2e",),
     "test_results_e2e": ("e2e",),
+    # E1 (rule 232): Cut & Fill fill cycles through the real API — scenario,
+    # production, timeline, scene, analysis, MineExchange, AnyLogic over stored
+    # files (two module-scoped stacks plus one per-test stack with three
+    # regenerations)
+    "test_fill_cycle_e2e": ("e2e",),
     # Hardening H1 §4.5: the guided-workflow shell in a real headless browser
     # over a live backend + Vite dev server (one BASELINE chain: minutes)
     "test_shell_e2e": ("e2e", "slow"),

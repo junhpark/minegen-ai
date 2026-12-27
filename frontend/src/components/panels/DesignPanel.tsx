@@ -12,6 +12,7 @@ import { Metrics } from '@/components/ui/MetricRow'
 import { StageSlot, WorkflowCard } from '@/components/ui/WorkflowCard'
 import { MethodChangeDialog } from '@/components/panels/MethodChangeDialog'
 import { MiningMethodCard } from '@/components/panels/MiningMethodCard'
+import { FILL_CYCLE_LABEL } from '@/components/panels/miningDraft'
 import {
   PRODUCTION_ACTION,
   PRODUCTION_UNIT_NOUN,
@@ -1113,6 +1114,13 @@ function MiningView(p: DesignPanelBodyProps) {
                         tm.firstStopingDay !== null ? `day ${tm.firstStopingDay.toFixed(0)}` : '—',
                     }
                   : null,
+                // E1 (rule 232): only a PANEL_LIFT_V2 schedule carries cycles
+                tm && tm.fillCycleCount !== undefined
+                  ? {
+                      label: 'Fill cycles (one preparation and one cure each)',
+                      value: tm.fillCycleCount,
+                    }
+                  : null,
               ]}
             />
           ) : null
@@ -1146,6 +1154,7 @@ function productionRows(
       { label: 'Geometric volume', value: mm3(m.totalGeometricVolumeM3) },
       { label: 'Tonnes (planning)', value: mt(m.totalTonnes) },
       { label: 'Grade proxy', value: m.weightedMeanGradeProxy?.toFixed(2) ?? '—' },
+      ...fillCycleRows(production, m.cutCount),
     ]
   }
   if (production.method === 'ROOM_AND_PILLAR' && 'roomCount' in m) {
@@ -1168,4 +1177,58 @@ function productionRows(
     ]
   }
   return []
+}
+
+/**
+ * E1 (rule 232) — the fill cycle the production was generated under: every
+ * value is the backend's persisted `fillCyclePlan` (or its absence, which is
+ * the per-cut cycle); nothing is grouped or counted here.
+ */
+function fillCycleRows(
+  production: ProductionPayload,
+  cutCount: number,
+): { label: string; value: string }[] {
+  if (production.method !== 'CUT_AND_FILL') return []
+  const plan = production.fillCyclePlan
+  if (!plan) {
+    return [
+      { label: 'Fill cycle', value: FILL_CYCLE_LABEL.PER_CUT_V1 },
+      { label: 'Fill cycles', value: tr('{n} (one per cut)', { n: cutCount }) },
+    ]
+  }
+  const sillCure = production.sequencing?.sillMatCureDays
+  return [
+    { label: 'Fill cycle', value: FILL_CYCLE_LABEL.PANEL_LIFT_V2 },
+    {
+      label: 'Fill cycles',
+      value: tr('{n} for {cuts} cuts (up to {max} cuts per cycle)', {
+        n: plan.cycleCount,
+        cuts: cutCount,
+        max: plan.maxCutsPerCycle,
+      }),
+    },
+    {
+      label: 'Longest cycle (strike)',
+      value: tr('{actual} m of the declared {limit} m', {
+        actual: plan.maxCycleStrikeLength.toFixed(2),
+        limit: plan.maxCycleStrikeM,
+      }),
+    },
+    {
+      label: 'Largest cycle void',
+      value: `${plan.maxCycleVolumeM3.toFixed(0)} m³`,
+    },
+    {
+      label: 'Preparation per cycle',
+      value: tr('{n} days', { n: plan.preparationDaysPerCycle }),
+    },
+    {
+      label: 'Cure by fill class',
+      value: tr('{cemented} cemented (sill mat cure {days} days) · {plain} plain (backfill cure)', {
+        cemented: plan.cementedCycleCount,
+        days: sillCure ?? '—',
+        plain: plan.cycleCount - plan.cementedCycleCount,
+      }),
+    },
+  ]
 }

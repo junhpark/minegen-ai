@@ -98,4 +98,22 @@ describe('4D results card (PR-2 H3 §7)', () => {
     }
     expect(render(partial, 0)).toContain('requires schedule')
   })
+  it('shows the Cut & Fill fill cycles of the day only for a PANEL_LIFT_V2 schedule (E1)', () => {
+    // every other schedule: no fill-cycle row and no note
+    const plain = render(payload(true), 45)
+    expect(plain).not.toContain('fourd-fill-cycles')
+    expect(plain).not.toContain('Fill cycles')
+    const html = renderToStaticMarkup(
+      <FourDResultsBody
+        payload={payload(true)}
+        currentDay={45}
+        loading={false}
+        error={null}
+        fillCycles={{ total: 84, notStarted: 60, open: 3, filledNotReleased: 2, released: 19 }}
+      />,
+    )
+    expect(html).toContain('data-testid="fourd-fill-cycles"')
+    expect(html).toContain('19 released · 2 filled, curing · 3 open · 60 not started')
+    expect(html).toContain('before its fill cycle is released')
+  })
 })

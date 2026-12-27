@@ -19,6 +19,8 @@ from minegen.core.models import ApiModel
 
 __all__ = [
     "COORDINATE_FRAME",
+    "FILL_CYCLE_EXTENSION",
+    "FILL_CYCLE_EXTENSION_VERSION",
     "GLTF_FRAME",
     "MINE_EXCHANGE_VERSION",
     "NETWORK_DIRECTION_SEMANTICS",
@@ -84,6 +86,24 @@ __all__ = [
 #: STL / OBJ / DXF / CSV bytes are unchanged, a GLB differs only in the
 #: version string of its generator / node extras.
 MINE_EXCHANGE_VERSION = "1.3.1"
+#: E1 (rule 232) — the Cut & Fill FILL-CYCLE extension. ``mineExchangeVersion``
+#: stays 1.3.1: a version bump would change the bytes of EVERY bundle (the
+#: manifest, every document header, every GLB generator string), and a bundle
+#: of a Longhole, Room & Pillar or PER_CUT_V1 Cut & Fill scenario must stay
+#: byte-for-byte what it was. A bundle of a ``PANEL_LIFT_V2`` scenario instead
+#: DECLARES this separately versioned extension under ``manifest.extensions``
+#: (the slot the contract reserves for version-compatible extensions) and
+#: carries its additive fields: ``parameters.fillCycle``
+#: (``semantics/mining_method.json``, ``production/cut_fill.json``),
+#: ``fillCyclePlan`` (``production/cut_fill.json``) and ``fillCycleMode`` /
+#: ``fillCycles`` / ``metrics.fillCycleCount`` (``operations/timeline.json``).
+#: No new file, entity kind, semantic type or omission group; a consumer that
+#: does not know the extension reads the bundle as 1.3.1 by ignoring those
+#: fields, and one that does can refuse a bundle whose extension it does not
+#: support. A bundle that does not declare the extension carries none of the
+#: fields — its Cut & Fill cycle is PER_CUT_V1.
+FILL_CYCLE_EXTENSION = "cutFillFillCycles"
+FILL_CYCLE_EXTENSION_VERSION = "1.0.0"
 #: MineGen canonical frame: X East, Y North, Z Up, metres (CLAUDE.md rule 3)
 COORDINATE_FRAME = "LOCAL_ENU_Z_UP"
 #: glTF scene convention after the explicit root transform (x, z, −y)
@@ -431,6 +451,40 @@ class ExchangeTimelineMetrics(ApiModel):
     production_task_count: int | None = None
     production_object_count: int | None = None
     production_target_kind: str | None = None
+    #: ``cutFillFillCycles`` extension: number of PANEL_LIFT_V2 fill cycles;
+    #: OMITTED when the timeline carries none (every pre-extension document
+    #: keeps its bytes)
+    fill_cycle_count: int | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_fill_cycle_count(self, handler: SerializerFunctionWrapHandler) -> Any:
+        out = handler(self)
+        if isinstance(out, dict):
+            for key in ("fillCycleCount", "fill_cycle_count"):
+                if key in out and out[key] is None:
+                    del out[key]
+        return out
+
+
+class ExchangeFillCycleState(ApiModel):
+    """``cutFillFillCycles`` extension — the temporal record of one Cut &
+    Fill fill cycle in ``operations/timeline.json``: the cycle OWNS its
+    preparation and cure tasks (``prepTaskId`` is anchored on the first cut,
+    ``cureTaskId`` on the last; the other cuts carry neither), its cuts in
+    mining order and ``releaseDay`` — the end of the cure, when the filled
+    floor is released to the next operation. A cut may already be BACKFILLED
+    (``productionStates``) while its cycle is not yet released."""
+
+    cycle_id: str
+    block_id: str
+    panel_id: str
+    lift_index_in_block: int
+    cemented: bool
+    cut_ids: list[str]
+    cut_entity_ids: list[str]
+    prep_task_id: str
+    cure_task_id: str
+    release_day: float
 
 
 class ExchangeTimeline(ApiModel):
@@ -445,6 +499,18 @@ class ExchangeTimeline(ApiModel):
     developments: list[ExchangeDevelopmentProgress]
     production_states: list[ExchangeProductionState]
     metrics: ExchangeTimelineMetrics | None
+    #: ``cutFillFillCycles`` extension (PANEL_LIFT_V2 only); OMITTED otherwise
+    fill_cycle_mode: Literal["PANEL_LIFT_V2"] | None = None
+    fill_cycles: list[ExchangeFillCycleState] | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_fill_cycles(self, handler: SerializerFunctionWrapHandler) -> Any:
+        out = handler(self)
+        if isinstance(out, dict):
+            for key in ("fillCycleMode", "fill_cycle_mode", "fillCycles", "fill_cycles"):
+                if key in out and out[key] is None:
+                    del out[key]
+        return out
 
 
 # --------------------------------------------------------------------------- #
@@ -509,6 +575,19 @@ class ExchangeCapability(ApiModel):
 # --------------------------------------------------------------------------- #
 
 
+class ExchangeFillCycleParameters(ApiModel):
+    """``cutFillFillCycles`` extension — the declared Cut & Fill fill cycle
+    (``mining.methodParameters.fillCycle``). ``preparationDaysPerCycle`` is
+    the only preparation a cycle uses (the per-cut
+    ``schedule.stopePreparationDays`` is not added); ``maxCycleStrikeM`` is a
+    declared scenario assumption the cycles were accepted under — never an
+    unsupported span or a stability criterion."""
+
+    mode: Literal["PANEL_LIFT_V2"]
+    preparation_days_per_cycle: float
+    max_cycle_strike_m: float
+
+
 class ExchangeCutFillParameters(ApiModel):
     """Typed projection of ``mining.methodParameters`` (CUT_AND_FILL): the
     1.2.0 lift / cut targets plus the 1.3.1 H2-CF sequencing axes and
@@ -524,6 +603,18 @@ class ExchangeCutFillParameters(ApiModel):
     rib_pillar_width_m: float
     max_concurrent_panels: int
     sill_mat_cure_days: float
+    #: ``cutFillFillCycles`` extension: the declared PANEL_LIFT_V2 fill cycle;
+    #: OMITTED for PER_CUT_V1 (the DTO then is byte-for-byte the 1.3.1 one)
+    fill_cycle: ExchangeFillCycleParameters | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_fill_cycle(self, handler: SerializerFunctionWrapHandler) -> Any:
+        out = handler(self)
+        if isinstance(out, dict):
+            for key in ("fillCycle", "fill_cycle"):
+                if key in out and out[key] is None:
+                    del out[key]
+        return out
 
 
 class ExchangeRoomPillarParameters(ApiModel):
@@ -854,6 +945,57 @@ class ExchangeCutFillMetrics(ApiModel):
     actual_mean_panel_length: float
 
 
+class ExchangeFillCycle(ApiModel):
+    """``cutFillFillCycles`` extension — one fill cycle of ``production/
+    cut_fill.json``: the cuts of one panel × one lift (mining order) that
+    are prepared once, filled together and cured once. SEMANTIC only: it
+    references its CUT / BACKFILL entities and owns no geometry file; the
+    bounds are the union of its cuts' local bounds. ``cycleId`` names the
+    block, the panel and the lift — never a cut — so it survives a
+    re-partition of the same panel × lift."""
+
+    cycle_id: str
+    block_id: str
+    panel_id: str
+    panel_index: int
+    lift_index: int
+    lift_index_in_block: int
+    lower_level_id: str
+    upper_level_id: str
+    access_development_id: str
+    access_entity_id: str | None
+    cemented: bool
+    cut_ids: list[str]
+    cut_entity_ids: list[str]
+    backfill_ids: list[str]
+    backfill_entity_ids: list[str]
+    local_bounds: ExchangeStopeBounds
+    strike_length: float
+    down_dip_span: float
+    vertical_height: float
+    thickness: float
+    geometric_volume_m3: float
+    tonnes: float
+    prep_task_id: str
+    cure_task_id: str
+
+
+class ExchangeFillCyclePlan(ApiModel):
+    """``cutFillFillCycles`` extension — the PANEL_LIFT_V2 fill-cycle plan of
+    the exported Cut & Fill production (authority: the active production
+    artifact's ``fillCyclePlan``), cycles in start order."""
+
+    mode: Literal["PANEL_LIFT_V2"]
+    preparation_days_per_cycle: float
+    max_cycle_strike_m: float
+    cycle_count: int
+    cemented_cycle_count: int
+    max_cuts_per_cycle: int
+    max_cycle_strike_length: float
+    max_cycle_volume_m3: float
+    cycles: list[ExchangeFillCycle]
+
+
 class ExchangeProductionCutFill(ApiModel):
     """``production/cut_fill.json`` — the semantic document of the exported
     Cut & Fill production (authority: the active production artifact);
@@ -877,6 +1019,17 @@ class ExchangeProductionCutFill(ApiModel):
     rib_pillars: list[ExchangeCutFillRibPillar]
     metrics: ExchangeCutFillMetrics | None
     notes: list[str] = []
+    #: ``cutFillFillCycles`` extension (PANEL_LIFT_V2 only); OMITTED otherwise
+    fill_cycle_plan: ExchangeFillCyclePlan | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_fill_cycle_plan(self, handler: SerializerFunctionWrapHandler) -> Any:
+        out = handler(self)
+        if isinstance(out, dict):
+            for key in ("fillCyclePlan", "fill_cycle_plan"):
+                if key in out and out[key] is None:
+                    del out[key]
+        return out
 
 
 class ExchangeRoom(ApiModel):

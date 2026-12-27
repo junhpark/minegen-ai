@@ -23,13 +23,14 @@ nothing else selects a method.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from minegen.core.enums import MiningMethodType, ObjectState, TaskType
 from minegen.levels.models import ProductionDevelopment
 from minegen.mining.models import ProductionPayload, StopesPayload
-from minegen.scheduling.models import ProductionTargetKind, TaskBasis
+from minegen.scheduling.models import ProductionTargetKind, TaskBasis, TimelineTask
 
 if TYPE_CHECKING:
     from minegen.core.models import MiningConfig, Scenario
@@ -223,16 +224,46 @@ class ProductionUnitSpec:
 
 
 @dataclass(frozen=True)
+class ProductionCycleSpec:
+    """E1 (rule 232) — one production CYCLE: an ordered group of units that
+    shares ONE preparation task (anchored on its first unit) and ONE cure
+    task (anchored on its last unit). The cycle is the OWNER of those two
+    tasks; its units own the rest. The builder verifies the anchoring and
+    records ``releaseDay = cure.endDay``."""
+
+    cycle_id: str
+    block_id: str
+    panel_id: str
+    lift_index_in_block: int
+    cemented: bool
+    unit_ids: tuple[str, ...]
+    prep_task_id: str
+    cure_task_id: str
+
+
+@dataclass(frozen=True)
 class ProductionScheduleSpec:
     """The method's production schedule: tasks in insertion order, the
     temporal units they drive and the aggregate contract the builder
-    verifies (``tasks_per_unit × units == tasks``)."""
+    verifies — ``tasks_per_unit × units + tasks_per_cycle × cycles ==
+    tasks``. Every pre-E1 schedule (Longhole, Room & Pillar, Cut & Fill
+    PER_CUT_V1) declares no cycle, so its contract is the unchanged
+    ``tasks_per_unit × units == tasks``.
+
+    A schedule WITH cycles (Cut & Fill PANEL_LIFT_V2) must also carry
+    ``verify_tasks``: the method's own contract over the SOLVED task graph —
+    the expected task set, ownership, precedence, bases and times, derived
+    from the production artifact and never from ``tasks`` above. The builder
+    refuses a cycle schedule without one (a count alone is not a contract)."""
 
     target_kind: ProductionTargetKind
     tasks: list[ProductionTaskSpec]
     units: list[ProductionUnitSpec]
     tasks_per_unit: int
     scheduled_tonnes: float
+    tasks_per_cycle: int = 0
+    cycles: tuple[ProductionCycleSpec, ...] | None = None
+    verify_tasks: Callable[[Mapping[str, TimelineTask]], str | None] | None = None
 
 
 @dataclass(frozen=True)

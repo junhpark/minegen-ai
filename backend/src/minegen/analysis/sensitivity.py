@@ -289,7 +289,18 @@ def evaluate_what_if(inputs: SensitivityInputs, factors: WhatIfFactors) -> WhatI
                 undiscounted_net_cashflow=None,
             )
         try:
-            per_unit = verify_timeline(a.scenario.mining.method, what_if, network, payload)
+            # E1 (rule 232): the in-memory reschedule reads the SAME production
+            # artifact and scenario, so a PANEL_LIFT_V2 fill cycle and its
+            # membership survive the what-if; the fill-cycle contract is
+            # re-checked against the SCALED schedule the reschedule used
+            per_unit = verify_timeline(
+                a.scenario.mining.method,
+                what_if,
+                network,
+                payload,
+                production_raw=a.production.raw,
+                schedule=scenario.schedule,
+            )
         except AnalysisSourceInconsistentError as exc:  # pragma: no cover - builder contract
             return WhatIfOutcome(
                 status="FAILED",

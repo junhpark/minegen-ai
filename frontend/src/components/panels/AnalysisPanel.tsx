@@ -39,6 +39,7 @@ import { CashflowCharts, CashflowTable } from './CashflowTable'
 import { EconomicsConfigEditor } from './EconomicsConfigEditor'
 import { economicsIdentity } from './economicsDraft'
 import { levelCoverageLines } from './levelCoverage'
+import { FILL_CYCLE_LABEL } from './miningDraft'
 import { LayoutComparisonBody } from './LayoutComparisonPanel'
 import { RulebookBody } from './RulebookPanel'
 import { ScheduleBody } from './SchedulePanel'
@@ -577,6 +578,20 @@ function detailRows(d: ProductionDetail | null): { label: string; value: string 
       { label: 'Lifts', value: fmt0(d.liftCount) },
       { label: 'Backfills', value: fmt0(d.backfillCount) },
       { label: 'Backfill volume (not production)', value: cubic(d.totalBackfillVolumeM3) },
+      // E1 (rule 232): the fill cycle the schedule and the cashflow timing
+      // of this analysis were built on (absent == the per-cut cycle)
+      ...(d.fillCycleMode !== undefined && d.fillCycleCount !== undefined
+        ? [
+            { label: 'Fill cycle', value: FILL_CYCLE_LABEL[d.fillCycleMode] },
+            {
+              label: 'Fill cycles',
+              value: tr('{n} ({cemented} cemented)', {
+                n: fmt0(d.fillCycleCount),
+                cemented: fmt0(d.cementedFillCycleCount ?? 0),
+              }),
+            },
+          ]
+        : []),
     ]
   }
   return [

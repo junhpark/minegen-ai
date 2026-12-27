@@ -20,6 +20,8 @@ import math
 from collections import Counter
 from typing import Any
 
+from minegen.mining.methods.fill_cycles import fill_cycle_plan_integrity
+
 #: relative agreement of a backfill's persisted volume with its cut's
 BACKFILL_VOLUME_REL_TOL = 1e-9
 
@@ -38,7 +40,8 @@ def cut_fill_integrity(payload: dict[str, Any]) -> str | None:
     one panel and one block, every panel in exactly one block, the cemented
     flag exactly on the bottom lift of a sill-mat block, rib pillars disjoint
     from cuts, and the persisted start orders permutations of the panels /
-    blocks they order."""
+    blocks they order. E1 (rule 232): a document that carries a
+    ``fillCyclePlan`` must carry the plan of its own cuts."""
     cuts: list[dict[str, Any]] = list(payload["cuts"])
     backfills: list[dict[str, Any]] = list(payload["backfills"])
     cut_ids = [str(c["id"]) for c in cuts]
@@ -78,7 +81,10 @@ def cut_fill_integrity(payload: dict[str, Any]) -> str | None:
                 f"{CUT_FILL_TAG}: backfill {b['id']} volume {vol!r} m³ disagrees with its "
                 f"cut's geometric volume {declared!r} m³"
             )
-    return None
+    # E1 (rule 232): a persisted PANEL_LIFT_V2 fill-cycle plan must BE the
+    # plan of these cuts (re-derived, READ ≠ TRUST); a PER_CUT_V1 document
+    # carries none and is checked exactly as before
+    return fill_cycle_plan_integrity(payload)
 
 
 def _cut_fill_structure(

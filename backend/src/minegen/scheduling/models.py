@@ -111,6 +111,27 @@ class ProductionUnitTimeline(ApiModel):
     transitions: list[StateTransition]
 
 
+class FillCycleTimeline(ApiModel):
+    """E1 (rule 232) — the temporal record of ONE Cut & Fill fill cycle
+    (``PANEL_LIFT_V2``): the cycle OWNS its preparation and cure tasks (the
+    PREP is anchored on the first cut, the CURE on the last — the other cuts
+    of the cycle carry neither, and no zero-day placeholder is created for
+    them), and ``releaseDay`` is the day the cured fill is released to the
+    next operation (``== cure.endDay``). A cut of the cycle may already be
+    BACKFILLED while the cycle is not yet released. Membership is by id only
+    (rule 81): geometry stays with the production artifact."""
+
+    cycle_id: str
+    block_id: str
+    panel_id: str
+    lift_index_in_block: int
+    cemented: bool
+    cut_ids: list[str]
+    prep_task_id: str
+    cure_task_id: str
+    release_day: float
+
+
 class ProductionTimeline(ApiModel):
     """Phase 21B/C generic production block — present ONLY for a
     non-Longhole active method (the Longhole payload keeps ``stopes``)."""
@@ -118,9 +139,28 @@ class ProductionTimeline(ApiModel):
     method: str
     target_kind: ProductionTargetKind
     units: list[ProductionUnitTimeline]
+    #: E1 (rule 232): the Cut & Fill PANEL_LIFT_V2 cycles; ``None`` — and
+    #: OMITTED from serialization — for every other schedule (PER_CUT_V1 and
+    #: Room & Pillar keep their pre-E1 block byte for byte)
+    fill_cycle_mode: Literal["PANEL_LIFT_V2"] | None = None
+    fill_cycles: list[FillCycleTimeline] | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_fill_cycles(self, handler: SerializerFunctionWrapHandler) -> Any:
+        out = handler(self)
+        if isinstance(out, dict):
+            for key in ("fillCycleMode", "fill_cycle_mode", "fillCycles", "fill_cycles"):
+                if key in out and out[key] is None:
+                    del out[key]
+        return out
 
 
-_OPTIONAL_PRODUCTION_KEYS = ("productionTaskCount", "productionObjectCount", "productionTargetKind")
+_OPTIONAL_PRODUCTION_KEYS = (
+    "productionTaskCount",
+    "productionObjectCount",
+    "productionTargetKind",
+    "fillCycleCount",
+)
 
 
 class TimelineMetrics(ApiModel):
@@ -139,6 +179,8 @@ class TimelineMetrics(ApiModel):
     production_task_count: int | None = None
     production_object_count: int | None = None
     production_target_kind: ProductionTargetKind | None = None
+    #: E1 (rule 232): number of PANEL_LIFT_V2 fill cycles; OMITTED when absent
+    fill_cycle_count: int | None = None
 
     @model_serializer(mode="wrap")
     def _omit_absent_production(self, handler: SerializerFunctionWrapHandler) -> Any:
@@ -151,6 +193,7 @@ class TimelineMetrics(ApiModel):
                 "production_task_count",
                 "production_object_count",
                 "production_target_kind",
+                "fill_cycle_count",
             ):
                 if key in out and out[key] is None:
                     del out[key]

@@ -461,6 +461,30 @@ Manhattan index distance from the central cell (the cell containing u = v =
 0), then row, then column; one front. Both are deterministic sequencing
 BASELINES (rule 82), never resource optimizations.
 
+**Cut & Fill fill cycles (E1, rule 232).** The per-cut chain above is
+`PER_CUT_V1`. Under the explicit `PANEL_LIFT_V2` a cycle is the cuts of one
+panel × one lift (key `blockId + panelId + liftIndexInBlock`; one access, one
+fill class, contiguous along strike in the snake order, exactly the panel's
+mined span; `max(uMax) − min(uMin) ≤ maxCycleStrikeM` or production FAILS):
+
+    PREP(cycle)  →  STOPING(c₀) → MUCKING(c₀) → STOPING(c₁) → MUCKING(c₁) → …
+                 →  BACKFILL(c₀) [after EVERY MUCKING] → BACKFILL(c₁) → …
+                 →  CURE(cycle)            releaseDay = CURE.endDay
+
+    tasks = 3·N + 2·G        (PER_CUT_V1: 5·N)
+
+`PREP` lasts `preparationDaysPerCycle` (the per-cut
+`schedule.stopePreparationDays` is not added), `CURE` lasts `sillMatCureDays`
+for a cemented cycle and `schedule.backfillCureDays` otherwise. A PREP waits
+for the panel's access crosscut, the previous cycle's CURE in the same panel,
+the panel-slot gate (`maxConcurrentPanels`) and the block-order gate, each
+expressed on cycle CUREs. With one cut per cycle and equal preparation the
+two cycles are the same schedule; re-partitioning a cycle into more cuts
+changes no preparation + cure total and no cycle end day (the stoping and
+mucking durations are linear in tonnes), only how early the first muck comes
+out. Hand check (2 cuts of 100 t / 50 m³, 100 t/day, 100 m³/day, 5 + 7
+days): V1 ends on day 29, V2 on day 17.
+
 The volumetric level-development mesh is deliberately DEFERRED: independent
 capped tubes overlapped at T-junctions would leave false internal walls at
 every crosscut mouth; junction openings belong to a later mesh/walkthrough

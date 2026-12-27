@@ -2,16 +2,27 @@ import { useState } from 'react'
 import { ActionButton } from '@/components/ui/ActionButton'
 import { Metrics } from '@/components/ui/MetricRow'
 import { WorkflowCard } from '@/components/ui/WorkflowCard'
-import type { BlockOrder, MethodParameters, MiningConfig, StopingDirection } from '@/types/api'
+import type {
+  BlockOrder,
+  FillCycleMode,
+  MethodParameters,
+  MiningConfig,
+  StopingDirection,
+} from '@/types/api'
 import type { MiningMethodType } from '@/types/enums'
 import type { AvailableMethod, MiningMethodSummary } from '@/types/scene'
 import {
+  FILL_CYCLE_LABEL,
   IMPLEMENTATION_LABEL,
   type MiningDraftState,
+  fillCycleDraftProblem,
+  fillCycleModeOf,
   miningDraftFor,
   miningDraftIsDirty,
   persistedMining,
   reconcileMiningDraft,
+  withFillCycleMode,
+  withFillCycleValue,
 } from './miningDraft'
 import { tr } from '@/i18n/t'
 
@@ -87,6 +98,36 @@ export function MiningMethodCard({ summary, identity, pending, enabled, onApply 
         : d,
     )
   const mp = draft.methodParameters
+  // E1 (rule 232): the two PANEL_LIFT_V2 numbers are user input only — an
+  // unset one is an EMPTY field (never 0, never a frontend default) and
+  // blocks Apply with the reason shown under the fields
+  const fillProblem = fillCycleDraftProblem(draft)
+  const fillNum = (
+    label: string,
+    key: 'preparationDaysPerCycle' | 'maxCycleStrikeM',
+    value: number,
+    step: number,
+  ) => (
+    <label key={key} className="block">
+      <span className="mb-0.5 block text-[10px] text-mute">{tr(label)}</span>
+      <input
+        type="number"
+        data-testid={`fill-cycle-${key}`}
+        className={FIELD}
+        value={Number.isFinite(value) ? value : ''}
+        step={step}
+        min={0}
+        onChange={(e) => {
+          const v = e.target.value.trim() === '' ? Number.NaN : Number(e.target.value)
+          setDraft((d) =>
+            d.methodParameters?.kind === 'CUT_AND_FILL'
+              ? { ...d, methodParameters: withFillCycleValue(d.methodParameters, key, v) }
+              : d,
+          )
+        }}
+      />
+    </label>
+  )
   return (
     <WorkflowCard
       stage="METHOD"
@@ -203,6 +244,89 @@ export function MiningMethodCard({ summary, identity, pending, enabled, onApply 
                 sequencing assumptions; sill-mat cure is a planning duration.
               </p>
             ) : null}
+            {mp?.kind === 'CUT_AND_FILL'
+              ? [
+                  <label key="fill-cycle" className="col-span-2 block">
+                    <span className="mb-0.5 block text-[10px] text-mute">{tr('Fill cycle')}</span>
+                    <select
+                      data-testid="fill-cycle-select"
+                      className={FIELD}
+                      value={fillCycleModeOf(mp)}
+                      onChange={(e) =>
+                        setDraft((d) =>
+                          d.methodParameters?.kind === 'CUT_AND_FILL'
+                            ? {
+                                ...d,
+                                methodParameters: withFillCycleMode(
+                                  d.methodParameters,
+                                  e.target.value as FillCycleMode,
+                                ),
+                              }
+                            : d,
+                        )
+                      }
+                    >
+                      <option value="PER_CUT_V1">{tr(FILL_CYCLE_LABEL.PER_CUT_V1)}</option>
+                      <option value="PANEL_LIFT_V2">{tr(FILL_CYCLE_LABEL.PANEL_LIFT_V2)}</option>
+                    </select>
+                  </label>,
+                  ...(mp.fillCycle
+                    ? [
+                        fillNum(
+                          'Preparation per cycle (days)',
+                          'preparationDaysPerCycle',
+                          mp.fillCycle.preparationDaysPerCycle,
+                          0.5,
+                        ),
+                        fillNum(
+                          'Cycle strike length limit (m)',
+                          'maxCycleStrikeM',
+                          mp.fillCycle.maxCycleStrikeM,
+                          1,
+                        ),
+                      ]
+                    : []),
+                ]
+              : null}
+            {mp?.kind === 'CUT_AND_FILL' && !mp.fillCycle ? (
+              <p className="col-span-2 text-[10px] text-mute" data-testid="fill-cycle-note">
+                {tr(
+                  'Fill per cut: every cut is prepared, filled and cured on its own, so a shorter cut length adds preparation and cure time.',
+                )}
+              </p>
+            ) : null}
+            {mp?.kind === 'CUT_AND_FILL' && mp.fillCycle ? (
+              <div
+                className="col-span-2 flex flex-col gap-1 text-[10px] text-mute"
+                data-testid="fill-cycle-caveats"
+              >
+                {fillProblem ? (
+                  <p role="alert" className="text-danger" data-testid="fill-cycle-problem">
+                    {tr(fillProblem)}
+                  </p>
+                ) : null}
+                <p>
+                  {tr(
+                    'Research scenario — one lift of one panel is one fill cycle: prepared once, its cuts stoped and mucked in turn, filled together and cured once. Overhand stoping only; lifts are never merged.',
+                  )}
+                </p>
+                <p>
+                  {tr(
+                    'The preparation time above is the only preparation of a cycle; the per-cut stope preparation of the schedule is not used in this mode.',
+                  )}
+                </p>
+                <p>
+                  {tr(
+                    'The strike length limit is your declared assumption — not an unsupported span or a stability criterion. A panel longer than the limit fails production generation; nothing is split or raised.',
+                  )}
+                </p>
+                <p>
+                  {tr(
+                    'Not modelled: whether crews and equipment can travel the cut order, egress during filling, and shared fill-plant or loader capacity.',
+                  )}
+                </p>
+              </div>
+            ) : null}
             {mp?.kind === 'ROOM_AND_PILLAR'
               ? [
                   num('Room width (m)', mp.roomWidthM, (v) => setParams({ roomWidthM: v })),
@@ -232,7 +356,7 @@ export function MiningMethodCard({ summary, identity, pending, enabled, onApply 
           </div>
           <ActionButton
             variant={dirty ? 'primary' : 'secondary'}
-            disabled={!enabled || pending || !dirty}
+            disabled={!enabled || pending || !dirty || fillProblem !== null}
             onClick={() => onApply(draft)}
             title={tr(
               'Rewrites the scenario: every derived artifact is cleared and the world is regenerated',
@@ -274,6 +398,19 @@ function parameterRows(mp: MethodParameters | null): { label: string; value: str
       { label: 'Block order', value: BLOCK_ORDER_LABEL[mp.blockOrder] },
       { label: 'Concurrent panels (max)', value: `${mp.maxConcurrentPanels}` },
       { label: 'Sill mat cure', value: `${mp.sillMatCureDays} days` },
+      { label: 'Fill cycle', value: FILL_CYCLE_LABEL[fillCycleModeOf(mp)] },
+      ...(mp.fillCycle
+        ? [
+            {
+              label: 'Preparation per cycle',
+              value: `${mp.fillCycle.preparationDaysPerCycle} days`,
+            },
+            {
+              label: 'Cycle strike length limit (declared)',
+              value: `${mp.fillCycle.maxCycleStrikeM} m`,
+            },
+          ]
+        : []),
     ]
   }
   return [

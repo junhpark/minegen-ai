@@ -42,6 +42,7 @@ from minegen.network.models import GeometryRef
 from minegen.network.node_ids import level_entry_id
 from minegen.scheduling.models import (
     DevelopmentTimeline,
+    FillCycleTimeline,
     ProductionTimeline,
     ProductionUnitTimeline,
     StateTransition,
@@ -120,6 +121,69 @@ def solve_earliest_start(tasks: dict[str, TimelineTask]) -> str | None:
         start = max((tasks[d].end_day for d in t.dependencies), default=0.0)
         t.start_day = start
         t.end_day = start + t.duration_days
+    return None
+
+
+def _cycle_ownership_failure(
+    spec: ProductionScheduleSpec,
+    unit_ids: list[str],
+    prod_tasks: list[TimelineTask],
+    tasks: dict[str, TimelineTask],
+) -> str | None:
+    """E1 (rule 232) — the builder's OWN structural check of a schedule with
+    production cycles, independent of the method: the cycles partition the
+    units of the production artifact (``unit_ids`` is its identity, never the
+    plan's task list), every cycle's preparation / cure task exists, is
+    anchored on its FIRST / LAST unit and is owned by exactly one cycle, and
+    every unit carries exactly ``tasks_per_unit`` tasks of its own once the
+    cycle-owned ones are set aside. A count that merely adds up — one task
+    dropped and another duplicated — fails here."""
+    assert spec.cycles is not None
+    member_of: dict[str, str] = {}
+    owned: dict[str, str] = {}
+    for cycle in spec.cycles:
+        if not cycle.unit_ids:
+            return f"production cycle {cycle.cycle_id} has no unit"
+        for uid in cycle.unit_ids:
+            if uid in member_of:
+                return f"unit {uid} belongs to two production cycles"
+            member_of[uid] = cycle.cycle_id
+        for task_id, anchor, role in (
+            (cycle.prep_task_id, cycle.unit_ids[0], "preparation"),
+            (cycle.cure_task_id, cycle.unit_ids[-1], "cure"),
+        ):
+            task = tasks.get(task_id)
+            if task is None:
+                return f"production cycle {cycle.cycle_id} has no {role} task {task_id}"
+            if task_id in owned:
+                return f"task {task_id} is owned by two production cycles"
+            owned[task_id] = cycle.cycle_id
+            if task.target_id != anchor:
+                return (
+                    f"{role} task {task_id} of production cycle {cycle.cycle_id} is anchored "
+                    f"on {task.target_id}, not on {anchor}"
+                )
+    if set(member_of) != set(unit_ids) or len(member_of) != len(unit_ids):
+        stray = sorted(set(unit_ids) ^ set(member_of))[:3]
+        return f"production cycles do not partition the units ({stray})"
+    per_unit: dict[str, int] = dict.fromkeys(unit_ids, 0)
+    for task in prod_tasks:
+        if task.id in owned:
+            continue
+        if task.target_id not in per_unit:
+            return f"production task {task.id} targets unknown unit {task.target_id}"
+        per_unit[task.target_id] += 1
+    wrong = sorted(u for u, n in per_unit.items() if n != spec.tasks_per_unit)[:3]
+    if wrong:
+        return (
+            f"units {wrong} do not carry exactly {spec.tasks_per_unit} tasks of their own "
+            "(cycle-owned preparation / cure tasks excluded)"
+        )
+    if len(owned) != spec.tasks_per_cycle * len(spec.cycles):
+        return (
+            f"production cycles own {len(owned)} tasks, expected "
+            f"{spec.tasks_per_cycle * len(spec.cycles)}"
+        )
     return None
 
 
@@ -610,10 +674,22 @@ class MineTimelineBuilder:
         dev_targets = [d.edge_id for d in developments]
         unit_targets = [u.unit_id for u in spec.units]
         n_units = len(unit_id_list)
+        # E1 (rule 232): a schedule with production CYCLES owns
+        # ``tasks_per_cycle`` tasks per cycle on top of the per-unit ones; a
+        # schedule without cycles keeps the unchanged ``tasks_per_unit ×
+        # units`` contract (``tasks_per_cycle`` is 0, ``cycles`` is None)
+        cycles = spec.cycles
+        n_cycles = 0 if cycles is None else len(cycles)
+        if (cycles is None) != (spec.tasks_per_cycle == 0):
+            return _failed(
+                source_revision,
+                "production schedule declares tasksPerCycle "
+                f"{spec.tasks_per_cycle} with {'no' if cycles is None else n_cycles} cycles",
+            )
         if (
             len(dev_tasks) != len(edges)
             or len(developments) != len(edges)
-            or len(prod_tasks) != spec.tasks_per_unit * n_units
+            or len(prod_tasks) != spec.tasks_per_unit * n_units + spec.tasks_per_cycle * n_cycles
             or len(production_objects) != n_units
             or len(task_list) != len(dev_tasks) + len(prod_tasks)
         ):
@@ -622,7 +698,8 @@ class MineTimelineBuilder:
                 "aggregate task/object counts do not match the input artifacts: "
                 f"devTasks={len(dev_tasks)} devObjects={len(developments)} "
                 f"edges={len(edges)} {unit_noun}Tasks={len(prod_tasks)} "
-                f"{unit_noun}Objects={len(production_objects)} {unit_noun}s={n_units}",
+                f"{unit_noun}Objects={len(production_objects)} {unit_noun}s={n_units}"
+                + ("" if cycles is None else f" cycles={n_cycles}"),
             )
         if len(set(dev_targets)) != len(dev_targets) or set(dev_targets) != set(edge_ids):
             return _failed(
@@ -632,6 +709,38 @@ class MineTimelineBuilder:
             return _failed(
                 source_revision, f"{unit_noun} timeline targets are not unique or unresolved"
             )
+        fill_cycles: list[FillCycleTimeline] | None = None
+        if cycles is not None:
+            cycle_failure = _cycle_ownership_failure(spec, unit_id_list, prod_tasks, tasks)
+            if cycle_failure is None:
+                # the method's own contract over the SOLVED graph (expected
+                # task set, ownership, precedence, bases, times) — mandatory
+                # for a cycle schedule, never replaced by the count above
+                cycle_failure = (
+                    "a production schedule with cycles carries no task contract"
+                    if spec.verify_tasks is None
+                    else spec.verify_tasks(tasks)
+                )
+            if cycle_failure is not None:
+                return _failed(source_revision, cycle_failure)
+            fill_cycles = [
+                FillCycleTimeline(
+                    cycle_id=c.cycle_id,
+                    block_id=c.block_id,
+                    panel_id=c.panel_id,
+                    lift_index_in_block=c.lift_index_in_block,
+                    cemented=c.cemented,
+                    cut_ids=list(c.unit_ids),
+                    prep_task_id=c.prep_task_id,
+                    cure_task_id=c.cure_task_id,
+                    release_day=tasks[c.cure_task_id].end_day,
+                )
+                for c in cycles
+            ]
+        elif spec.verify_tasks is not None:
+            contract_failure = spec.verify_tasks(tasks)
+            if contract_failure is not None:
+                return _failed(source_revision, contract_failure)
         end_day = max((t.end_day for t in task_list), default=0.0)
         stoping_starts = [t.start_day for t in prod_tasks if t.task_type is TaskType.STOPING]
         is_stope = spec.target_kind == "STOPE"
@@ -651,6 +760,7 @@ class MineTimelineBuilder:
             production_task_count=None if is_stope else len(prod_tasks),
             production_object_count=None if is_stope else len(production_units),
             production_target_kind=None if is_stope else spec.target_kind,
+            fill_cycle_count=None if fill_cycles is None else len(fill_cycles),
         )
         production_block = (
             None
@@ -659,6 +769,8 @@ class MineTimelineBuilder:
                 method=self.scenario.mining.method.value,
                 target_kind=spec.target_kind,
                 units=production_units,
+                fill_cycle_mode=None if fill_cycles is None else "PANEL_LIFT_V2",
+                fill_cycles=fill_cycles,
             )
         )
         return TimelinePayload(

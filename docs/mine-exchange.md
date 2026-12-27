@@ -553,6 +553,83 @@ need the timeline (the AnyLogic adapter) refuse a bundle without it with
 the bundle's own reason carried through; the field lattice remains the only
 `NOT_IN_V1` group.
 
+## Cut & Fill fill cycles — extension `cutFillFillCycles` 1.0.0 (E1, rule 232)
+
+A Cut & Fill scenario schedules under one of two FILL CYCLES. `PER_CUT_V1`
+(the default; every cut is prepared, filled and cured on its own) is the
+ABSENCE of a fill cycle: its bundle declares no extension and carries no
+fill-cycle field — it is byte-for-byte the bundle this document described
+before E1. `PANEL_LIFT_V2` (one lift of one panel is prepared once, its cuts
+are stoped and mucked one after another, filled together and cured once) is
+declared in the scenario (`mining.methodParameters.fillCycle`) and exported
+as a separately versioned extension:
+
+    manifest.extensions.cutFillFillCycles
+        extensionVersion          "1.0.0"
+        mode                      "PANEL_LIFT_V2"
+        preparationDaysPerCycle   the declared preparation of ONE cycle (days)
+        maxCycleStrikeM           the declared strike-length limit of a cycle (m)
+        cutCount, cycleCount, cementedCycleCount
+        timelineExported          whether operations/timeline.json carries the cycles
+        carriedBy[]               JSON pointers to every field of the extension
+        taskContract, absentMeans
+
+`mineExchangeVersion` stays `1.3.1`. A version bump would change the bytes of
+EVERY bundle (the manifest, every document header, every GLB generator
+string), and the bundles of Longhole, Room & Pillar and `PER_CUT_V1` Cut &
+Fill scenarios must stay what they were; `manifest.extensions` is the slot
+this contract reserves for a version-compatible extension. The extension adds
+FIELDS only — no file, entity kind, semantic type or omission group — and a
+consumer that does not know it reads the bundle as 1.3.1 by ignoring them
+(`operations/tasks.csv` keeps its 13 columns). A consumer that does know it
+can refuse an `extensionVersion` it does not support.
+
+    semantics/mining_method.json   parameters.methodParameters.fillCycle
+    production/cut_fill.json       parameters.fillCycle
+                                   fillCyclePlan { mode, preparationDaysPerCycle,
+                                     maxCycleStrikeM, cycleCount, cementedCycleCount,
+                                     maxCutsPerCycle, maxCycleStrikeLength,
+                                     maxCycleVolumeM3, cycles[] }
+      cycles[]                     { cycleId, blockId, panelId, panelIndex, liftIndex,
+                                     liftIndexInBlock, lowerLevelId, upperLevelId,
+                                     accessDevelopmentId, accessEntityId, cemented,
+                                     cutIds[], cutEntityIds[], backfillIds[],
+                                     backfillEntityIds[], localBounds, strikeLength,
+                                     downDipSpan, verticalHeight, thickness,
+                                     geometricVolumeM3, tonnes, prepTaskId, cureTaskId }
+    operations/timeline.json       fillCycleMode, metrics.fillCycleCount
+      fillCycles[]                 { cycleId, blockId, panelId, liftIndexInBlock,
+                                     cemented, cutIds[], cutEntityIds[], prepTaskId,
+                                     cureTaskId, releaseDay }
+
+A cycle is SEMANTIC: it references its `CUT` / `BACKFILL` entities (mining
+order) and owns no geometry file; its bounds are the union of its cuts'
+local bounds; `cycleId` names the block, the panel and the lift — never a
+cut — so it survives a re-partition of the same panel × lift. In the
+timeline a cycle OWNS its preparation and its cure task: `prepTaskId` is a
+`STOPE_PREPARATION` task whose `targetReference` is the cycle's FIRST cut,
+`cureTaskId` a `CURE_BACKFILL` task on its LAST cut; the other cuts carry
+neither, and there are exactly `3 × cuts + 2 × cycles` production tasks.
+`releaseDay` is the cure's `endDay` — the day the filled floor is released
+to the next operation; a cut's `productionStates` may reach `BACKFILLED`
+before that day. Everything is COPIED from the production artifact
+(`fillCyclePlan`) and the MineTimeline, never recomputed.
+
+Preflight (typed `409 MINE_EXCHANGE_EXPORT_FAILED`): the scenario's declared
+fill cycle and the artifact's persisted plan must be the same one
+(`FILL_CYCLE_CONFIG_MISMATCH`, `FILL_CYCLE_RESULT_MISSING`), the plan must be
+the plan of the artifact's own cuts, and the timeline must hold the
+fill-cycle contract against that plan at the scenario's rates (task set,
+PREP / CURE ownership, precedence, bases, times, state boundaries, release
+days — `mining/methods/fill_cycle_contract.py`). A bundle is never written
+with the cycle information dropped, and a `PANEL_LIFT_V2` schedule is never
+exported as `PER_CUT_V1`.
+
+`PANEL_LIFT_V2` is a research scheduling scenario. `maxCycleStrikeM` is a
+declared assumption, never an unsupported span or a stability criterion; the
+cycles say nothing about travel routes, egress during filling, or the
+fill-plant, loader and crew capacity several panels filling at once imply.
+
 ## Determinism and integrity
 
 The same authoritative snapshot yields the same bytes: lexicographic entry
@@ -618,5 +695,11 @@ timeline / production scheduling projection since 1.3.
   H2-CF Cut & Fill structure (and reused `PILLAR` for rib pillars under
   `production/cut_fill/pillars/`). A patch never changes an existing field's
   meaning and never removes one.
+- Extensions (`manifest.extensions`): a separately versioned, additive set
+  of FIELDS that exists only in the bundles that declare it; the bundle
+  version does not move, and a bundle that does not declare the extension is
+  byte-identical to one written before it existed. `cutFillFillCycles` 1.0.0
+  (E1) is the first; it was chosen over a 1.4.0 so that no existing bundle
+  changes.
 - 2.0: any change to the coordinate contract, entity identity rule or the
   meaning of an existing manifest field.

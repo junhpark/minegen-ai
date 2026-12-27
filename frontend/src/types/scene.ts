@@ -1167,12 +1167,31 @@ export interface ProductionUnitTimeline {
   transitions: StateTransition[]
 }
 
+/** E1 (rule 232) — the temporal record of ONE Cut & Fill fill cycle
+ * (PANEL_LIFT_V2): the cycle owns its preparation and cure tasks (PREP
+ * anchored on the first cut, CURE on the last) and is RELEASED when the cure
+ * ends. A cut of the cycle may already be BACKFILLED before that day. */
+export interface FillCycleTimeline {
+  cycleId: string
+  blockId: string
+  panelId: string
+  liftIndexInBlock: number
+  cemented: boolean
+  cutIds: string[]
+  prepTaskId: string
+  cureTaskId: string
+  releaseDay: number
+}
+
 /** Phase 21B/C generic production block — present only for a non-Longhole
  * method; the Longhole payload keeps `stopes` unchanged. */
 export interface ProductionTimeline {
   method: string
   targetKind: ProductionTargetKind
   units: ProductionUnitTimeline[]
+  /** E1 (rule 232): Cut & Fill PANEL_LIFT_V2 only (absent otherwise) */
+  fillCycleMode?: 'PANEL_LIFT_V2'
+  fillCycles?: FillCycleTimeline[]
 }
 
 export interface TimelineMetrics {
@@ -1190,6 +1209,8 @@ export interface TimelineMetrics {
   productionTaskCount?: number
   productionObjectCount?: number
   productionTargetKind?: ProductionTargetKind
+  /** E1 (rule 232): Cut & Fill PANEL_LIFT_V2 only (absent otherwise) */
+  fillCycleCount?: number
 }
 
 export interface TimelinePayload {
@@ -1431,6 +1452,51 @@ export interface CutFillPayload {
   backfills: CutFillBackfill[]
   ribPillars: CutFillRibPillar[]
   metrics: CutFillMetrics | null
+  /** E1 (rule 232): the PANEL_LIFT_V2 fill-cycle plan (absent == PER_CUT_V1) */
+  fillCyclePlan?: CutFillCyclePlan
+}
+
+/** E1 (rule 232) — one fill cycle of the production artifact: the cuts of
+ * one panel × one lift in mining order. Semantic only (no geometry of its
+ * own); the bounds are the union of its cuts' local bounds. */
+export interface CutFillCycle {
+  id: string
+  blockId: string
+  panelId: string
+  panelIndex: number
+  liftIndex: number
+  liftIndexInBlock: number
+  lowerLevelId: string
+  upperLevelId: string
+  accessDevelopmentId: string
+  cemented: boolean
+  cutIds: string[]
+  backfillIds: string[]
+  localBounds: LocalBounds
+  strikeLength: number
+  downDipSpan: number
+  verticalHeight: number
+  thickness: number
+  geometricVolumeM3: number
+  tonnes: number
+  prepTaskId: string
+  cureTaskId: string
+}
+
+/** E1 (rule 232) — the persisted PANEL_LIFT_V2 plan: the declared inputs,
+ * the resulting counts / actual extremes and every cycle in start order.
+ * `maxCycleStrikeM` is the declared assumption, `maxCycleStrikeLength` the
+ * largest actual cycle — neither is a stability value. */
+export interface CutFillCyclePlan {
+  mode: 'PANEL_LIFT_V2'
+  preparationDaysPerCycle: number
+  maxCycleStrikeM: number
+  cycleCount: number
+  cementedCycleCount: number
+  maxCutsPerCycle: number
+  maxCycleStrikeLength: number
+  maxCycleVolumeM3: number
+  cycles: CutFillCycle[]
 }
 
 export interface RoomCell {

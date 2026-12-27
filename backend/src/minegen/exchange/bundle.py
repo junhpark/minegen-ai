@@ -84,7 +84,7 @@ def build_manifest(spec: BundleSpec) -> ExchangeManifest:
         entities=list(spec.entities),
         files=files,
         omissions=list(spec.omissions),
-        extensions={},
+        extensions=dict(spec.extensions),
         notes=list(spec.notes),
     )
 

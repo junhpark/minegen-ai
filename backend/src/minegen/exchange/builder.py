@@ -70,6 +70,8 @@ from minegen.exchange.geometry.qa import mesh_qa
 from minegen.exchange.geometry.terrain import terrain_grid_rows, terrain_surface
 from minegen.exchange.models import (
     COORDINATE_FRAME,
+    FILL_CYCLE_EXTENSION,
+    FILL_CYCLE_EXTENSION_VERSION,
     GLTF_FRAME,
     MINE_EXCHANGE_VERSION,
     ExchangeBackfill,
@@ -88,6 +90,10 @@ from minegen.exchange.models import (
     ExchangeDevelopmentProgress,
     ExchangeEgressAdvisory,
     ExchangeEntity,
+    ExchangeFillCycle,
+    ExchangeFillCycleParameters,
+    ExchangeFillCyclePlan,
+    ExchangeFillCycleState,
     ExchangeMethodParameters,
     ExchangeMiningMethod,
     ExchangeMiningParameters,
@@ -122,6 +128,9 @@ from minegen.exchange.models import (
     ProductionKind,
     SourceSnapshot,
 )
+from minegen.mining.methods.cut_fill import fill_cycle_mismatch
+from minegen.mining.methods.fill_cycle_contract import verify_fill_cycle_timeline
+from minegen.mining.methods.integrity import cut_fill_integrity
 from minegen.mining.methods.registry import plan_for
 from minegen.mining.models import (
     CutFillPayload,
@@ -230,6 +239,9 @@ class BundleSpec:
     #: every exported network edge that claims a geometry entity
     #: ``(edge id, geometryEntityId)`` — re-checked by ``preflight_bundle``
     network_geometry_refs: list[tuple[str, str]] = field(default_factory=list)
+    #: ``manifest.extensions`` — E1: the ``cutFillFillCycles`` declaration of a
+    #: PANEL_LIFT_V2 bundle; EMPTY for every other bundle
+    extensions: dict[str, Any] = field(default_factory=dict)
 
 
 def _glb_frame() -> GlbFrame:
@@ -327,6 +339,18 @@ def build_exchange(inputs: ExchangeInputs) -> BundleSpec:
         "semantic entities without geometry files; pillars are retained material, never a "
         "geotechnical design. Exactly one production kind is exported per scenario."
     )
+    extensions = _fill_cycle_extension(inputs, files)
+    if extensions:
+        notes.append(
+            f"Cut & Fill fill cycles ({FILL_CYCLE_EXTENSION} extension "
+            f"{FILL_CYCLE_EXTENSION_VERSION}, mode PANEL_LIFT_V2): one lift of one panel is "
+            "prepared once, its cuts are stoped and mucked one after another, filled together "
+            "and cured once — 3 tasks per cut plus 2 per cycle. The cycle plan is in "
+            "production/cut_fill.json (fillCyclePlan) and, when the timeline is exported, its "
+            "PREP / CURE ownership and release days are in operations/timeline.json "
+            "(fillCycles). A research scheduling scenario: maxCycleStrikeM is a declared "
+            "assumption, never an unsupported span or a stability criterion."
+        )
     spec = BundleSpec(
         scenario_id=inputs.scenario.id,
         scenario_name=inputs.scenario.name,
@@ -341,9 +365,55 @@ def build_exchange(inputs: ExchangeInputs) -> BundleSpec:
         omissions=omissions,
         notes=notes,
         network_geometry_refs=geometry_refs,
+        extensions=extensions,
     )
     preflight_bundle(spec)
     return spec
+
+
+def _fill_cycle_extension(inputs: ExchangeInputs, files: list[BundleFile]) -> dict[str, Any]:
+    """E1 (rule 232) — the ``manifest.extensions`` declaration of a bundle
+    that carries Cut & Fill PANEL_LIFT_V2 fill cycles; ``{}`` for every other
+    bundle (which is then byte-for-byte the pre-E1 bundle). The declaration is
+    read from the EXPORTED production document, never from the scenario
+    alone: an extension is declared exactly when its fields are in the
+    bundle."""
+    document = inputs.stopes.document if inputs.stopes is not None else None
+    plan = document.get("fillCyclePlan") if isinstance(document, dict) else None
+    exported = {f.path for f in files}
+    if not isinstance(plan, dict) or "production/cut_fill.json" not in exported:
+        return {}
+    carried = [
+        "semantics/mining_method.json#/parameters/methodParameters/fillCycle",
+        "production/cut_fill.json#/parameters/fillCycle",
+        "production/cut_fill.json#/fillCyclePlan",
+    ]
+    timeline_exported = "operations/timeline.json" in exported
+    if timeline_exported:
+        carried += [
+            "operations/timeline.json#/fillCycleMode",
+            "operations/timeline.json#/fillCycles",
+            "operations/timeline.json#/metrics/fillCycleCount",
+        ]
+    return {
+        FILL_CYCLE_EXTENSION: {
+            "extensionVersion": FILL_CYCLE_EXTENSION_VERSION,
+            "mode": str(plan["mode"]),
+            "preparationDaysPerCycle": float(plan["preparationDaysPerCycle"]),
+            "maxCycleStrikeM": float(plan["maxCycleStrikeM"]),
+            "cutCount": len(document["cuts"]) if isinstance(document, dict) else 0,
+            "cycleCount": int(plan["cycleCount"]),
+            "cementedCycleCount": int(plan["cementedCycleCount"]),
+            "timelineExported": timeline_exported,
+            "carriedBy": carried,
+            "taskContract": (
+                "production tasks = 3 per cut (STOPING, MUCKING, BACKFILL) + 2 per cycle "
+                "(one STOPE_PREPARATION anchored on the cycle's first cut, one CURE_BACKFILL "
+                "anchored on its last); releaseDay = the cycle's CURE_BACKFILL endDay"
+            ),
+            "absentMeans": "PER_CUT_V1 — every cut is its own preparation / fill / cure cycle",
+        }
+    }
 
 
 #: files whose ``sourceEntityIds`` name MineNetwork node / edge ids (topology
@@ -1504,6 +1574,7 @@ def _timeline(
     if tl.get("status") != "SUCCESS":
         omissions.append(_source_not_success("TIMELINE", TIMELINE_ARTIFACT, tl))
         return
+    _check_fill_cycle_timeline(inputs, tl)
     doc = project_timeline(
         tl,
         inputs.timeline.revision,
@@ -1582,6 +1653,29 @@ def _timeline(
             ],
         )
     )
+
+
+def _check_fill_cycle_timeline(inputs: ExchangeInputs, tl: dict[str, Any]) -> None:
+    """E1 (rule 232): a timeline is projected with Cut & Fill fill cycles
+    only when it holds the fill-cycle contract against the production
+    document of the same export (``fill_cycle_contract.
+    verify_fill_cycle_timeline`` — task set, PREP / CURE ownership,
+    precedence, bases at the scenario's rates, times, state boundaries,
+    release days), and a PANEL_LIFT_V2 production is never exported beside a
+    timeline that lost its cycles. Typed refusal, never a projection that
+    drops them. A PER_CUT_V1 pair is not touched."""
+    production = inputs.stopes.document if inputs.stopes is not None else None
+    if not isinstance(production, dict) or production.get("method") != "CUT_AND_FILL":
+        block = tl.get("production")
+        if isinstance(block, dict) and block.get("fillCycles") is not None:
+            raise ExchangeExportError(
+                f"{TIMELINE_ARTIFACT} carries Cut & Fill fill cycles but no Cut & Fill "
+                "production artifact is exported with it"
+            )
+        return
+    failure = verify_fill_cycle_timeline(production, tl, schedule=inputs.scenario.schedule)
+    if failure is not None:
+        raise ExchangeExportError(f"{TIMELINE_ARTIFACT}: {failure}")
 
 
 def project_timeline(
@@ -1788,6 +1882,34 @@ def project_timeline(
         if payload.metrics is not None
         else None
     )
+    # E1 (rule 232): the cutFillFillCycles extension — copied, never
+    # recomputed; every cut is an exported CUT entity, both owned tasks exist
+    fill_cycles: list[ExchangeFillCycleState] | None = None
+    block = payload.production
+    if block is not None and block.fill_cycles is not None:
+        fill_cycles = []
+        for cycle in block.fill_cycles:
+            where = f"{TIMELINE_ARTIFACT} fillCycles[{cycle.cycle_id!r}]"
+            for task_id in (cycle.prep_task_id, cycle.cure_task_id):
+                if task_id not in task_ids:
+                    raise ExchangeExportError(f"{where}: task {task_id!r} is not a task")
+            fill_cycles.append(
+                ExchangeFillCycleState(
+                    cycle_id=cycle.cycle_id,
+                    block_id=cycle.block_id,
+                    panel_id=cycle.panel_id,
+                    lift_index_in_block=cycle.lift_index_in_block,
+                    cemented=cycle.cemented,
+                    cut_ids=list(cycle.cut_ids),
+                    cut_entity_ids=[
+                        production_entity(str(block.target_kind), cid, where)
+                        for cid in cycle.cut_ids
+                    ],
+                    prep_task_id=cycle.prep_task_id,
+                    cure_task_id=cycle.cure_task_id,
+                    release_day=cycle.release_day,
+                )
+            )
     return ExchangeTimeline(
         mine_exchange_version=MINE_EXCHANGE_VERSION,
         source_artifact=TIMELINE_ARTIFACT,
@@ -1798,6 +1920,8 @@ def project_timeline(
         developments=developments,
         production_states=states,
         metrics=metrics,
+        fill_cycle_mode=None if block is None else block.fill_cycle_mode,
+        fill_cycles=fill_cycles,
     )
 
 
@@ -2187,6 +2311,15 @@ def _cut_fill_parameters(scenario: Scenario) -> ExchangeCutFillParameters:
         rib_pillar_width_m=mp.rib_pillar_width_m,
         max_concurrent_panels=mp.max_concurrent_panels,
         sill_mat_cure_days=mp.sill_mat_cure_days,
+        fill_cycle=(
+            None
+            if mp.fill_cycle is None
+            else ExchangeFillCycleParameters(
+                mode=mp.fill_cycle.mode,
+                preparation_days_per_cycle=mp.fill_cycle.preparation_days_per_cycle,
+                max_cycle_strike_m=mp.fill_cycle.max_cycle_strike_m,
+            )
+        ),
     )
 
 
@@ -2228,6 +2361,7 @@ def _cut_fill(
     snake) is the bundle order."""
     assert inputs.stopes is not None
     revision = inputs.stopes.revision
+    _check_fill_cycle_authority(inputs.scenario, doc)
     crosscut_entities = _crosscut_entity_by_source(centerlines)
     backfill_by_cut: dict[str, dict[str, Any]] = {}
     for bf in doc.get("backfills", []):
@@ -2495,6 +2629,7 @@ def _cut_fill(
         backfills=backfills_out,
         rib_pillars=rib_pillars_out,
         metrics=_cut_fill_metrics(doc.get("metrics")),
+        fill_cycle_plan=_fill_cycle_plan(doc, cut_entity_ids, crosscut_entities),
         notes=[
             "one authoritative closed prism per cut (production/cut_fill/cuts/); cuts share "
             "boundary faces along strike and between lifts; no union, no aggregate body",
@@ -2524,6 +2659,93 @@ def _cut_fill(
         )
     )
     return ids
+
+
+def _check_fill_cycle_authority(scenario: Scenario, doc: dict[str, Any]) -> None:
+    """E1 (rule 232): a Cut & Fill production document is exported with fill
+    cycles ONLY when the scenario's declared fill cycle and the artifact's
+    persisted plan are the same one and the plan is the plan of the artifact's
+    own cuts. A PANEL_LIFT_V2 input without its plan, a plan without its
+    input, or a plan that disagrees with its cuts is a typed refusal — the
+    cycle information is never dropped to let the export succeed. A
+    PER_CUT_V1 pair (neither side names a cycle) is not touched."""
+    mp = scenario.mining.method_parameters
+    declared = mp.fill_cycle if isinstance(mp, CutFillParameters) else None
+    if declared is None and doc.get("fillCyclePlan") is None:
+        return
+    mismatch = fill_cycle_mismatch(scenario, doc)
+    if mismatch is not None:
+        raise ExchangeExportError(f"{STOPES_ARTIFACT}: {mismatch}")
+    try:
+        integrity = cut_fill_integrity(doc)
+    except (KeyError, TypeError, ValueError, IndexError) as err:
+        raise ExchangeExportError(
+            f"{STOPES_ARTIFACT}: the Cut & Fill fill-cycle plan cannot be verified "
+            f"({type(err).__name__}: {err})"
+        ) from err
+    if integrity is not None:
+        raise ExchangeExportError(f"{STOPES_ARTIFACT}: {integrity}")
+
+
+def _fill_cycle_plan(
+    doc: dict[str, Any],
+    cut_entity_ids: set[str],
+    crosscut_entities: dict[str, str],
+) -> ExchangeFillCyclePlan | None:
+    """The verified ``fillCyclePlan`` of the artifact as the extension DTO
+    (``_check_fill_cycle_authority`` has already held it to its cuts); every
+    cut / backfill reference is bound to an entity of THIS bundle."""
+    plan = doc.get("fillCyclePlan")
+    if plan is None:
+        return None
+    cycles: list[ExchangeFillCycle] = []
+    for c in plan["cycles"]:
+        cut_eids = [cut_entity_id(str(x)) for x in c["cutIds"]]
+        for eid in cut_eids:
+            if eid not in cut_entity_ids:
+                raise ExchangeExportError(
+                    f"fill cycle {c['id']!r} references {eid!r}, which is not an exported cut"
+                )
+        access = str(c["accessDevelopmentId"])
+        cycles.append(
+            ExchangeFillCycle(
+                cycle_id=str(c["id"]),
+                block_id=str(c["blockId"]),
+                panel_id=str(c["panelId"]),
+                panel_index=int(c["panelIndex"]),
+                lift_index=int(c["liftIndex"]),
+                lift_index_in_block=int(c["liftIndexInBlock"]),
+                lower_level_id=str(c["lowerLevelId"]),
+                upper_level_id=str(c["upperLevelId"]),
+                access_development_id=access,
+                access_entity_id=crosscut_entities.get(access),
+                cemented=bool(c["cemented"]),
+                cut_ids=[str(x) for x in c["cutIds"]],
+                cut_entity_ids=cut_eids,
+                backfill_ids=[str(x) for x in c["backfillIds"]],
+                backfill_entity_ids=[backfill_entity_id(str(x)) for x in c["backfillIds"]],
+                local_bounds=_local_bounds(c["localBounds"]),
+                strike_length=float(c["strikeLength"]),
+                down_dip_span=float(c["downDipSpan"]),
+                vertical_height=float(c["verticalHeight"]),
+                thickness=float(c["thickness"]),
+                geometric_volume_m3=float(c["geometricVolumeM3"]),
+                tonnes=float(c["tonnes"]),
+                prep_task_id=str(c["prepTaskId"]),
+                cure_task_id=str(c["cureTaskId"]),
+            )
+        )
+    return ExchangeFillCyclePlan(
+        mode=plan["mode"],
+        preparation_days_per_cycle=float(plan["preparationDaysPerCycle"]),
+        max_cycle_strike_m=float(plan["maxCycleStrikeM"]),
+        cycle_count=int(plan["cycleCount"]),
+        cemented_cycle_count=int(plan["cementedCycleCount"]),
+        max_cuts_per_cycle=int(plan["maxCutsPerCycle"]),
+        max_cycle_strike_length=float(plan["maxCycleStrikeLength"]),
+        max_cycle_volume_m3=float(plan["maxCycleVolumeM3"]),
+        cycles=cycles,
+    )
 
 
 def _block_lower_level(doc: dict[str, Any], block_id: str) -> str:

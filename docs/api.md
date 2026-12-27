@@ -679,6 +679,36 @@ The mesh is a backend-authored DERIVATIVE of the implicit solid for
 rendering; membership is `contains` (φ ≤ 0) only. The grade slice mask
 keeps `OREBODY_INTERSECTION_BELOW_TERRAIN` semantics for every type.
 
+### Cut & Fill fill cycles (E1, rule 232)
+
+No new route. A Cut & Fill scenario may carry
+
+    mining.methodParameters.fillCycle
+        mode                      "PANEL_LIFT_V2"
+        preparationDaysPerCycle   > 0, finite — the preparation of ONE cycle (days)
+        maxCycleStrikeM           > 0, finite — the declared strike-length limit of a cycle (m)
+
+ABSENT means the per-cut cycle `PER_CUT_V1` (the default; every response of
+such a scenario is unchanged and carries no fill-cycle key). `POST` / `PUT
+/api/v1/scenarios…` answer **422** — nothing stored, nothing invalidated — for
+an unknown mode, the object `{"mode": "PER_CUT_V1"}` (the default is selected
+by omitting the block), a missing, zero, negative or non-finite number, an
+extra key, or the block under another mining method. Changing the block is a
+scenario `PUT`: every derived file is invalidated (rule 40).
+
+| where | what a `PANEL_LIFT_V2` scenario adds |
+|---|---|
+| `POST / GET …/design/production` | `fillCyclePlan {mode, preparationDaysPerCycle, maxCycleStrikeM, cycleCount, cementedCycleCount, maxCutsPerCycle, maxCycleStrikeLength, maxCycleVolumeM3, cycles[]}`. A cycle longer than the declared limit is a 200 with `status: "FAILED"`, no cuts, and `failureReason` `FILL_CYCLE_STRIKE_LIMIT_EXCEEDED: …` naming the panel, the lift, the actual and the declared length — never a split or a per-cut result. Other plan defects: `FILL_CYCLE_PLAN_INVALID: …` |
+| `POST / GET …/design/timeline` | `production.fillCycleMode`, `production.fillCycles[] {cycleId, blockId, panelId, liftIndexInBlock, cemented, cutIds, prepTaskId, cureTaskId, releaseDay}`, `metrics.fillCycleCount`; `3·cuts + 2·cycles` production tasks. A scenario and a production artifact that disagree about the cycle: 200 `status: "FAILED"` with `FILL_CYCLE_CONFIG_MISMATCH: …` / `FILL_CYCLE_RESULT_MISSING: …` |
+| `GET …/analysis` | `production.detail.fillCycleMode / fillCycleCount / cementedFillCycleCount` |
+| `POST …/export/mine-exchange`, `…/export/anylogic` | `manifest.extensions.cutFillFillCycles` and the fields it lists (`docs/mine-exchange.md`); `data/fill_cycles.csv` (`docs/external-adapters.md`) |
+
+A stored `timeline.json` that does not hold the fill-cycle contract against
+the `stopes.json` beside it (a task dropped, re-anchored, re-linked or
+re-timed; a plan present on one side only) is not a usable document: **409
+`ARTIFACT_MALFORMED`** on the timeline, analysis, time-series, what-if and
+export reads, and one entry of **409 `SCENE_ARTIFACT_INVALID`** on the scene.
+
 ## Reading a persisted artifact (AC-01F)
 
 Every persisted derived artifact is read through ONE validated read authority
