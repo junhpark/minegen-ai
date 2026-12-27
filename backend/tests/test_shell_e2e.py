@@ -26,6 +26,16 @@ must not complete before the workspace is shown), and the Analysis, 4D
 results, shared charting and Walk runtime chunks REFUSED (the failure stays
 in its own place, the shell keeps working, and a retry is a new request).
 
+Hardening M2 (offline 3D labels): NOTHING here answers for another host any
+more. Every browser context gets an external-request guard before its first
+navigation: only the test's own web and API origins pass, anything else is
+blocked AND recorded (pages, workers, redirects, WebSockets), and a test that
+does not expect an external request fails on the first one. The earlier
+substitute that answered the label-font CDN with a local font is gone — it
+made a blocked network look like a working one. The production bundle is
+started in Korean (its default) and in English with no other origin, and the
+application's own label font is held, refused and corrupted.
+
 The stack is real: a uvicorn backend on a temporary data directory and the
 Vite dev server pointed at it, both on free ports; the browser is the
 Playwright Chromium (``MINEGEN_E2E_CHROMIUM`` or the Playwright default).
@@ -73,15 +83,6 @@ else:
 REPO = Path(__file__).resolve().parents[2]
 FRONTEND = REPO / "frontend"
 BACKEND_SRC = REPO / "backend" / "src"
-
-# troika-three-text (drei <Text>) resolves fallback fonts from a CDN; without
-# network the pending resolution stalls React commits, so the test serves a
-# hermetic resolver + a local TTF through a request route when one exists.
-LOCAL_FONTS = [
-    Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-    Path("/usr/share/fonts/truetype/freefont/FreeSans.ttf"),
-]
-FONT_CDN = "https://cdn.jsdelivr.net/**"
 
 JOB_TIMEOUT_MS = 420_000
 
@@ -214,29 +215,57 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
                 proc.kill()
 
 
-def _route_font_cdn(page: Any) -> None:
-    """Serve the 3D label font resolver hermetically (see ``LOCAL_FONTS``)."""
-    font = next((f for f in LOCAL_FONTS if f.exists()), None)
-    if font is None:
-        return
-    font_bytes = font.read_bytes()
+class _ExternalGuard:
+    """Hardening M2 — nothing but the test's own origins. Installed on a NEW
+    browser context before its first navigation:
 
-    def route_cdn(route: Any, request: Any) -> None:
-        url = request.url
-        if "codepoint-index" in url:
-            body = '[1,{"en":{"latin":"' + "o" * 43 + '"}}]'
-            route.fulfill(status=200, content_type="application/json", body=body)
-        elif "font-meta" in url:
-            body = (
-                '[1,{"id":"latin","typeforms":{"sans-serif":{"normal":[400]}},"ranges":"0-FFFF"}]'
-            )
-            route.fulfill(status=200, content_type="application/json", body=body)
-        elif "font-files" in url:
-            route.fulfill(status=200, content_type="font/ttf", body=font_bytes)
-        else:
+    * every HTTP(S) request of the context — pages and their workers — to an
+      origin that is not allowed is ABORTED and recorded (url, resource type);
+    * every request event is watched as well, so a request that reaches
+      another origin through a redirect (which is not routed again) is seen;
+    * a WebSocket to another origin is closed and recorded;
+    * a registered service worker is reported (the application has none).
+
+    ``blocked`` / ``seen`` / ``websockets`` stay empty for an application that
+    asks nobody else; ``problems()`` says what is wrong otherwise."""
+
+    def __init__(self, context: Any, allowed: tuple[str, ...]) -> None:
+        self.allowed = allowed
+        self._ws_allowed = tuple(o.replace("http", "ws", 1) for o in allowed)
+        self._context = context
+        self.blocked: list[dict[str, str]] = []
+        self.seen: list[str] = []
+        self.websockets: list[str] = []
+        context.route("**/*", self._route)
+        context.route_web_socket(lambda url: not url.startswith(self._ws_allowed), self._socket)
+        context.on("request", self._request)
+
+    def _external(self, url: str) -> bool:
+        return url.startswith(("http://", "https://")) and not url.startswith(self.allowed)
+
+    def _route(self, route: Any) -> None:
+        request = route.request
+        if self._external(request.url):
+            self.blocked.append({"url": request.url, "type": request.resource_type})
             route.abort()
+        else:
+            route.continue_()
 
-    page.route(FONT_CDN, route_cdn)
+    def _request(self, request: Any) -> None:
+        if self._external(request.url):
+            self.seen.append(request.url)
+
+    def _socket(self, ws: Any) -> None:
+        self.websockets.append(ws.url)
+        ws.close()
+
+    def problems(self) -> list[str]:
+        out = [f"blocked {b['type']} request to {b['url']}" for b in self.blocked]
+        routed = {b["url"] for b in self.blocked}
+        out += [f"request reached {u} without being routed" for u in self.seen if u not in routed]
+        out += [f"WebSocket to {u}" for u in self.websockets]
+        out += [f"service worker {w.url}" for w in self._context.service_workers]
+        return out
 
 
 @pytest.fixture(scope="module")
@@ -255,9 +284,18 @@ def chromium() -> Iterator[Any]:
 
 
 @pytest.fixture(scope="module")
-def browser(stack: dict[str, Any], chromium: Any) -> Iterator[tuple[Any, list[str]]]:
-    pg = chromium.new_page(viewport={"width": 1600, "height": 950})
-    _route_font_cdn(pg)
+def dev_guard(stack: dict[str, Any], chromium: Any) -> Iterator[_ExternalGuard]:
+    """The context of the two dev-server flow tests, guarded from its first
+    request: the Vite dev server (with its HMR socket) and the API, nothing else."""
+    context = chromium.new_context(viewport={"width": 1600, "height": 950})
+    guard = _ExternalGuard(context, (stack["web"], stack["api"]))
+    yield guard
+    context.close()
+
+
+@pytest.fixture(scope="module")
+def browser(stack: dict[str, Any], dev_guard: _ExternalGuard) -> Iterator[tuple[Any, list[str]]]:
+    pg = dev_guard._context.new_page()
     errors: list[str] = []
     pg.on("pageerror", lambda e: errors.append(str(e)))
     pg.goto(stack["web"])
@@ -327,7 +365,7 @@ def _generate(page: Any, stage: str, button: str, timeout: int = JOB_TIMEOUT_MS)
 
 
 def test_baseline_setup_to_export_single_primary_and_reset(
-    browser: tuple[Any, list[str]], stack: dict[str, Any]
+    browser: tuple[Any, list[str]], stack: dict[str, Any], dev_guard: _ExternalGuard
 ) -> None:
     page, errors = browser
     # 1 Setup › Scenario: ONE primary — Create mine (create + world in one step)
@@ -545,10 +583,12 @@ def test_baseline_setup_to_export_single_primary_and_reset(
     assert _current_stage(page) == "LAYOUT"
     _assert_single_primary(page, "after Reset mine")
     assert errors == []
+    # hardening M2: the whole guided flow on the dev server asked no other host
+    assert dev_guard.problems() == []
 
 
 def test_cut_fill_demo_opens_read_only_then_analysis_and_export(
-    browser: tuple[Any, list[str]], stack: dict[str, Any]
+    browser: tuple[Any, list[str]], stack: dict[str, Any], dev_guard: _ExternalGuard
 ) -> None:
     """Hardening PR-2 H4 — File › Demos › the CUT_AND_FILL demo: read-only
     demo mode, then Analysis (full-window) and the Export download."""
@@ -608,6 +648,7 @@ def test_cut_fill_demo_opens_read_only_then_analysis_and_export(
     }
     assert after == before
     assert errors == []
+    assert dev_guard.problems() == []
 
 
 # --------------------------------------------------------------------------- #
@@ -641,7 +682,13 @@ def production(
     build = subprocess.run(
         ["npm", "run", "--silent", "build", "--", "--outDir", str(dist), "--emptyOutDir"],
         cwd=FRONTEND,
-        env={**os.environ, "VITE_API_BASE_URL": stack["api"], "VITE_DEFAULT_LOCALE": "en"},
+        # the bundle a deployment gets: the internal API address fixed before
+        # the build, the UI locale NOT pinned (Korean is the default; a test
+        # that reads English starts with the stored choice, M2)
+        env={
+            **{k: v for k, v in os.environ.items() if k != "VITE_DEFAULT_LOCALE"},
+            "VITE_API_BASE_URL": stack["api"],
+        },
         capture_output=True,
         text=True,
         timeout=1200,
@@ -665,6 +712,12 @@ def production(
         chunk("FourDResults"),
         chunk("WalkthroughRuntime"),
     )
+    fonts = sorted(p.name for p in assets.glob("DejaVuSans-*.ttf"))
+    assert len(fonts) == 1, f"expected the one 3D label font asset, found {fonts}"
+    label_font = fonts[0]
+    # the built page names no other origin (M2)
+    assert not re.search(r"https?://", (dist / "index.html").read_text())
+    assert (dist / "licenses" / "fonts-NOTICE.txt").is_file(), "the font notice must ship"
     # what index.html loads up front; a lazy chunk among them would be no lazy chunk
     entry = set(re.findall(r"/assets/([\w.-]+\.js)", (dist / "index.html").read_text()))
     assert not entry & {analysis, fourd, walk}, entry
@@ -694,7 +747,10 @@ def production(
         _wait_http(stack["production_web"], 60)
         yield {
             "web": stack["production_web"],
+            "api": stack["api"],
             "chunks": {"analysis": analysis, "fourd": fourd, "charts": shared.pop(), "walk": walk},
+            # hardening M2: the application's own 3D label font, an asset of the build
+            "label_font": label_font,
         }
     finally:
         with contextlib.suppress(ProcessLookupError):
@@ -707,12 +763,13 @@ def production(
 
 
 class _ChunkGate:
-    """ONE chunk of the production build under the test's control: every
-    request for it is counted and HELD (parked until ``allow``) or REFUSED
-    (aborted until ``allow``). Registered before the first navigation."""
+    """ONE asset of the production build under the test's control: every
+    request for it is counted and HELD (parked until ``allow``), REFUSED
+    (aborted), answered MISSING (HTTP 404) or CORRUPT (a body that is not the
+    file) until ``allow``. Registered before the first navigation."""
 
     def __init__(self, page: Any, name: str, mode: str) -> None:
-        assert mode in ("hold", "refuse")
+        assert mode in ("hold", "refuse", "missing", "corrupt")
         self.name = name
         self.requests = 0
         self._mode = mode
@@ -725,6 +782,12 @@ class _ChunkGate:
             self._parked.append(route)
         elif self._mode == "refuse":
             route.abort()
+        elif self._mode == "missing":
+            route.fulfill(status=404, content_type="text/plain", body="not found")
+        elif self._mode == "corrupt":
+            # a TrueType signature, then nothing a font parser can read
+            body = b"\x00\x01\x00\x00" + bytes(range(256)) * 16
+            route.fulfill(status=200, content_type="font/ttf", body=body)
         else:
             route.continue_()
 
@@ -747,18 +810,43 @@ class _ChunkGate:
 
 
 @contextlib.contextmanager
-def _fresh_page(chromium: Any) -> Iterator[tuple[Any, list[str]]]:
+def _session(
+    chromium: Any, production: dict[str, Any], locale: str | None = "en"
+) -> Iterator[tuple[Any, list[str], _ExternalGuard]]:
     """A page in a NEW browser context (no module, HTTP or storage state of
-    another test), with the page errors it raises."""
+    another test) on the production bundle, GUARDED before its first request:
+    the bundle's origin and the API, nothing else. ``locale`` is the stored UI
+    choice the page starts with; ``None`` starts the bundle as it ships."""
     context = chromium.new_context(viewport={"width": 1600, "height": 950})
+    guard = _ExternalGuard(context, (production["web"], production["api"]))
+    if locale is not None:
+        context.add_init_script(
+            f"try {{ localStorage.setItem('minegen.locale', '{locale}') }} catch (e) {{}}"
+        )
     page = context.new_page()
-    _route_font_cdn(page)
     errors: list[str] = []
     page.on("pageerror", lambda e: errors.append(str(e)))
+    # a drawing the GPU REFUSED (a texture it could not take) is reported on
+    # the console only, and what it was meant to show is simply not there. It
+    # is an error of the page. A net, not a proof: a refused drawing was seen
+    # in a page of labels only, never in these flows (hardening-plan §21.2).
+    page.on(
+        "console",
+        lambda m: errors.append(f"console: {m.text}") if "GL_INVALID" in m.text else None,
+    )
     try:
-        yield page, errors
+        yield page, errors, guard
     finally:
         context.close()
+
+
+@contextlib.contextmanager
+def _fresh_page(chromium: Any, production: dict[str, Any]) -> Iterator[tuple[Any, list[str]]]:
+    """``_session`` in English for a test that expects NO request to another
+    origin: leaving the block with one recorded fails the test."""
+    with _session(chromium, production) as (page, errors, guard):
+        yield page, errors
+        assert guard.problems() == []
 
 
 def _open_production_demo(page: Any, production: dict[str, Any]) -> None:
@@ -813,7 +901,7 @@ def test_production_analysis_is_completed_by_the_shown_workspace_only(
     """R0 review B1 — the Analysis stage is completed by the workspace being
     SHOWN (rule 191), not by its frame being mounted while the chunk is still
     on its way, and not by a response that arrives for a screen the user left."""
-    with _fresh_page(chromium) as (page, errors):
+    with _fresh_page(chromium, production) as (page, errors):
         gate = _ChunkGate(page, production["chunks"]["analysis"], "hold")
         _open_production_demo(page, production)
         _click_stage(page, "ANALYSIS")
@@ -851,7 +939,7 @@ def test_production_refused_chart_route_fails_in_its_own_panel_and_recovers(
     import) fails in its own panel with Retry and a manual reload: the shell,
     the open mine, the timeline and the other views keep working, nothing is
     completed by an error screen, and Retry is a new request that loads it."""
-    with _fresh_page(chromium) as (page, errors):
+    with _fresh_page(chromium, production) as (page, errors):
         gate = _ChunkGate(page, production["chunks"][refused], "refuse")
         _open_production_demo(page, production)
         analysis_card = page.locator(LAZY_ERROR.format("analysis"))
@@ -912,7 +1000,7 @@ def test_production_walk_runtime_failure_returns_to_its_view_and_recovers(
     the entry: Walk returns to the view it was entered from and says so; every
     entry is ONE new request (never the first failure again, never a loop);
     with the connection back the same entry reaches a running walk."""
-    with _fresh_page(chromium) as (page, errors):
+    with _fresh_page(chromium, production) as (page, errors):
         gate = _ChunkGate(page, production["chunks"]["walk"], "refuse")
         _open_production_demo(page, production)
         gate.wait_requested(page)  # the prefetch of a walkable mine
@@ -958,3 +1046,252 @@ def test_production_walk_runtime_failure_returns_to_its_view_and_recovers(
         page.wait_for_selector(f"{VIEW.format(origin)}[aria-pressed='true']")
         assert notice.count() == 0
         assert errors == []
+
+
+# --------------------------------------------------------------------------- #
+# hardening M2 — the application and its API, and no other origin
+# --------------------------------------------------------------------------- #
+
+#: the Saved mines disclosure of the Setup controls
+SAVED_MINES = '[data-testid="controls-host"] button[aria-controls^="disclosure-"]'
+#: every font face the page declares, as [family, status]
+UI_FACES_JS = "[...document.fonts].map(f => [f.family.replace(/[\"']/g, ''), f.status])"
+#: true once every wanted family has a loaded face
+UI_FACES_LOADED_JS = (
+    "wanted => { const faces = " + UI_FACES_JS + "; return wanted.every(f =>"
+    " faces.some(([family, status]) => family === f && status === 'loaded')) }"
+)
+#: the 3D labels on screen, by form: typeset from the application's label font / the local stand-in
+LABELS_JS = """() => {
+    const v = document.querySelector('[data-testid="mine-viewport"]')
+    return v === null ? null : [Number(v.dataset.labelsTypeset), Number(v.dataset.labelsStandin)]
+}"""
+
+
+def _labels(page: Any) -> tuple[int, int]:
+    """(typeset, stand-in) labels the viewport reports"""
+    forms = page.evaluate(LABELS_JS)
+    assert forms is not None, "no mine viewport"
+    return int(forms[0]), int(forms[1])
+
+
+def _wait_labels(page: Any, condition: str) -> tuple[int, int]:
+    """Until the reported label forms satisfy a JS condition on ``typeset`` / ``standIn``."""
+    page.wait_for_function(
+        """(condition) => {
+            const v = document.querySelector('[data-testid="mine-viewport"]')
+            if (v === null) return false
+            const typeset = Number(v.dataset.labelsTypeset)
+            const standIn = Number(v.dataset.labelsStandin)
+            return new Function('typeset', 'standIn', 'return ' + condition)(typeset, standIn)
+        }""",
+        arg=condition,
+        timeout=60_000,
+    )
+    return _labels(page)
+
+
+def _settled_labels(page: Any) -> tuple[int, int]:
+    """The label forms once two readings a settle apart agree (a scene that
+    is still arriving keeps mounting labels)."""
+    seen = _labels(page)
+    for _ in range(20):
+        page.wait_for_timeout(SETTLE_MS)
+        now = _labels(page)
+        if now == seen:
+            return now
+        seen = now
+    raise AssertionError(f"the labels never settled: {seen}")
+
+
+def _camera_answers(page: Any) -> bool:
+    """Drag the orbit camera; did the canvas change?"""
+    canvas = page.locator("canvas")
+    box = canvas.bounding_box()
+    assert box is not None
+    before = canvas.screenshot()
+    cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    page.mouse.move(cx + 180, cy + 50, steps=8)
+    page.mouse.up()
+    page.wait_for_timeout(1000)
+    return bool(before != canvas.screenshot())
+
+
+def _saved_mine(production: dict[str, Any]) -> str:
+    """A saved mine with a world, created through the API when the data
+    directory has none (the test then does not depend on another test)."""
+
+    def call(method: str, path: str, body: bytes | None = None) -> Any:
+        request = urllib.request.Request(
+            f"{production['api']}/api/v1{path}",
+            method=method,
+            data=body,
+            headers={"content-type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=JOB_TIMEOUT_MS / 1000) as res:
+            return json.loads(res.read() or b"null")
+
+    mines = call("GET", "/scenarios")
+    if mines:
+        return str(mines[0]["name"])
+    created = call("POST", "/scenarios", json.dumps({"name": "Offline Mine"}).encode())
+    call("POST", f"/scenarios/{created['id']}/world/generate")
+    return str(created["name"])
+
+
+def test_the_external_request_guard_detects_and_blocks(
+    chromium: Any, production: dict[str, Any]
+) -> None:
+    """Negative control of every "no other origin" assertion in this module:
+    a page that DOES ask other hosts — a fetch, an image, a stylesheet, a
+    worker's fetch and a WebSocket — has each of them blocked and recorded."""
+    with _session(chromium, production) as (page, _errors, guard):
+        page.goto(production["web"])
+        page.wait_for_selector('[data-testid="flow-graph"]', timeout=60_000)
+        assert guard.problems() == []  # the application itself asked nobody
+        outcome = page.evaluate(
+            """async () => {
+                const out = {}
+                out.fetch = await fetch('https://cdn.jsdelivr.net/gh/x/y@1/z.json').then(
+                    () => 'answered',
+                    () => 'failed',
+                )
+                out.image = await new Promise((done) => {
+                    const img = new Image()
+                    img.onload = () => done('answered'); img.onerror = () => done('failed')
+                    img.src = 'https://fonts.gstatic.com/s/x/v1/x.woff2'
+                })
+                out.style = await new Promise((done) => {
+                    const link = document.createElement('link')
+                    link.rel = 'stylesheet'
+                    link.href = 'https://fonts.googleapis.com/css2?family=X'
+                    link.onload = () => done('answered'); link.onerror = () => done('failed')
+                    document.head.appendChild(link)
+                })
+                out.worker = await new Promise((done) => {
+                    const src =
+                        "fetch('https://example.com/from-a-worker')" +
+                        ".then(() => postMessage('answered'), () => postMessage('failed'))"
+                    const blob = new Blob([src], { type: 'text/javascript' })
+                    const worker = new Worker(URL.createObjectURL(blob))
+                    worker.onmessage = (e) => done(e.data)
+                })
+                out.socket = await new Promise((done) => {
+                    const ws = new WebSocket('wss://example.com/socket')
+                    ws.onopen = () => done('opened')
+                    ws.onerror = () => done('failed')
+                    ws.onclose = () => done('closed')
+                })
+                return out
+            }"""
+        )
+        assert outcome == {
+            "fetch": "failed",
+            "image": "failed",
+            "style": "failed",
+            "worker": "failed",
+            "socket": outcome["socket"],
+        }, outcome
+        assert outcome["socket"] in ("failed", "closed"), outcome
+        hosts = sorted({b["url"].split("/")[2] for b in guard.blocked})
+        assert hosts == [
+            "cdn.jsdelivr.net",
+            "example.com",
+            "fonts.googleapis.com",
+            "fonts.gstatic.com",
+        ], guard.blocked
+        assert guard.websockets == ["wss://example.com/socket"]
+        assert len(guard.problems()) == 5, guard.problems()
+
+
+@pytest.mark.parametrize("start", ["ko-default", "en"])
+def test_production_starts_and_works_with_no_other_origin(
+    chromium: Any, production: dict[str, Any], start: str
+) -> None:
+    """M2-1 / M2-2 — the production bundle in a new context with every other
+    origin blocked: it starts in Korean (its default) and in English, Saved
+    mines opens and closes, a mine is opened, the 3D labels are typeset from
+    the application's own font, the camera answers — and nobody else was asked."""
+    locale = None if start == "ko-default" else "en"
+    name = _saved_mine(production)
+    with _session(chromium, production, locale) as (page, errors, guard):
+        page.goto(production["web"])
+        page.wait_for_selector('[data-testid="flow-graph"]', timeout=60_000)
+        korean = start == "ko-default"
+        assert page.locator("html").get_attribute("lang") == ("ko" if korean else "en")
+        setup = page.locator('[data-testid="ribbon-tabs"] [data-step="SETUP"]')
+        assert ("설정" if korean else "Setup") in (setup.text_content() or "")
+        # Saved mines: the disclosure answers a click both ways and lists the mine
+        host = page.locator('[data-testid="controls-host"]')
+        saved = page.locator(SAVED_MINES).first
+        assert saved.get_attribute("aria-expanded") == "false"
+        saved.click()
+        page.wait_for_selector(f'{SAVED_MINES}[aria-expanded="true"]')
+        host.locator("button", has_text=name).first.wait_for()
+        saved.click()
+        page.wait_for_selector(f'{SAVED_MINES}[aria-expanded="false"]')
+        # the baked demo: a complete mine with its labelled layers
+        page.click("header button[aria-haspopup]")
+        page.click(f'[role="menu"] [role="menuitem"]:has-text("{"데모" if korean else "Demos"}")')
+        page.wait_for_selector('[data-testid="demo-list"] button:not([disabled])')
+        page.click('[data-testid="demo-list"] button:not([disabled])')
+        page.wait_for_selector('[data-testid="demo-badge"]')
+        _wait_glyph(page, "SENSORS", "DONE")
+        typeset, stand_in = _wait_labels(page, "typeset > 0 && standIn === 0")
+        assert typeset >= 3 and stand_in == 0  # at least the three axis letters
+        assert _camera_answers(page)
+        # the UI text is drawn with the self-hosted families: their faces
+        # LOADED (from this origin — nothing else was requested) and none failed
+        families = ["IBM Plex Sans", "IBM Plex Sans KR"] if korean else ["IBM Plex Sans"]
+        page.wait_for_function(UI_FACES_LOADED_JS, arg=families)
+        assert [face for face in page.evaluate(UI_FACES_JS) if face[1] == "error"] == []
+        assert errors == []
+        assert guard.problems() == []
+        assert guard.blocked == [] and guard.seen == [] and guard.websockets == []
+
+
+@pytest.mark.parametrize("failure", ["hold", "missing", "corrupt"])
+def test_production_label_font_failure_stays_in_the_labels(
+    chromium: Any, production: dict[str, Any], failure: str
+) -> None:
+    """M2-3 — the application's own label font held, answered 404 or corrupt:
+    the failure reaches the font request, the labels are drawn by the local
+    stand-in, the shell and the camera keep answering, nothing is asked of
+    another host; a held font, once released, typesets the labels."""
+    with _session(chromium, production) as (page, errors, guard):
+        gate = _ChunkGate(page, production["label_font"], failure)
+        _open_production_demo(page, production)
+        typeset, stand_in = _wait_labels(page, "standIn > 0")
+        gate.wait_requested(page)
+        page.wait_for_timeout(SETTLE_MS)
+        typeset, stand_in = _labels(page)
+        assert typeset == 0 and stand_in >= 3, (typeset, stand_in)
+        # the application around the labels is alive
+        _assert_shell_alive(page, f"with the label font {failure}")
+        page.click(VIEW.format("4D"))
+        page.wait_for_selector('[data-testid="timeline-play"]')
+        page.click(VIEW.format("3D"))
+        page.wait_for_selector(f"{VIEW.format('3D')}[aria-pressed='true']")
+        assert _camera_answers(page)
+        if failure == "hold":
+            # M2-4 — leave the labelled mine for a saved one while the font is
+            # still on its way: the late font typesets the labels that are ON
+            # SCREEN, one for one, and brings none of the previous mine back
+            name = _saved_mine(production)
+            page.click('header button:has-text("File")')
+            page.click('[role="menu"] [role="menuitem"]:has-text("Open…")')
+            page.locator('[role="menu"] ul [role="menuitem"]', has_text=name).first.click()
+            page.wait_for_selector('[data-testid="demo-badge"]', state="detached")
+            typeset, here = _settled_labels(page)
+            assert typeset == 0 and here >= 3, (typeset, here)
+            gate.allow()
+            _wait_labels(page, "typeset > 0 && standIn === 0")
+            assert _settled_labels(page) == (here, 0)
+        else:
+            # refused for good: the stand-in stays, and one request was enough
+            assert _labels(page)[0] == 0
+            assert gate.requests == 1
+        assert errors == []
+        assert guard.problems() == []
