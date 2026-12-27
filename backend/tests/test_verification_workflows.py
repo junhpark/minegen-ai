@@ -18,6 +18,9 @@ or an authority job that could be skipped does. FAST tier by construction.
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -406,8 +409,10 @@ def test_m1_local_setup_and_docs_use_the_same_pinned_install() -> None:
     assert "python -m pip check" in backend_script
     assert 'want="$(sha256_of pyproject.toml) $(sha256_of "$constraints") $mode"' in backend_script
     # the stamp is dropped BEFORE the install and written only after install + check
+    # (the LAST removal is the install branch's; the first is the missing-file branch —
+    # both are executed for real by the M1-F1 tests below)
     order = [
-        backend_script.index('rm -f "$stamp"'),
+        backend_script.rindex('rm -f "$stamp"'),
         backend_script.index('python -m pip install -e ".[dev]" -c "$constraints"'),
         backend_script.index("python -m pip check"),
         backend_script.index('printf \'%s\\n\' "$want" >"$stamp"'),
@@ -428,3 +433,177 @@ def test_m1_the_runtime_image_gets_the_pins_and_no_dev_tools() -> None:
     assert "COPY constraints ./constraints" in dockerfile
     assert f"pip install --no-cache-dir -e . -c {CONSTRAINTS_REL}" in dockerfile
     assert "[dev]" not in dockerfile
+
+
+# --------------------------------------------------------------------------- #
+# M1-F1 (independent review of PR #63) — scripts/bin/backend, EXECUTED
+# --------------------------------------------------------------------------- #
+#
+# The assertions above read the script. These run it: the real file, copied
+# into a throw-away tree whose ``.venv`` holds a stand-in interpreter that
+# records every ``python …`` call and fails on request. Everything the script
+# decides itself — the mode, the hashes, the stamp, the command lines, the exit
+# code — is the script's own; only pip is replaced. No network, no install.
+
+STAMP = Path(".venv") / ".install-inputs.sha256"
+PINNED_CALL = f"-m pip install -e .[dev] -c {CONSTRAINTS_REL}"
+UNPINNED_CALL = "-m pip install -e .[dev]"
+
+needs_posix_shell = pytest.mark.skipif(
+    os.name != "posix" or shutil.which("bash") is None,
+    reason="scripts/bin/backend is a bash script",
+)
+
+
+class _Sandbox:
+    def __init__(self, tmp_path: Path) -> None:
+        self.root = tmp_path / "repo"
+        self.backend = self.root / "backend"
+        self.calls = tmp_path / "python-calls.log"
+        script = self.root / "scripts" / "bin" / "backend"
+        script.parent.mkdir(parents=True)
+        shutil.copy2(ROOT / "scripts" / "bin" / "backend", script)
+        (self.backend / "constraints").mkdir(parents=True)
+        (self.backend / "pyproject.toml").write_text("[project]\nname = 'sandbox'\n")
+        self.constraints.write_text("example==1.0\n")
+        venv_bin = self.backend / ".venv" / "bin"
+        venv_bin.mkdir(parents=True)
+        (venv_bin / "activate").write_text(f'PATH="{venv_bin}:$PATH"\nexport PATH\n')
+        python = venv_bin / "python"
+        python.write_text(
+            "#!/usr/bin/env bash\n"
+            'echo "$*" >> "$SANDBOX_CALLS"\n'
+            'case "$1 $2 $3" in\n'
+            '  "-m pip install") [ -z "${SANDBOX_FAIL_INSTALL:-}" ] || exit 1 ;;\n'
+            '  "-m pip check") [ -z "${SANDBOX_FAIL_CHECK:-}" ] || exit 1 ;;\n'
+            "esac\n"
+            "exit 0\n"
+        )
+        python.chmod(0o755)
+        self.python = python
+
+    @property
+    def constraints(self) -> Path:
+        return self.backend / CONSTRAINTS_REL
+
+    @property
+    def stamp(self) -> Path:
+        return self.backend / STAMP
+
+    def run(self, **extra: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        """One invocation in setup-only mode; (process, the python calls IT made)."""
+        self.calls.write_text("")
+        env = {
+            "PATH": os.environ["PATH"],
+            "HOME": str(self.root),
+            "PYTHON": str(self.python),
+            "MINEGEN_SETUP_ONLY": "1",
+            "SANDBOX_CALLS": str(self.calls),
+            **extra,
+        }
+        done = subprocess.run(
+            ["bash", str(self.root / "scripts" / "bin" / "backend")],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        return done, self.calls.read_text().splitlines()
+
+
+@pytest.fixture
+def sandbox(tmp_path: Path) -> _Sandbox:
+    return _Sandbox(tmp_path)
+
+
+@needs_posix_shell
+def test_m1f1_the_setup_installs_pinned_once_and_only_again_when_an_input_changes(
+    sandbox: _Sandbox,
+) -> None:
+    done, calls = sandbox.run()
+    assert done.returncode == 0, done.stderr
+    assert calls == [PINNED_CALL, "-m pip check"]
+    assert sandbox.stamp.read_text().split()[-1] == "pinned"
+    # nothing changed: nothing is installed
+    done, calls = sandbox.run()
+    assert done.returncode == 0 and calls == []
+    # only the pins changed: the environment is installed again, pinned
+    sandbox.constraints.write_text("example==1.1\n")
+    done, calls = sandbox.run()
+    assert done.returncode == 0 and calls == [PINNED_CALL, "-m pip check"]
+
+
+@needs_posix_shell
+@pytest.mark.parametrize("value", ["0", "", "true", "TRUE", "yes", "2", "01", "1 ", " 1", "on"])
+def test_m1f1_only_the_value_1_lifts_the_pins(sandbox: _Sandbox, value: str) -> None:
+    """Every other value — the natural ways of writing "off", and the ways of
+    writing "on" that are not the documented one — leaves the install PINNED."""
+    done, calls = sandbox.run(MINEGEN_UNPINNED=value)
+    assert done.returncode == 0, done.stderr
+    assert calls == [PINNED_CALL, "-m pip check"], f"MINEGEN_UNPINNED={value!r} lifted the pins"
+    assert sandbox.stamp.read_text().split()[-1] == "pinned"
+    assert "WITHOUT the verification pins" not in done.stderr
+    if value not in ("", "0"):
+        # a value that looks like a request and is not honoured is said so
+        assert "MINEGEN_UNPINNED" in done.stderr and "ignored" in done.stderr
+
+
+@needs_posix_shell
+def test_m1f1_the_value_1_lifts_the_pins_says_so_and_is_not_mistaken_for_pinned(
+    sandbox: _Sandbox,
+) -> None:
+    done, calls = sandbox.run(MINEGEN_UNPINNED="1")
+    assert done.returncode == 0, done.stderr
+    assert calls == [UNPINNED_CALL, "-m pip check"]
+    assert "WITHOUT the verification pins" in done.stderr
+    assert sandbox.stamp.read_text().split()[-1] == "unpinned"
+    # the same request again: nothing to do
+    assert sandbox.run(MINEGEN_UNPINNED="1")[1] == []
+    # without the variable the unpinned environment is NOT accepted as installed
+    done, calls = sandbox.run()
+    assert done.returncode == 0 and calls == [PINNED_CALL, "-m pip check"]
+    assert sandbox.stamp.read_text().split()[-1] == "pinned"
+
+
+@needs_posix_shell
+@pytest.mark.parametrize("unpinned", [None, "1"])
+def test_m1f1_a_missing_constraints_file_fails_and_takes_the_success_stamp_with_it(
+    sandbox: _Sandbox, unpinned: str | None
+) -> None:
+    """The pinned set is part of the repository. Without it the script fails —
+    in either mode — and the environment may not keep a stamp that says it was
+    installed from inputs that can no longer be named."""
+    extra = {} if unpinned is None else {"MINEGEN_UNPINNED": unpinned}
+    assert sandbox.run(**extra)[0].returncode == 0
+    assert sandbox.stamp.is_file()
+    sandbox.constraints.unlink()
+    done, calls = sandbox.run(**extra)
+    assert done.returncode == 1
+    assert CONSTRAINTS_REL in done.stderr and "missing" in done.stderr
+    assert calls == [], "nothing may be installed without the pinned set"
+    assert not sandbox.stamp.exists(), "the success stamp survived the missing constraints file"
+    # and again: still a failure, still no stamp
+    assert sandbox.run(**extra)[0].returncode == 1 and not sandbox.stamp.exists()
+    # the file is back: the environment is installed again, not trusted as it was
+    sandbox.constraints.write_text("example==1.0\n")
+    done, calls = sandbox.run()
+    assert done.returncode == 0 and calls == [PINNED_CALL, "-m pip check"]
+    assert sandbox.stamp.is_file()
+
+
+@needs_posix_shell
+@pytest.mark.parametrize("failing", ["SANDBOX_FAIL_INSTALL", "SANDBOX_FAIL_CHECK"])
+def test_m1f1_a_failed_install_or_check_leaves_no_success_stamp(
+    sandbox: _Sandbox, failing: str
+) -> None:
+    assert sandbox.run()[0].returncode == 0  # an earlier success
+    sandbox.constraints.write_text("example==2.0\n")
+    done, calls = sandbox.run(**{failing: "1"})
+    assert done.returncode != 0
+    assert calls[0] == PINNED_CALL
+    assert not sandbox.stamp.exists(), "a failed setup kept the earlier success stamp"
+    # putting the inputs back does not make the half-changed environment installed
+    sandbox.constraints.write_text("example==1.0\n")
+    done, calls = sandbox.run()
+    assert done.returncode == 0 and calls == [PINNED_CALL, "-m pip check"]

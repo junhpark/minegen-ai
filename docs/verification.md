@@ -250,6 +250,16 @@ until a constraints file for that minor exists (`verify-py313.txt`, generated
 with the same command and `--python-version 3.13`, installed by a CI job of
 that minor).
 
+**The escape is one value.** `scripts/bin/backend` lifts the pins for
+`MINEGEN_UNPINNED=1` and for nothing else: unset, empty and `0` are pinned,
+and any other value (`true`, `yes`, `on`, `2`, …) is not honoured — the script
+says so and installs WITH the pins. A constraints file that is missing is a
+failure in either mode, and it takes the success stamp of an earlier install
+with it: an environment whose inputs can no longer be named is installed again
+once the file is back, never trusted as it was. `tests/test_verification_workflows.py`
+executes the real script for each of these cases (a stand-in interpreter
+records the pip calls; no network).
+
 **Runtime image.** `backend/Dockerfile` installs the project WITHOUT its dev
 extra, with the same constraints: the image gets the verified versions of the
 runtime dependencies and none of pytest / mypy / ruff / Playwright. The

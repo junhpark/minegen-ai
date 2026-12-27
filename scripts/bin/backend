@@ -14,9 +14,11 @@
 # verification environment"): the same command, the same constraints, the
 # same ``pip check``. pip itself is NOT upgraded here: CI uses the pip its
 # interpreter ships, and the constraints — not the pip version — decide which
-# packages are installed. Set MINEGEN_UNPINNED=1 to install without the
-# constraints (an interpreter or platform the pins have no wheels for); such
-# an environment is not the verified one and says so.
+# packages are installed. Set MINEGEN_UNPINNED=1 — exactly 1; any other value
+# leaves the pins on — to install without the constraints (an interpreter or
+# platform the pins have no wheels for); such an environment is not the
+# verified one and says so. A missing constraints file is a failure in either
+# mode, and removes the stamp of an earlier successful install.
 #
 # Codespaces: the browser loads the frontend from
 # https://<codespace>-5173.<forwarding domain>, which is NOT the default CORS
@@ -63,15 +65,30 @@ fi
 source .venv/bin/activate
 
 constraints="constraints/verify-py312.txt"
-if [ ! -f "$constraints" ]; then
-  echo "backend: $constraints is missing — the pinned verification set is part of the repository." >&2
-  exit 1
-fi
 # the stamp names the INPUTS of the installed environment: both files, and
 # whether the pins were applied
 stamp=".venv/.install-inputs.sha256"
+
+# The pins are lifted by MINEGEN_UNPINNED=1 and by NOTHING else (review M1-F1).
+# "Set" is not the test: 0, false or an empty value are how people write "off",
+# and each of them used to install the unverified environment. Unset, empty and
+# 0 mean pinned; any other value is not honoured, and says so.
 mode="pinned"
-[ -n "${MINEGEN_UNPINNED:-}" ] && mode="unpinned"
+case "${MINEGEN_UNPINNED-}" in
+  1) mode="unpinned" ;;
+  "" | 0) ;;
+  *) echo "backend: MINEGEN_UNPINNED=${MINEGEN_UNPINNED} is not 1 — ignored, installing WITH the verification pins." >&2 ;;
+esac
+
+if [ ! -f "$constraints" ]; then
+  # in either mode: the pinned set is part of the repository. And an
+  # environment whose inputs can no longer be named may not keep a stamp that
+  # says it was installed from them (review M1-F1) — it is installed again
+  # once the file is back.
+  rm -f "$stamp" .venv/.pyproject.sha256
+  echo "backend: $constraints is missing — the pinned verification set is part of the repository." >&2
+  exit 1
+fi
 want="$(sha256_of pyproject.toml) $(sha256_of "$constraints") $mode"
 if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$want" ]; then
   echo "backend: installing dependencies (pyproject.toml / $constraints changed, or first run)…"
@@ -81,7 +98,7 @@ if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$want" ]; then
   if [ "$mode" = "pinned" ]; then
     python -m pip install -e ".[dev]" -c "$constraints"
   else
-    echo "backend: MINEGEN_UNPINNED set — installing WITHOUT the verification pins (not the verified environment)." >&2
+    echo "backend: MINEGEN_UNPINNED=1 — installing WITHOUT the verification pins (not the verified environment)." >&2
     python -m pip install -e ".[dev]"
   fi
   python -m pip check

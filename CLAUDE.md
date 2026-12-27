@@ -3345,10 +3345,21 @@ code, the code and the rule win and the map is corrected.
          installs WITHOUT the dev extra under the same constraints. A missing
          or unsatisfiable constraints file is a failed install — never a
          fallback to the floors; `MINEGEN_UNPINNED=1` is the one explicit
-         escape and its gate results are unverified. `scripts/bin/backend`
+         escape and its gate results are unverified. ONE VALUE lifts the
+         pins: exactly `1`. Unset, empty and `0` are pinned; any other value
+         is not honoured, said so, and installed WITH the pins ("set" is not
+         the test — `0` and `false` are how people write "off", and each of
+         them installed the unverified environment; independent review
+         M1-F1). `scripts/bin/backend`
          re-installs when `pyproject.toml` OR the constraints change, removes
          its success stamp BEFORE installing and writes it only after install
-         and `pip check` both succeeded, and does not upgrade pip. The pins
+         and `pip check` both succeeded, and does not upgrade pip. A missing
+         constraints file fails in EITHER mode and removes the stamp of an
+         earlier successful install as well: an environment whose inputs can
+         no longer be named is installed again, never trusted as it was. The
+         script's behaviour is tested by EXECUTING it (the real file in a
+         throw-away tree, a stand-in interpreter recording the pip calls),
+         not only by reading it. The pins
          are refreshed deliberately by a developer (the recorded command, a
          fresh environment, FULL, one commit with whatever the new versions
          required) — never by an install, a cache or CI. `pip` itself and the

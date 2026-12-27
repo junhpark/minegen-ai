@@ -213,6 +213,26 @@ test of the application tells the two versions apart, and none is claimed to. Ev
 production-bundle test treats a GPU-refused drawing on the console as a page error; that
 is a net for the loud case, not a proof.
 
+## Review round — M1-F1 (independent review of PR #63)
+
+Verdict of the review: accepted with one minor fix, in `scripts/bin/backend`.
+
+- **The escape was "set", not "1".** `[ -n "${MINEGEN_UNPINNED:-}" ]` lifted the pins for
+  any non-empty value. Executing the script showed it for `0`, `true`, `TRUE`, `yes`,
+  `on`, `2`, `01`, `"1 "` and `" 1"`: each installed without `-c` and stamped the
+  environment `unpinned`. Now exactly `1` lifts the pins; unset, empty and `0` are pinned;
+  any other value is not honoured, said so, and installed with the pins.
+- **A missing constraints file left the earlier success stamp.** The script failed
+  (exit 1) but the environment kept saying it was installed. Now the stamp is removed
+  on that path, in either mode, and the environment is installed again when the file is
+  back.
+
+The regression tests run the script itself (16 tests in
+`tests/test_verification_workflows.py`): the real file in a throw-away tree, a stand-in
+interpreter that records every `python …` call and fails on request. Against the
+script as reviewed, 11 of the 16 fail; against the fixed one, all pass. The same
+sequence was also run with a real pip on a copy.
+
 ## Cost
 
 | | before | after |
