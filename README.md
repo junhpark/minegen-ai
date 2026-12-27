@@ -93,7 +93,11 @@ do); `npm install` is for changing a dependency on purpose.
 
 Set `VITE_API_BASE_URL` if the backend is not on `localhost:8000`.
 
-Or both with Docker: `docker compose up`.
+Or both with Docker: `docker compose up`. The backend image installs the
+runtime dependencies only (no dev tools), pinned by the same constraints file;
+the frontend service keeps `npm install` because `./frontend` is a host mount
+and `npm ci` would delete the host's `node_modules` first. A compose session is
+a development convenience, not a verification environment.
 
 ## Continuous integration
 
