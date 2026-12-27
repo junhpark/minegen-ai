@@ -29,9 +29,10 @@ in its own place, the shell keeps working, and a retry is a new request).
 The stack is real: a uvicorn backend on a temporary data directory and the
 Vite dev server pointed at it, both on free ports; the browser is the
 Playwright Chromium (``MINEGEN_E2E_CHROMIUM`` or the Playwright default).
-Every server (backend, dev, preview) runs in its own process group and is
-stopped as a group at teardown (``_stop_process_group``): ``npm`` / ``npx``
-only launch the ``node`` process that serves.
+Every server (backend, dev, preview) is started through ``start_server``
+(``tests/server_process_support.py``): it runs in its own process group, is
+registered for its stop the moment it exists and is stopped as a group —
+``npm`` / ``npx`` only launch the ``node`` process that serves.
 The test is skipped — never silently passed — when Playwright, Node or the
 browser are unavailable — unless ``MINEGEN_E2E_REQUIRED=1`` (the FULL e2e
 release gate, PR #53 review round 3 B3), where every such condition is a
@@ -45,7 +46,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -56,6 +56,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+from tests.server_process_support import start_server
 
 #: round 3 B3 — under the release gate a missing prerequisite fails the test
 REQUIRED = os.environ.get("MINEGEN_E2E_REQUIRED") == "1"
@@ -109,43 +111,6 @@ def _wait_http(url: str, timeout: float) -> None:
     raise RuntimeError(f"{url} not reachable: {last}")
 
 
-def _signal_group(pgid: int, sig: int) -> bool:
-    """Send ``sig`` to a process group (``0`` only probes it). ``False`` when no
-    member is left to signal: ESRCH, or EPERM — how macOS answers for a group
-    whose members have all exited and are not reaped yet."""
-    try:
-        os.killpg(pgid, sig)
-    except (ProcessLookupError, PermissionError):
-        return False
-    return True
-
-
-def _stop_process_group(proc: subprocess.Popen[bytes], timeout: float = 10.0) -> None:
-    """Stop a server that was started with ``start_new_session=True``: SIGTERM
-    to its whole process group, a bounded wait, SIGKILL for what is still there.
-
-    The GROUP, because ``npm`` / ``npx`` only launch the server: it is their
-    ``node`` child, and terminating the launcher alone leaves that child
-    serving — one orphaned ``vite`` (parent PID 1) per run of this module. The
-    wait covers the group for the same reason. Measured on the dev server: the
-    launcher is reaped ≈ 4 ms after the signal, the server exits 0.1–0.2 s
-    after the signal — a wait on the launcher alone returns while the server
-    is still there, and its kill fallback could never reach the server.
-
-    An exited member counts until its new parent reaps it: at once under a
-    real init; where PID 1 never reaps, the wait runs to its bound and the
-    SIGKILL finds nothing to kill."""
-    _signal_group(proc.pid, signal.SIGTERM)
-    deadline = time.monotonic() + timeout
-    with contextlib.suppress(subprocess.TimeoutExpired):
-        proc.wait(timeout=timeout)  # reaps the launcher, the group leader
-    while _signal_group(proc.pid, 0):
-        if time.monotonic() >= deadline:
-            _signal_group(proc.pid, signal.SIGKILL)
-            return
-        time.sleep(0.05)
-
-
 def _chromium_path() -> str | None:
     explicit = os.environ.get("MINEGEN_E2E_CHROMIUM")
     if explicit and Path(explicit).exists():
@@ -195,52 +160,52 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
         # server under test must not start baking the other two
         "MINEGEN_DEMOS_AUTOBAKE": "0",
     }
-    backend = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "uvicorn",
-            "minegen.main:app",
-            "--app-dir",
-            str(BACKEND_SRC),
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(api_port),
-            "--log-level",
-            "warning",
-        ],
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        # its own process group, stopped as a group in the teardown below
-        start_new_session=True,
-    )
-    frontend = subprocess.Popen(
-        [
-            "npm",
-            "run",
-            "--silent",
-            "dev",
-            "--",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(web_port),
-            "--strictPort",
-        ],
-        cwd=FRONTEND,
-        # PR-3 round 4: the UI defaults to Korean; this test reads the ENGLISH
-        # source strings, so the dev server is pinned to `en` and the Korean
-        # default is exercised explicitly through the language switch below
-        env={**os.environ, "VITE_API_BASE_URL": api, "VITE_DEFAULT_LOCALE": "en"},
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        # its own process group: terminating `npm` alone leaves its node child
-        # (the dev server itself) serving
-        start_new_session=True,
-    )
-    try:
+    # each server is registered for its stop the moment it exists, so a later
+    # start or a readiness wait that fails still stops what is already
+    # running; they are stopped last first (dev server, then backend)
+    with contextlib.ExitStack() as servers:
+        start_server(
+            servers,
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "minegen.main:app",
+                "--app-dir",
+                str(BACKEND_SRC),
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(api_port),
+                "--log-level",
+                "warning",
+            ],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        start_server(
+            servers,
+            [
+                "npm",
+                "run",
+                "--silent",
+                "dev",
+                "--",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(web_port),
+                "--strictPort",
+            ],
+            cwd=FRONTEND,
+            # PR-3 round 4: the UI defaults to Korean; this test reads the ENGLISH
+            # source strings, so the dev server is pinned to `en` and the Korean
+            # default is exercised explicitly through the language switch below
+            env={**os.environ, "VITE_API_BASE_URL": api, "VITE_DEFAULT_LOCALE": "en"},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
         _wait_http(f"{api}/api/v1/health", 60)
         _wait_http(web, 60)
         yield {
@@ -250,9 +215,6 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
             "production_web": production_web,
             "production_port": production_port,
         }
-    finally:
-        for proc in (frontend, backend):
-            _stop_process_group(proc)
 
 
 def _route_font_cdn(page: Any) -> None:
@@ -712,33 +674,30 @@ def production(
     # the charting chunk: imported statically by BOTH chart routes, by nothing loaded up front
     shared = (static_imports(analysis) & static_imports(fourd)) - entry
     assert len(shared) == 1, f"expected one shared charting chunk, found {shared}"
-    preview = subprocess.Popen(
-        [
-            "npx",
-            "vite",
-            "preview",
-            "--outDir",
-            str(dist),
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(stack["production_port"]),
-            "--strictPort",
-        ],
-        cwd=FRONTEND,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        # its own process group: terminating `npx` alone leaves its node child serving
-        start_new_session=True,
-    )
-    try:
+    with contextlib.ExitStack() as servers:
+        start_server(
+            servers,
+            [
+                "npx",
+                "vite",
+                "preview",
+                "--outDir",
+                str(dist),
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(stack["production_port"]),
+                "--strictPort",
+            ],
+            cwd=FRONTEND,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         _wait_http(stack["production_web"], 60)
         yield {
             "web": stack["production_web"],
             "chunks": {"analysis": analysis, "fourd": fourd, "charts": shared.pop(), "walk": walk},
         }
-    finally:
-        _stop_process_group(preview)
 
 
 class _ChunkGate:
