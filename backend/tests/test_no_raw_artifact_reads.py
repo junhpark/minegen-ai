@@ -116,9 +116,21 @@ READ_AUTHORITY = "artifact_reader.py"
 #: the artifact reader like every other scenario. Named one function at a
 #: time, so a derived-artifact read added to that module still fails this
 #: proof.
+#:
+#: A2 (rule 236): ``ScenarioStore.read_bound`` is the SECOND reader of
+#: ``scenario.json`` — the same document and the same category as
+#: ``ScenarioStore.get`` above (a scenario-directory root, never a derived
+#: artifact), read by the same owner. It exists because ``get`` migrates an
+#: older document on read (a write): a capture that may not write reads the
+#: bytes and their revision under the store lock, decides the version on
+#: THOSE bytes and refuses an older document instead of migrating it. It
+#: reads nothing under ``derived/``; the derived artifacts of a capture are
+#: read through ``ArtifactReader`` like everywhere else. Named one function
+#: at a time, so any other read added to the scenario store still fails this
+#: proof.
 ALLOWED_FILE_READS: dict[str, tuple[str, ...]] = {
     "core/publication.py": ("_open_temp", "_fsync_directory"),
-    "services/scenario_service.py": ("get",),
+    "services/scenario_service.py": ("get", "read_bound"),
     "services/demo_service.py": ("read_demo_index",),
     "analysis/economics.py": ("observe_economics",),
     "results/store.py": ("read_manifest", "read_normalized", "read_source"),

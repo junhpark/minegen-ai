@@ -2635,7 +2635,10 @@ and not on a second read — and an older document is refused with
 `ScenarioUpgradeRequiredError` before anything is written (a newer one with
 the existing `UnsupportedSchemaVersionError`). A demo is captured in place.
 The error is internal: no route raises it and the wire catalogue is
-unchanged.
+unchanged. `read_bound` is the second function of the package that reads
+`scenario.json` directly and is named as such, beside `get`, in the literal
+allowlist of `tests/test_no_raw_artifact_reads.py`; derived artifacts are
+still read by `ArtifactReader` alone.
 
 **What did not change.** No route, request, response field, status, error
 code or OpenAPI schema (`scripts/a2_api_baseline.py compare`, parent against
