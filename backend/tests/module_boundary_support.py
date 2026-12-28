@@ -20,12 +20,18 @@ What it builds, in this order:
 2. ``classify(graph, policy)`` — ONE owner per file from the policy's path
    patterns; a file no pattern claims, or two claim, is a problem.
 3. ``violations(graph, policy)`` — the direction rules ``BE-01 … BE-05`` on
-   every runtime edge (eager and lazy), re-exports followed.
+   every runtime edge (eager and lazy), re-exports followed — and on every
+   MEMBER of an internal module used through a module alias
+   (``engine.name``, ``pkg.module.name``, ``getattr(engine, "name")``, a
+   module loaded by ``import_module("…")`` or taken from ``sys.modules``),
+   which is the same dependency as ``from module import name``. The public
+   evaluation entry is open to an experiment by its literal ``__all__`` and
+   by nothing else.
 4. ``cycles(graph, kinds)`` — strongly connected components and
    self-imports; the eager graph must have none, the runtime graph exactly
    the recorded ones, member for member and edge for edge.
-5. ``writers(graph, policy)`` — the functions from which a write or a
-   deletion of a persisted file can be reached through calls this scan can
+5. ``writers(graph, policy)`` — the functions from which a write, a
+   deletion or a file replacement can be reached through calls this scan can
    resolve: a name, an alias, a module attribute, ``self.method``, a local
    wrapper, and a method on a receiver whose class is declared — a parameter
    or attribute annotation, an ``Annotated[...]`` alias, a constructor call,
@@ -40,6 +46,20 @@ What it builds, in this order:
    and from their functions no such code and no file-system call is reachable
    through resolvable calls. No exception exists for this rule.
 
+5 and 6 read ONE classification of a call, ``file_access``: what the call
+RESOLVES to, whatever it is called in the file. Import bindings are resolved
+per scope (``import os as fs``, ``from os import remove as discard``, an
+import inside the function, ``from os import *``), then plain name
+assignments (``gone = os.remove``), ``getattr(os, "remove")`` and a module
+loaded by name; ``.replace()`` / ``.rename()`` count on a PATH OBJECT (built
+from, declared as or derived from a ``pathlib`` class) and not on a string, a
+dataclass or a class of the package. A file function that is NAMED without
+being called — stored, returned, handed to ``map`` / ``partial`` — is an
+access where it is named. Still not followed, and said so in the tests: a
+function of the PACKAGE handed on as a value, a ``.replace()`` on a receiver
+nothing declares, a callable taken out of a container, and reflection on an
+object (``__globals__``, ``vars()``).
+
 ``check(root, policy)`` is all of it; ``verify`` raises on any problem. Run
 as a script it prints the problems and exits 1, and ``--report`` writes the
 sorted evidence (files, owners, edges, cycles, writers) as JSON — to a path
@@ -50,6 +70,8 @@ from __future__ import annotations
 
 import argparse
 import ast
+import builtins
+import importlib
 import json
 import re
 import sys
@@ -72,8 +94,10 @@ __all__ = [
     "cycles",
     "evaluation_problems",
     "evaluation_reach",
+    "file_access",
     "load_policy",
     "scan",
+    "spelled",
     "verify",
     "violations",
     "writers",
@@ -181,6 +205,80 @@ IO_MODULE_CALLS = frozenset(
 )
 
 
+#: What a call RESOLVES to (``Call.origin``): the function itself, through
+#: the file's own imports and name assignments — ``import os as fs`` /
+#: ``fs.remove``, ``from os import remove as discard`` / ``discard``,
+#: ``gone = os.remove`` / ``gone`` are all ``os.remove``. The spellings above
+#: stay in force beside it; nothing that was reported is reported less.
+WRITING_ORIGINS = frozenset(
+    {
+        "os.remove",
+        "os.unlink",
+        "os.rmdir",
+        "os.removedirs",
+        # a file put in the place of another: the target is gone
+        "os.replace",
+        "os.rename",
+        "os.renames",
+        "shutil.rmtree",
+        "shutil.move",
+        "pathlib.Path.replace",
+        "pathlib.Path.rename",
+        "pathlib.Path.unlink",
+        "pathlib.Path.rmdir",
+    }
+)
+IO_ORIGINS = frozenset(
+    {
+        "builtins.open",
+        "io.open",
+        "io.open_code",
+        *(f"{'numpy' if module == 'np' else module}.{name}" for module, name in IO_MODULE_CALLS),
+    }
+)
+#: a value built from one of these, declared as one or derived from one is a
+#: PATH OBJECT: ``.replace()`` / ``.rename()`` on it replaces a file. The same
+#: two names on a string, a dataclass or a class of the package do not.
+PATH_CLASSES = frozenset(
+    f"pathlib.{name}"
+    for name in (
+        "Path",
+        "PurePath",
+        "PosixPath",
+        "WindowsPath",
+        "PurePosixPath",
+        "PureWindowsPath",
+    )
+)
+PATH_MOVES = frozenset({"replace", "rename"})
+#: what a path gives back as a path
+PATH_DERIVING = frozenset(
+    {
+        "absolute",
+        "expanduser",
+        "joinpath",
+        "relative_to",
+        "rename",
+        "replace",
+        "resolve",
+        "with_name",
+        "with_segments",
+        "with_stem",
+        "with_suffix",
+    }
+)
+#: the two answers of ``file_access``
+WRITE, IO = "write", "io"
+#: ``from <one of these> import *`` binds names the file never spells: they
+#: are looked up in the module itself (standard library, no side effect on
+#: import). A star import of anything else binds nothing this scan resolves.
+STAR_MODULES = frozenset(
+    {"builtins", "io", "json", "os", "os.path", "pathlib", "pickle", "shutil", "tempfile"}
+)
+#: a call of one of these with a constant name IS that module
+MODULE_LOADERS = frozenset({"builtins.__import__", "importlib.import_module"})
+
+
 class ScanError(Exception):
     """The root could not be scanned at all (missing, empty, not parseable)."""
 
@@ -213,6 +311,31 @@ class Call:
     line: int
     #: (file, qualified function) when the callee is resolvable
     target: tuple[str, str] | None = None
+    #: the function OUTSIDE the package the callee stands for — a builtin, the
+    #: standard library, a dependency — as a dotted name, or ``None``:
+    #: ``os.remove`` for ``fs.remove`` after ``import os as fs``,
+    #: ``builtins.open`` for a renamed ``open``, ``pathlib.Path.replace`` for
+    #: ``.replace`` on a path object
+    origin: str | None = None
+    #: the callee as it is written, when it is neither a name nor ``x.name``
+    text: str | None = None
+    #: not a call: the file function is NAMED without being called — stored,
+    #: returned, handed to ``map`` / ``partial`` / a callback
+    handed_on: bool = False
+
+
+@dataclass(frozen=True)
+class Member:
+    """``alias.name`` (or ``getattr(alias, "name")``) where ``alias`` stands
+    for a module of the package: a use of that module's ``name`` — the same
+    dependency as ``from module import name``, and judged like one."""
+
+    source: str
+    target: str
+    symbol: str
+    kind: str  # of the import that bound the alias
+    line: int  # of the use
+    text: str  # the use as it is written
 
 
 @dataclass
@@ -225,6 +348,17 @@ class Graph:
     #: path → function qualname → its calls ("<module>" = top-level code)
     calls: dict[str, dict[str, list[Call]]] = field(default_factory=dict)
     stdlib_imports: int = 0
+    #: members of internal modules used through a module alias
+    members: list[Member] = field(default_factory=list)
+    #: path → its literal ``__all__`` (``None``: none, or not a literal)
+    exports: dict[str, tuple[str, ...] | None] = field(default_factory=dict)
+    #: path → the names its top level defines, assigns or imports
+    names: dict[str, frozenset[str]] = field(default_factory=dict)
+    #: files with a ``from x import *`` (their names are not all known)
+    stars: frozenset[str] = frozenset()
+    #: (source, target, symbol, line) of a ``from package import module``:
+    #: the imported name IS the module, not a member of it
+    module_imports: frozenset[tuple[str, str, str, int]] = frozenset()
 
     def runtime_adjacency(self, kinds: Iterable[str] = RUNTIME) -> dict[str, set[str]]:
         wanted = frozenset(kinds)
@@ -265,6 +399,29 @@ class _Imports(ast.NodeVisitor):
         self.returns: dict[str, ast.expr] = {}
         #: module-level ``Name = <expression>`` (type aliases)
         self.aliases: dict[str, ast.expr] = {}
+        #: scope → local name → (module, level, symbol, kind): what an import
+        #: binds THERE ("<module>" for module and class level)
+        self.bindings: dict[str, dict[str, tuple[str, int, str | None, str]]] = defaultdict(dict)
+        #: scope → name → the value of a plain ``name = <expression>`` (never
+        #: an annotation): another name for whatever the expression stands for
+        self.values: dict[str, dict[str, ast.expr]] = defaultdict(dict)
+        #: function → every parameter name (a parameter shadows an import)
+        self.params: dict[str, set[str]] = defaultdict(set)
+        #: (scope, root expression, attribute chain, line, how it is written)
+        self.members: list[tuple[str, ast.expr, tuple[str, ...], int, str]] = []
+        #: scope → the modules it star-imports, in order
+        self.star_imports: dict[str, list[tuple[str, int]]] = defaultdict(list)
+        #: the nodes that are the callee of a call, and every OTHER place a
+        #: name or an attribute chain is read: (scope, expression, line)
+        self.callees: set[int] = set()
+        self.references: list[tuple[str, ast.expr, int]] = []
+        #: the literal ``__all__`` of the module; ``False`` when it is assigned
+        #: anything else or more than once
+        self.exports: tuple[str, ...] | bool | None = None
+        self.star = False
+
+    def _where(self) -> str:
+        return ".".join(self.scope) if self.depth else "<module>"
 
     def _kind(self) -> str:
         return TYPE if self.typing else (LAZY if self.depth else EAGER)
@@ -275,8 +432,12 @@ class _Imports(ast.NodeVisitor):
         self.defined.add(name)
         arguments = node.args
         for arg in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs):
+            self.params[name].add(arg.arg)
             if arg.annotation is not None:
                 self.locals[name][arg.arg] = arg.annotation
+        for extra in (arguments.vararg, arguments.kwarg):
+            if extra is not None:
+                self.params[name].add(extra.arg)
         if node.returns is not None:
             self.returns[name] = node.returns
         self.depth += 1
@@ -312,7 +473,48 @@ class _Imports(ast.NodeVisitor):
     def visit_Assign(self, node: ast.Assign) -> None:
         for target in node.targets:
             self._bind(target, node.value)
+            if isinstance(target, ast.Name) and (self.depth or not self.classes):
+                self.values[self._where()].setdefault(target.id, node.value)
+                if target.id == "__all__" and not self.depth:
+                    self._declare_exports(node.value)
         self.generic_visit(node)
+
+    def _declare_exports(self, value: ast.expr) -> None:
+        names: object = None
+        if self.exports is None:
+            try:
+                names = ast.literal_eval(value)
+            except ValueError:
+                names = None
+        if isinstance(names, list | tuple) and all(isinstance(n, str) for n in names):
+            self.exports = tuple(names)
+        else:
+            self.exports = False
+
+    def visit_AugAssign(self, node: ast.AugAssign) -> None:
+        if isinstance(node.target, ast.Name) and node.target.id == "__all__" and not self.depth:
+            self.exports = False  # built up in steps: not one literal list
+        self.generic_visit(node)
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        parts: list[str] = []
+        at: ast.expr = node
+        while isinstance(at, ast.Attribute):
+            parts.append(at.attr)
+            at = at.value
+        # the root is a name, or something that may stand for a module
+        # (``import_module("…")``, ``sys.modules["…"]``): resolved later
+        self.members.append(
+            (self._where(), at, tuple(reversed(parts)), node.lineno, ast.unparse(node))
+        )
+        if isinstance(node.ctx, ast.Load) and id(node) not in self.callees:
+            self.references.append((self._where(), node, node.lineno))
+        if not isinstance(at, ast.Name):
+            self.visit(at)
+
+    def visit_Name(self, node: ast.Name) -> None:
+        if isinstance(node.ctx, ast.Load) and id(node) not in self.callees:
+            self.references.append((self._where(), node, node.lineno))
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         self._bind(node.target, node.annotation)
@@ -347,9 +549,26 @@ class _Imports(ast.NodeVisitor):
         for alias in node.names:
             bound = alias.asname or alias.name.split(".")[0]
             self.found.append((alias.name, 0, None, bound, self._kind(), node.lineno, "import"))
+            # ``import a.b`` binds ``a``; ``import a.b as x`` binds ``a.b``
+            self.bindings[self._where()][bound] = (
+                alias.name if alias.asname else bound,
+                0,
+                None,
+                self._kind(),
+            )
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         for alias in node.names:
+            if alias.name == "*":
+                self.star = self.star or not self.depth
+                self.star_imports[self._where()].append((node.module or "", node.level))
+            else:
+                self.bindings[self._where()][alias.asname or alias.name] = (
+                    node.module or "",
+                    node.level,
+                    alias.name,
+                    self._kind(),
+                )
             self.found.append(
                 (
                     node.module or "",
@@ -364,6 +583,7 @@ class _Imports(ast.NodeVisitor):
 
     def visit_Call(self, node: ast.Call) -> None:
         func = node.func
+        self.callees.add(id(func))
         text = ast.unparse(func)
         if text in ("importlib.import_module", "import_module", "__import__"):
             first = node.args[0] if node.args else None
@@ -375,10 +595,35 @@ class _Imports(ast.NodeVisitor):
                     self.found.append((first.value, 0, None, "", kind, node.lineno, "dynamic"))
             else:
                 self.dynamic.append((node.lineno, ast.unparse(node)[:120]))
-        where = ".".join(self.scope) if self.depth else "<module>"
+        constant = _getattr_of(node)
+        if constant is not None:  # ``getattr(x.y, "name")`` is ``x.y.name``
+            parts = [constant[1]]
+            at = constant[0]
+            while isinstance(at, ast.Attribute):
+                parts.append(at.attr)
+                at = at.value
+            self.members.append(
+                (self._where(), at, tuple(reversed(parts)), node.lineno, ast.unparse(node))
+            )
+            if id(node) not in self.callees:
+                self.references.append((self._where(), node, node.lineno))
         owner = self.classes[-1] if self.classes else None
-        self.raw_calls.append((where, owner, node))
+        self.raw_calls.append((self._where(), owner, node))
         self.generic_visit(node)
+
+
+def _getattr_of(node: ast.expr) -> tuple[ast.expr, str] | None:
+    """``getattr(<expression>, "<name>")`` → (expression, name)."""
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "getattr"
+        and len(node.args) >= 2
+        and isinstance(node.args[1], ast.Constant)
+        and isinstance(node.args[1].value, str)
+    ):
+        return node.args[0], node.args[1].value
+    return None
 
 
 def scan(root: Path, package: str = "minegen") -> Graph:
@@ -431,17 +676,18 @@ def scan(root: Path, package: str = "minegen") -> Graph:
             if target is not None and internal(target):
                 bound[files[rel]][local] = (target, symbol or "")
 
-    def provider(target: str, symbol: str) -> tuple[str, tuple[str, ...]]:
+    def provider(target: str, symbol: str) -> tuple[str, tuple[str, ...], bool]:
         """``from target import symbol`` → (the module that provides it, the
-        re-exporting modules passed on the way)."""
+        re-exporting modules passed on the way, whether the name IS a module
+        rather than a member of one)."""
         via: list[str] = []
         seen: set[tuple[str, str]] = set()
         while True:
             if f"{target}.{symbol}" in by_module:
-                return f"{target}.{symbol}", tuple(via)
+                return f"{target}.{symbol}", tuple(via), True
             step = bound.get(target, {}).get(symbol)
             if target not in by_module or step is None or (target, symbol) in seen:
-                return target, tuple(via)
+                return target, tuple(via), False
             seen.add((target, symbol))
             via.append(by_module[target])
             target, symbol = step
@@ -455,6 +701,7 @@ def scan(root: Path, package: str = "minegen") -> Graph:
     }
 
     edges: set[Edge] = set()
+    module_imports: set[tuple[str, str, str, int]] = set()
     unresolved: list[dict[str, Any]] = []
     stdlib = 0
     stdlib_names = sys.stdlib_module_names
@@ -487,8 +734,9 @@ def scan(root: Path, package: str = "minegen") -> Graph:
                     edges.add(Edge(rel, f"ext:{top}", kind, symbol or "", line, how))
                 continue
             via: tuple[str, ...] = ()
+            names_a_module = False
             if how == "from" and symbol not in (None, "*"):
-                final, via = provider(target, symbol or "")
+                final, via, names_a_module = provider(target, symbol or "")
             else:
                 final = target
             if final not in by_module:
@@ -505,6 +753,8 @@ def scan(root: Path, package: str = "minegen") -> Graph:
             for facade in via:
                 if facade != rel:
                     edges.add(Edge(rel, facade, kind, symbol or "", line, how))
+            if names_a_module:
+                module_imports.add((rel, by_module[final], symbol or "", line))
             if by_module[final] != rel:
                 edges.add(Edge(rel, by_module[final], kind, symbol or "", line, how, via))
             elif not via:
@@ -518,8 +768,25 @@ def scan(root: Path, package: str = "minegen") -> Graph:
         edges=sorted(edges, key=lambda e: (e.source, e.target, e.kind, e.symbol, e.line, e.how)),
         unresolved=sorted(unresolved, key=lambda u: (u["source"], u["line"], u["import"])),
         stdlib_imports=stdlib,
+        exports={
+            rel: visitor.exports if isinstance(visitor.exports, tuple) else None
+            for rel, visitor in parsed.items()
+        },
+        names={
+            rel: frozenset(
+                {
+                    *(n for n in visitor.defined if "." not in n),
+                    *(n for n in visitor.bases if "." not in n),
+                    *visitor.aliases,
+                    *visitor.bindings.get("<module>", {}),
+                }
+            )
+            for rel, visitor in parsed.items()
+        },
+        stars=frozenset(rel for rel, visitor in parsed.items() if visitor.star),
+        module_imports=frozenset(module_imports),
     )
-    graph.calls = _resolve_calls(graph, parsed, by_module, bound, absolute, provider)
+    graph.calls, graph.members = _resolve_calls(graph, parsed, by_module, bound, absolute)
     return graph
 
 
@@ -529,10 +796,12 @@ def _resolve_calls(
     by_module: Mapping[str, str],
     bound: Mapping[str, Mapping[str, tuple[str, str]]],
     absolute: Any,
-    provider: Any,
-) -> dict[str, dict[str, list[Call]]]:
+) -> tuple[dict[str, dict[str, list[Call]]], list[Member]]:
     """Who calls whom, as far as the source SAYS it: names, aliases, module
-    attributes, ``self.method`` and methods on receivers of a declared class."""
+    attributes, ``self.method`` and methods on receivers of a declared class —
+    and what a callee OUTSIDE the package is, whatever it is called in the
+    file (``Call.origin``); and which members of internal modules are used
+    through a module alias (``Member``)."""
     modules: dict[str, dict[str, str]] = {}  # file → local name → internal file
     symbols: dict[str, dict[str, tuple[str, str]]] = {}  # file → local → (file, name)
     for rel, visitor in parsed.items():
@@ -651,35 +920,295 @@ def _resolve_calls(
             return class_of(rel, value)
         return None
 
+    def scopes(where: str) -> list[str]:
+        """A function scope and the ones around it, innermost first."""
+        if where == "<module>":
+            return []
+        parts = where.split(".")
+        return [".".join(parts[:i]) for i in range(len(parts), 0, -1)]
+
+    def bound_by_import(rel: str, scope: str, name: str) -> tuple[str, str] | None:
+        """(dotted name, import kind) of what an import binds ``name`` to in
+        exactly this scope."""
+        hit = parsed[rel].bindings.get(scope, {}).get(name)
+        if hit is None:
+            return None
+        module, level, symbol, kind = hit
+        base = absolute(rel, module, level)
+        if base is None:
+            return None
+        return (base if symbol is None else f"{base}.{symbol}" if base else symbol), kind
+
+    def origin(
+        rel: str, where: str, expression: ast.expr, depth: int = 0
+    ) -> tuple[str, str | None] | None:
+        """What an expression of names and attributes STANDS FOR, as (dotted
+        name, kind of the import it came through): followed through import
+        bindings (``import os as fs``, ``from os import remove as discard``,
+        an import inside the function), plain name assignments
+        (``gone = os.remove``) and ``getattr(x, "name")``. A parameter, a
+        name assigned anything else and a name the module defines itself
+        stand for nothing here."""
+        if depth > 8:
+            return None
+        if isinstance(expression, ast.Attribute):
+            base = origin(rel, where, expression.value, depth + 1)
+            return None if base is None else (f"{base[0]}.{expression.attr}", base[1])
+        constant = _getattr_of(expression)
+        if constant is not None:
+            base = origin(rel, where, constant[0], depth + 1)
+            return None if base is None else (f"{base[0]}.{constant[1]}", base[1])
+        if isinstance(expression, ast.Call | ast.Subscript):
+            # ``import_module("a.b")`` / ``__import__("a")`` / ``sys.modules["a.b"]``
+            named_module = (
+                expression.args[0]
+                if isinstance(expression, ast.Call) and expression.args
+                else expression.slice
+                if isinstance(expression, ast.Subscript)
+                else None
+            )
+            loader = origin(
+                rel,
+                where,
+                expression.func if isinstance(expression, ast.Call) else expression.value,
+                depth + 1,
+            )
+            if (
+                loader is not None
+                and isinstance(named_module, ast.Constant)
+                and isinstance(named_module.value, str)
+                and not named_module.value.startswith(".")
+                and (
+                    loader[0] in MODULE_LOADERS
+                    if isinstance(expression, ast.Call)
+                    else loader[0] == "sys.modules"
+                )
+            ):
+                dotted = named_module.value
+                if loader[0] == "builtins.__import__":
+                    dotted = dotted.split(".")[0]  # ``__import__("a.b")`` is ``a``
+                return dotted, LAZY if where != "<module>" else EAGER
+            return None
+        if not isinstance(expression, ast.Name):
+            return None
+        name = expression.id
+        visitor = parsed[rel]
+        for scope in [*scopes(where), "<module>"]:
+            hit = bound_by_import(rel, scope, name)
+            if hit is not None:
+                return hit
+            value = visitor.values.get(scope, {}).get(name)
+            if value is not None:
+                if isinstance(value, ast.Name) and value.id == name:
+                    return None
+                # another name for whatever the value stands for
+                return origin(rel, scope, value, depth + 1)
+            if name in visitor.locals.get(scope, {}) or name in visitor.params.get(scope, ()):
+                return None  # declared here: a parameter or an annotated local
+        if name in visitor.defined or name in visitor.bases or name in visitor.aliases:
+            return None
+        # a name no statement of the file binds: a star import, or a builtin
+        for scope in [*scopes(where), "<module>"]:
+            for module, level in reversed(visitor.star_imports.get(scope, [])):
+                starred = absolute(rel, module, level)
+                if starred in STAR_MODULES and hasattr(importlib.import_module(starred), name):
+                    return f"{starred}.{name}", EAGER
+        if hasattr(builtins, name):
+            return f"builtins.{name}", None
+        return None
+
+    def inside(found: tuple[str, str | None] | None) -> tuple[str, str] | None:
+        """(file, top-level name) when the dotted name is a member of a
+        module of THIS package."""
+        if found is None or found[0].split(".")[0] != graph.package:
+            return None
+        dotted = found[0].split(".")
+        for i in range(len(dotted) - 1, 0, -1):
+            module = ".".join(dotted[:i])
+            if module in by_module:
+                return (by_module[module], dotted[i]) if i == len(dotted) - 1 else None
+        return None
+
+    def outside(found: tuple[str, str | None] | None) -> str | None:
+        """The dotted name when it is NOT of this package."""
+        if found is None:
+            return None
+        top = found[0].split(".")[0]
+        return None if top == graph.package else found[0]
+
+    def path_type(rel: str, annotation: ast.expr | None, depth: int = 0) -> bool:
+        """A TYPE expression that names a path: ``Path``, ``pathlib.Path``,
+        ``Path | None``, ``Optional[Path]``, ``Annotated[Path, …]``, a string."""
+        if annotation is None or depth > 6:
+            return False
+        if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+            try:
+                return path_type(rel, ast.parse(annotation.value, mode="eval").body, depth + 1)
+            except SyntaxError:
+                return False
+        if isinstance(annotation, ast.Name | ast.Attribute):
+            return outside(origin(rel, "<module>", annotation)) in PATH_CLASSES
+        if isinstance(annotation, ast.Subscript):
+            inner = annotation.slice
+            members = inner.elts if isinstance(inner, ast.Tuple) else [inner]
+            return any(path_type(rel, m, depth + 1) for m in members)
+        if isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr):
+            return path_type(rel, annotation.left, depth + 1) or path_type(
+                rel, annotation.right, depth + 1
+            )
+        return False
+
+    def callee(rel: str, where: str, owner: str | None, node: ast.Call) -> tuple[str, str] | None:
+        """The internal function a call resolves to (a constructor: its
+        ``__init__``)."""
+        func = node.func
+        if isinstance(func, ast.Name):
+            at = named(rel, func.id)
+            if at is not None:
+                file, name = at
+                if name in parsed[file].bases:
+                    return method((file, name), "__init__")
+                if name in parsed[file].defined:
+                    return (file, name)
+            return None
+        if isinstance(func, ast.Attribute):
+            if isinstance(func.value, ast.Name) and func.value.id in modules[rel]:
+                file = modules[rel][func.value.id]
+                return (file, func.attr) if func.attr in parsed[file].defined else None
+            cls = receiver_class(rel, where, owner, func.value)
+            return method(cls, func.attr) if cls is not None else None
+        return None
+
+    def is_path(
+        rel: str, where: str, owner: str | None, value: ast.expr | None, depth: int = 0
+    ) -> bool:
+        """A VALUE that is a path object, as far as the source says it: built
+        from a ``pathlib`` class, declared as one (a parameter, a local, an
+        attribute of the class, the return type of the function called),
+        joined with ``/`` or derived from a path (``.parent``,
+        ``.with_suffix()``, …)."""
+        if value is None or depth > 8:
+            return False
+        visitor = parsed[rel]
+        if isinstance(value, ast.Call):
+            func = value.func
+            if outside(origin(rel, where, func)) in PATH_CLASSES:
+                return True
+            if (
+                isinstance(func, ast.Attribute)
+                and func.attr in PATH_DERIVING
+                and is_path(rel, where, owner, func.value, depth + 1)
+            ):
+                return True
+            target = callee(rel, where, owner, value)
+            if target is not None and not target[1].endswith(".__init__"):
+                return path_type(target[0], parsed[target[0]].returns.get(target[1]))
+            return False
+        if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Div):
+            return is_path(rel, where, owner, value.left, depth + 1) or is_path(
+                rel, where, owner, value.right, depth + 1
+            )
+        if isinstance(value, ast.Attribute):
+            if value.attr == "parent":
+                return is_path(rel, where, owner, value.value, depth + 1)
+            if isinstance(value.value, ast.Name) and value.value.id == "self" and owner is not None:
+                declared = visitor.attributes.get(owner, {}).get(value.attr)
+                return path_type(rel, declared) or is_path(rel, where, owner, declared, depth + 1)
+            return False
+        if isinstance(value, ast.Name):
+            for scope in [*scopes(where), "<module>"]:
+                assigned = visitor.values.get(scope, {}).get(value.id)
+                declared = (
+                    visitor.locals.get(scope, {}).get(value.id)
+                    if scope != "<module>"
+                    else visitor.aliases.get(value.id)
+                )
+                if declared is not None and declared is not assigned and path_type(rel, declared):
+                    return True
+                if assigned is not None:
+                    return is_path(rel, scope, owner, assigned, depth + 1)
+                if declared is not None or value.id in visitor.params.get(scope, ()):
+                    return False
+        return False
+
     out: dict[str, dict[str, list[Call]]] = {}
     for rel, visitor in parsed.items():
         functions: dict[str, list[Call]] = defaultdict(list)
         for where, owner, node in visitor.raw_calls:
             func = node.func
+            constant = _getattr_of(func)
             if isinstance(func, ast.Name):
                 call = Call(func.id, None, node.lineno)
-                at = named(rel, func.id)
-                if at is not None:
-                    file, name = at
-                    if name in parsed[file].bases:  # a constructor
-                        call.target = method((file, name), "__init__")
-                    elif name in parsed[file].defined:
-                        call.target, call.name = (file, name), name
             elif isinstance(func, ast.Attribute):
                 call = Call(func.attr, ast.unparse(func.value), node.lineno)
-                if isinstance(func.value, ast.Name) and func.value.id in modules[rel]:
-                    file = modules[rel][func.value.id]
-                    if func.attr in parsed[file].defined:
-                        call.target = (file, func.attr)
-                else:
-                    cls = receiver_class(rel, where, owner, func.value)
-                    if cls is not None:
-                        call.target = method(cls, func.attr)
+                if ast.unparse(func) != f"{call.receiver}.{call.name}":
+                    call.text = ast.unparse(func)  # ``(a / b).replace``: with its brackets
+            elif constant is not None:  # ``getattr(x, "name")(…)``
+                call = Call(constant[1], ast.unparse(constant[0]), node.lineno)
+                call.text = ast.unparse(func)
             else:
                 continue
+            call.target = callee(rel, where, owner, node)
+            if call.target is not None:
+                if isinstance(func, ast.Name) and "." not in call.target[1]:
+                    call.name = call.target[1]  # an imported function under another name
+            else:
+                stands_for = origin(rel, where, func)
+                internal = inside(stands_for)
+                if internal is not None and internal[1] in parsed[internal[0]].defined:
+                    # ``keep = module.function`` / ``keep = function``: the function
+                    call.target, call.name = internal, internal[1]
+                call.origin = outside(stands_for)
+                receiver = constant[0] if constant is not None else getattr(func, "value", None)
+                if (
+                    call.origin is None
+                    and call.name in PATH_MOVES
+                    and is_path(rel, where, owner, receiver)
+                ):
+                    call.origin = f"pathlib.Path.{call.name}"
+                elif call.origin is not None and call.origin.rsplit(".", 1)[0] in PATH_CLASSES:
+                    # ``Path.replace(p, q)`` — the method, called on the class
+                    call.origin = f"pathlib.Path.{call.name}"
             functions[where].append(call)
+        # a file function NAMED without being called: stored, returned or
+        # handed to something that will call it
+        for where, node, line in visitor.references:
+            stands_for = origin(rel, where, node)
+            named_outside = outside(stands_for)
+            if named_outside is not None and named_outside.rsplit(".", 1)[0] in PATH_CLASSES:
+                named_outside = f"pathlib.Path.{named_outside.rsplit('.', 1)[1]}"
+            internal = inside(stands_for)
+            if named_outside in WRITING_ORIGINS or named_outside in IO_ORIGINS:
+                reference = Call(named_outside.rsplit(".", 1)[1], None, line)
+                reference.origin = named_outside
+            elif internal is not None and internal[1] in PUBLISHERS:
+                reference = Call(internal[1], None, line)
+            else:
+                continue
+            reference.text, reference.handed_on = ast.unparse(node), True
+            functions[where].append(reference)
+        for calls in functions.values():
+            calls.sort(key=lambda c: c.line)
         out[rel] = dict(functions)
-    return out
+
+    members: set[Member] = set()
+    for rel, visitor in parsed.items():
+        for where, root, parts, line, text in visitor.members:
+            found = origin(rel, where, root)
+            if found is None or found[0].split(".")[0] != graph.package:
+                continue
+            dotted = [*found[0].split("."), *parts]
+            # the longest prefix that is a module; what follows is its member
+            for i in range(len(dotted), 0, -1):
+                module = ".".join(dotted[:i])
+                if module in by_module:
+                    if i < len(dotted) and by_module[module] != rel:
+                        members.add(
+                            Member(rel, by_module[module], dotted[i], found[1] or EAGER, line, text)
+                        )
+                    break
+    ordered = sorted(members, key=lambda m: (m.source, m.line, m.target, m.symbol, m.text))
+    return out, ordered
 
 
 # --------------------------------------------------------------------------- #
@@ -764,12 +1293,31 @@ class Violation:
         )
 
 
+#: BE-05, for a name taken through the public evaluation entry
+NOT_PUBLIC = "not a public name of the evaluation entry (not in its __all__)"
+
+
 def violations(graph: Graph, policy: Mapping[str, Any]) -> list[Violation]:
+    """Every import that breaks a direction rule — and every member of an
+    internal module used through a module alias, which is the same dependency
+    (``engine.x`` after ``from pkg import module as engine`` is
+    ``from pkg.module import x``; so is ``pkg.module.x`` after ``import pkg``).
+
+    The public evaluation entry (``publicEvaluation``) is open to an
+    experiment by its literal ``__all__`` and by nothing else: a name that is
+    not listed there is not public, with or without an underscore, imported
+    or reached as a member."""
     owners, _problems = classify(graph, policy)
     role_of = {o["owner"]: o["role"] for o in policy["owners"]}
     public = frozenset(policy.get("publicEvaluation", []))
     out: list[Violation] = []
-    for e in graph.edges:
+    imported = {(e.source, e.target, e.symbol) for e in graph.edges}
+    uses = [
+        (Edge(m.source, m.target, m.kind, m.symbol, m.line, "member"), m.text)
+        for m in graph.members
+        if (m.source, m.target, m.symbol) not in imported
+    ]
+    for e, used_as in [*((e, "") for e in graph.edges), *uses]:
         if e.kind not in RUNTIME or e.source not in owners:
             continue
         source_role = role_of.get(owners[e.source], "")
@@ -797,23 +1345,27 @@ def violations(graph: Graph, policy: Mapping[str, Any]) -> list[Violation]:
         target_role = role_of.get(target_owner, "")
         if target_role in allowed:
             continue
+        used = f", used as {used_as}" if used_as else ""
         # the public evaluation entry, and the names it re-exports: importing
         # ``X`` FROM the entry is the entry's contract wherever ``X`` is defined
-        through_entry = e.target in public or (bool(e.via) and e.via[0] in public)
-        if source_role == "experiment" and through_entry:
-            if e.symbol.startswith("_"):
+        entry = e.target if e.target in public else e.via[0] if e.via else None
+        if source_role == "experiment" and entry in public:
+            names = graph.exports.get(entry) or ()
+            the_module_itself = (
+                e.how in ("import", "dynamic")
+                or (e.source, e.target, e.symbol, e.line) in graph.module_imports
+            )
+            # a star import binds exactly the names of ``__all__``
+            if the_module_itself or e.symbol == "*" or e.symbol in names:
+                continue
+            if e.target in public:
                 out.append(
                     Violation(
-                        "BE-05",
-                        e.source,
-                        e.target,
-                        e.kind,
-                        e.symbol,
-                        e.line,
-                        "a private name of the evaluation entry",
+                        "BE-05", e.source, e.target, e.kind, e.symbol, e.line, NOT_PUBLIC + used
                     )
                 )
-            continue
+                continue
+            # … and where the name really lives, by the plain rule below
         through = f", re-exported through {' → '.join(e.via)}" if e.via else ""
         out.append(
             Violation(
@@ -823,7 +1375,8 @@ def violations(graph: Graph, policy: Mapping[str, Any]) -> list[Violation]:
                 e.kind,
                 e.symbol,
                 e.line,
-                f"{owners[e.source]} ({source_role}) → {target_owner} ({target_role}){through}",
+                f"{owners[e.source]} ({source_role}) → {target_owner} ({target_role})"
+                f"{through}{used}",
             )
         )
     return sorted(out, key=lambda v: (v.rule, v.source, v.target, v.kind, v.symbol, v.line))
@@ -946,10 +1499,64 @@ class Writer:
     chain: tuple[str, ...]
 
 
+def file_access(call: Call) -> str | None:
+    """What ONE call does to the file system: ``WRITE`` (it publishes,
+    deletes or replaces a file), ``IO`` (any other file-system, process or
+    network access) or ``None``.
+
+    THE classification, for the write-authority table (``writers``: the
+    ``WRITE`` calls) and for the evaluation boundary (``EV-01``: every call
+    that is not ``None``) alike — a write is always an access, and both name
+    the call by the same text (``spelled``).
+
+    A call is judged by what it RESOLVES to (``Call.origin``: an alias of a
+    module or of a function is the function) and, where it does not resolve,
+    by how it is spelled — the rules A1 started with, unchanged: a publisher
+    or ``rmtree`` under its name, ``.unlink()`` / ``.rmdir()`` and the
+    ``IO_METHODS`` on any receiver, anything on a receiver spelled like an
+    ``IO_MODULES`` module. ``.replace()`` / ``.rename()`` are the exception
+    to "any receiver": they are a file replacement on a path object only."""
+    origin = call.origin
+    if (
+        call.name in PUBLISHERS
+        or (call.receiver is not None and call.name in DELETING_METHODS)
+        or call.name in DELETING_FUNCTIONS
+        or (call.receiver == "os" and call.name in ("remove", "unlink", "rmdir"))
+        or origin in WRITING_ORIGINS
+    ):
+        return WRITE
+    if call.receiver is None:
+        spelled_io = call.name in IO_FUNCTIONS
+    else:
+        spelled_io = (
+            call.receiver.split(".")[0] in IO_MODULES
+            or (call.receiver, call.name) in IO_MODULE_CALLS
+            or call.name in IO_METHODS
+        )
+    if spelled_io or (
+        origin is not None and (origin.split(".")[0] in IO_MODULES or origin in IO_ORIGINS)
+    ):
+        return IO
+    return None
+
+
+def spelled(call: Call) -> str:
+    """The call as it is written, and — when that is another name for it —
+    what it resolves to: ``fs.remove() [os.remove]``. A file function that is
+    named without being called is written without brackets and says so:
+    ``os.remove (handed on)``."""
+    written = call.text or f"{call.receiver + '.' if call.receiver else ''}{call.name}"
+    origin = call.origin
+    known = origin is None or origin == written or origin == f"builtins.{written}"
+    resolved = "" if known else f" [{origin}]"
+    return f"{written}{resolved} (handed on)" if call.handed_on else f"{written}(){resolved}"
+
+
 def writers(graph: Graph, policy: Mapping[str, Any]) -> list[Writer]:
-    """Every function from which a publication or a deletion is reachable
-    through resolvable calls. ``conditionalWriters`` of the policy (a read
-    that migrates) are writers themselves but their callers are not."""
+    """Every function from which a publication, a deletion or a file
+    replacement is reachable through resolvable calls. ``conditionalWriters``
+    of the policy (a read that migrates) are writers themselves but their
+    callers are not."""
     conditional = frozenset(policy.get("conditionalWriters", []))
     chains: dict[str, tuple[str, ...]] = {}
 
@@ -961,17 +1568,8 @@ def writers(graph: Graph, policy: Mapping[str, Any]) -> list[Writer]:
             continue
         for function, calls in functions.items():
             for c in calls:
-                direct = (
-                    c.name in PUBLISHERS
-                    or (c.receiver is not None and c.name in DELETING_METHODS)
-                    or c.name in DELETING_FUNCTIONS
-                    or (c.receiver == "os" and c.name in ("remove", "unlink", "rmdir"))
-                )
-                if direct:
-                    chains.setdefault(
-                        name_of(rel, function),
-                        (f"{c.receiver + '.' if c.receiver else ''}{c.name}() line {c.line}",),
-                    )
+                if file_access(c) == WRITE:
+                    chains.setdefault(name_of(rel, function), (f"{spelled(c)} line {c.line}",))
     changed = True
     while changed:
         changed = False
@@ -1025,14 +1623,6 @@ def _writer_problems(found: Sequence[Writer], graph: Graph, policy: Mapping[str,
 # --------------------------------------------------------------------------- #
 # 6. the evaluation boundary
 # --------------------------------------------------------------------------- #
-def _io_call(call: Call) -> bool:
-    if call.receiver is None:
-        return call.name in IO_FUNCTIONS
-    if call.receiver.split(".")[0] in IO_MODULES:
-        return True
-    return (call.receiver, call.name) in IO_MODULE_CALLS or call.name in IO_METHODS
-
-
 def evaluation_reach(graph: Graph, policy: Mapping[str, Any]) -> list[str]:
     """Every ``file::function`` the evaluation modules reach through
     resolvable calls, themselves included — what ``EV-01`` looked at."""
@@ -1062,10 +1652,11 @@ def evaluation_problems(graph: Graph, policy: Mapping[str, Any]) -> list[str]:
 
     * an import of a forbidden file or symbol by an evaluation module is a
       problem whatever its kind — eager, lazy or type-only;
-    * so is a forbidden file or symbol, or a file-system call by spelling,
-      REACHED from any function of an evaluation module through the calls
-      this scan can resolve (the same resolution ``writers`` uses). The chain
-      is printed; an unresolvable receiver is not followed and nothing is
+    * so is a forbidden file or symbol, or a file-system call
+      (``file_access`` — the classification ``writers`` reads too), REACHED
+      from any function of an evaluation module through the calls this scan
+      can resolve (the same resolution ``writers`` uses). The chain is
+      printed; an unresolvable receiver is not followed and nothing is
       claimed about it — the no-I/O tests of the real evaluation cover that.
     """
     entry = policy.get("evaluation")
@@ -1122,10 +1713,10 @@ def evaluation_problems(graph: Graph, policy: Mapping[str, Any]) -> list[str]:
             while queue:
                 rel, function = queue.pop(0)
                 for c in graph.calls.get(rel, {}).get(function, []):
-                    if _io_call(c):
-                        spelled = f"{c.receiver + '.' if c.receiver else ''}{c.name}()"
+                    if file_access(c) is not None:
+                        verb = "names" if c.handed_on else "calls"
                         text = (
-                            f"{EVALUATION_RULE}: {chain((rel, function))} calls {spelled} "
+                            f"{EVALUATION_RULE}: {chain((rel, function))} {verb} {spelled(c)} "
                             f"at {rel}:{c.line} — file-system access from the evaluation"
                         )
                         if text not in reported:
@@ -1154,6 +1745,8 @@ class Report:
     problems: list[str]
     #: ``file::function`` reached from the evaluation boundary (EV-01)
     evaluation: list[str] = field(default_factory=list)
+    #: the public evaluation entries of the policy (BE-05)
+    public: tuple[str, ...] = ()
 
     def summary(self) -> dict[str, Any]:
         g = self.graph
@@ -1209,6 +1802,9 @@ class Report:
             "violations": [v.text() for v in self.violations],
             "writers": [{"function": w.function, "chain": list(w.chain)} for w in self.writers],
             "evaluation": self.evaluation,
+            "publicNames": {
+                entry: list(g.exports.get(entry) or ()) for entry in sorted(self.public)
+            },
             "problems": self.problems,
         }
 
@@ -1226,8 +1822,29 @@ def check(root: Path, policy: Mapping[str, Any]) -> Report:
     for entry in policy.get("publicEvaluation", []):
         if entry not in graph.files:
             problems.append(f"POLICY: public evaluation entry {entry} does not exist")
+            continue
+        names = graph.exports.get(entry)
+        if names is None:
+            problems.append(
+                f"POLICY: public evaluation entry {entry} declares no literal __all__ — "
+                "the list of its public names"
+            )
+        elif entry not in graph.stars:
+            for name in sorted(set(names) - graph.names[entry]):
+                problems.append(
+                    f"POLICY: public evaluation entry {entry} lists {name} in __all__ but "
+                    "does not define or import it"
+                )
     problems.extend(evaluation_problems(graph, policy))
-    return Report(graph, owners, found, writing, problems, evaluation_reach(graph, policy))
+    return Report(
+        graph,
+        owners,
+        found,
+        writing,
+        problems,
+        evaluation_reach(graph, policy),
+        tuple(policy.get("publicEvaluation", [])),
+    )
 
 
 def verify(root: Path, policy: Mapping[str, Any]) -> Report:

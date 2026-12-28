@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -1166,7 +1167,7 @@ def test_ev_01_the_real_calculators_reach_no_store_and_no_file(
     reading = {
         function
         for function, calls in real.graph.calls["analysis/economics.py"].items()
-        if any(mb._io_call(c) for c in calls)
+        if any(mb.file_access(c) for c in calls)
     }
     assert touching | reading | {"economics_path"} == set(
         boundary["forbiddenSymbols"]["analysis/economics.py"]
@@ -1198,9 +1199,13 @@ def test_ev_01_the_real_calculators_reach_no_store_and_no_file(
 # --------------------------------------------------------------------------- #
 # BE-05 (A1-08, backend half) — experiments and optimizers that do not exist yet
 # --------------------------------------------------------------------------- #
+#: BE-05, for a name taken through the public evaluation entry that its
+#: ``__all__`` does not list (R4: the list is the one criterion)
+NOT_PUBLIC = "not a public name of the evaluation entry (not in its __all__)"
 ENGINES: dict[str, str] = {
     **BASE_FILES,
     "analysis/evaluation.py": (
+        '__all__ = ["evaluate_case"]\n\n\n'
         "def evaluate_case(snapshot, factors):\n    return 0\n\n\ndef _internal():\n    return 1\n"
     ),
     "analysis/private.py": "def inner():\n    return 2\n",
@@ -1245,7 +1250,7 @@ def test_be_05_an_experiment_through_the_public_entry_and_an_optimizer_through_i
             "experiments/run.py",
             "from pkg.analysis.evaluation import _internal\n",
             "BE-05: experiments/run.py:1 → analysis/evaluation.py (_internal) [eager] — "
-            "a private name of the evaluation entry",
+            + NOT_PUBLIC,
         ),
         (
             "optimization/search.py",
@@ -1283,7 +1288,8 @@ def test_be_05_a_name_the_public_entry_re_exports_is_part_of_its_contract(tmp_pa
         **ENGINES,
         "analysis/calculator.py": "class Factors:\n    pass\n\n\ndef _scaled():\n    return 1\n",
         "analysis/evaluation.py": (
-            "from pkg.analysis.calculator import Factors, _scaled\n\n\n"
+            "from pkg.analysis.calculator import Factors, _scaled\n\n"
+            '__all__ = ["Factors", "evaluate_case"]\n\n\n'
             "def evaluate_case(snapshot, factors):\n    return _scaled()\n"
         ),
     }
@@ -1291,7 +1297,8 @@ def test_be_05_a_name_the_public_entry_re_exports_is_part_of_its_contract(tmp_pa
     root = package(tmp_path / "entry", {**files, "experiments/run.py": through_the_entry})
     assert problems(root, virtual_policy(**PUBLIC)) == []
     # the same type taken from the module that defines it is the engine's
-    # inside, and a private name stays private through the entry too
+    # inside, and a name the entry does not list is not public through it:
+    # refused at the entry, and where it really lives
     direct = package(
         tmp_path / "direct",
         {**files, "experiments/run.py": "from pkg.analysis.calculator import Factors\n"},
@@ -1306,9 +1313,9 @@ def test_be_05_a_name_the_public_entry_re_exports_is_part_of_its_contract(tmp_pa
     )
     assert problems(private, virtual_policy(**PUBLIC)) == [
         "BE-05: experiments/run.py:1 → analysis/calculator.py (_scaled) [eager] — "
-        "a private name of the evaluation entry",
-        "BE-05: experiments/run.py:1 → analysis/evaluation.py (_scaled) [eager] — "
-        "a private name of the evaluation entry",
+        "experiments (experiment) → analysis (domain), re-exported through "
+        "analysis/evaluation.py",
+        "BE-05: experiments/run.py:1 → analysis/evaluation.py (_scaled) [eager] — " + NOT_PUBLIC,
     ]
 
 
@@ -1557,7 +1564,7 @@ def test_a2_12_an_experiment_uses_the_real_entry_and_nothing_behind_it(
         (
             "from minegen.analysis.evaluation import _content_id\n",
             "BE-05: experiments/run.py:{n} → analysis/evaluation.py (_content_id) [eager] — "
-            "a private name of the evaluation entry",
+            + NOT_PUBLIC,
         ),
         (
             "from minegen.services.analysis_service import AnalysisService\n",
@@ -1588,6 +1595,875 @@ def test_a2_12_an_experiment_uses_the_real_entry_and_nothing_behind_it(
         in p
         for p in found
     ), found
+
+
+# --------------------------------------------------------------------------- #
+# R2 (PR #68 review) — a file access is what a call RESOLVES to, whatever it is
+# called in the file: one classification for write authority and for EV-01
+# --------------------------------------------------------------------------- #
+def _lines_of(root: Path, rel: str, *needles: str) -> list[int]:
+    text = (root / "minegen" / rel).read_text(encoding="utf-8").splitlines()
+    return [next(i for i, line in enumerate(text, 1) if needle in line) for needle in needles]
+
+
+#: planted in the REAL public evaluation entry: (source, the call as written,
+#: what it resolves to — "" when the spelling is the name —, whether it writes)
+R2_PLANTED: dict[str, tuple[str, str, str, bool]] = {
+    "os.remove, as it was detected": (
+        """
+        import os
+
+
+        def planted(p: str) -> None:
+            os.remove(p)  # PLANTED
+        """,
+        "os.remove()",
+        "",
+        True,
+    ),
+    "the module under another name": (
+        """
+        import os as fs
+
+
+        def planted(p: str) -> None:
+            fs.remove(p)  # PLANTED
+        """,
+        "fs.remove()",
+        "os.remove",
+        True,
+    ),
+    "the function under another name": (
+        """
+        from os import remove as discard
+
+
+        def planted(p: str) -> None:
+            discard(p)  # PLANTED
+        """,
+        "discard()",
+        "os.remove",
+        True,
+    ),
+    "a path replaced by another": (
+        """
+        from pathlib import Path
+
+
+        def planted(p: str, q: str) -> None:
+            Path(p).replace(q)  # PLANTED
+        """,
+        "Path(p).replace()",
+        "pathlib.Path.replace",
+        True,
+    ),
+    "a file replaced through the aliased module": (
+        """
+        import os as fs
+
+
+        def planted(p: str, q: str) -> None:
+            fs.replace(p, q)  # PLANTED
+        """,
+        "fs.replace()",
+        "os.replace",
+        True,
+    ),
+    "open under another name": (
+        """
+        from builtins import open as read_file
+
+
+        def planted(p: str) -> str:
+            return read_file(p).read()  # PLANTED
+        """,
+        "read_file()",
+        "builtins.open",
+        False,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(R2_PLANTED))
+def test_r2_a_file_access_planted_in_the_real_entry_under_any_name(
+    case: str, policy: dict[str, Any], tmp_path: Path
+) -> None:
+    source, spelled, resolved, writes = R2_PLANTED[case]
+    root = copy_of_src(tmp_path)
+    path = root / "minegen" / ENTRY
+    clean = path.read_text(encoding="utf-8")
+    assert problems(root, policy) == []
+    append(root, ENTRY, source)
+    (line,) = _lines_of(root, ENTRY, "# PLANTED")
+    found = problems(root, policy)
+    named = f"{spelled} [{resolved}]" if resolved else spelled
+    expected = [
+        f"EV-01: {ENTRY}::planted calls {named} at {ENTRY}:{line} — file-system access "
+        "from the evaluation"
+    ]
+    if writes:  # the write-authority table is reported first
+        expected.insert(
+            0,
+            f"WRITE-UNAUTHORIZED: {ENTRY}::planted reaches a write or a deletion: "
+            f"{named} line {line}",
+        )
+    assert found == expected
+    # the tree without the planted lines passes again
+    path.write_text(clean, encoding="utf-8")
+    assert problems(root, policy) == []
+
+
+PLANTED = "analysis/planted.py"
+_EV_CALL = re.compile(
+    rf"^EV-01: {re.escape(PLANTED)}::(\S+) (?:calls|names) (.+) at {re.escape(PLANTED)}:(\d+) — "
+    r"file-system access from the evaluation$"
+)
+_WRITE_CALL = re.compile(
+    rf"^WRITE-UNAUTHORIZED: {re.escape(PLANTED)}::(\S+) reaches a write or a deletion: "
+    r"(.+) line (\d+)$"
+)
+
+
+def _accesses(
+    tmp_path: Path, body: str, authority: Mapping[str, list[str]] | None = None, **extra: str
+) -> dict[str, Any]:
+    """What BOTH checks report for a virtual module that is inside the
+    evaluation boundary and has no write authority: function → (the access
+    as it is named, 'write' | 'io'). The write-authority check names the
+    FIRST write of a function, by the text and the line EV-01 names it by; a
+    function with more than one access gives the list of them in line order
+    (the ones after its first write are ``'also'``)."""
+    root = package(tmp_path, {**BASE_FILES, **extra, PLANTED: body})
+    policy = virtual_policy(
+        evaluation={"modules": [PLANTED], "forbidden": [], "reason": "a virtual evaluation"},
+        writeAuthority=[
+            {"file": file, "functions": functions, "target": "a file", "reason": "a fixture"}
+            for file, functions in (authority or {}).items()
+        ],
+    )
+    reads: dict[str, list[tuple[int, str]]] = {}
+    writes: dict[str, tuple[int, str]] = {}
+    for problem in problems(root, policy):
+        ev, write = _EV_CALL.match(problem), _WRITE_CALL.match(problem)
+        assert ev or write, problem
+        if ev:
+            reads.setdefault(ev.group(1), []).append((int(ev.group(3)), ev.group(2)))
+        elif write:
+            writes[write.group(1)] = (int(write.group(3)), write.group(2))
+    assert set(writes) <= set(reads), sorted(set(writes) - set(reads))
+    out: dict[str, Any] = {}
+    for function, found in reads.items():
+        first = writes.get(function)
+        assert first is None or first in found, (function, first, found)
+        kinds = [
+            (
+                text,
+                "io"
+                if first is None or (line, text) < first
+                else "write"
+                if (line, text) == first
+                else "also",
+            )
+            for line, text in sorted(found)
+        ]
+        out[function] = kinds[0] if len(kinds) == 1 else kinds
+    return out
+
+
+def test_r2_every_way_of_naming_a_file_function_is_the_function(tmp_path: Path) -> None:
+    found = _accesses(
+        tmp_path,
+        """
+        import io
+        import json as j
+        import os
+        import os as fs
+        import os.path as osp
+        import shutil as sh
+        from builtins import open as read_file
+        from io import open as io_open
+        from json import load as parse_file
+        from os import path as ospath
+        from os import remove as discard
+        from os import rename, replace
+        from shutil import move, rmtree as wipe
+
+        import numpy as xp
+
+        erase = fs.unlink  # a name given to the function at module level
+
+
+        def module_alias_remove(p): fs.remove(p)
+        def module_alias_replace(p, q): fs.replace(p, q)
+        def module_alias_rename(p, q): fs.rename(p, q)
+        def module_alias_rmtree(p): sh.rmtree(p)
+        def module_alias_move(p, q): sh.move(p, q)
+        def plain_replace(p, q): os.replace(p, q)
+        def plain_rename(p, q): os.rename(p, q)
+
+        def function_alias_remove(p): discard(p)
+        def function_alias_replace(p, q): replace(p, q)
+        def function_alias_rename(p, q): rename(p, q)
+        def function_alias_rmtree(p): wipe(p)
+        def function_alias_move(p, q): move(p, q)
+        def module_level_name(p): erase(p)
+
+
+        def local_module_name(p):
+            also = fs
+            also.rmdir(p)
+
+
+        def by_getattr(p):
+            getattr(os, "unlink")(p)
+
+
+        def imported_where_it_is_used(p):
+            from os import removedirs as prune
+
+            prune(p)
+
+
+        def open_alias(p): read_file(p)
+        def io_open_alias(p): io_open(p)
+        def io_open_plain(p): io.open(p)
+        def json_load_alias(p): parse_file(p)
+        def json_module_alias(p): j.load(p)
+        def numpy_alias(p): xp.load(p)
+        def os_path_alias(p): osp.exists(p)
+        def os_path_from(p): ospath.getsize(p)
+        def os_path_through_the_alias(p): fs.path.isfile(p)
+        def os_listdir_alias(p): fs.listdir(p)
+        """,
+    )
+    assert found == {
+        "module_alias_remove": ("fs.remove() [os.remove]", "write"),
+        "module_alias_replace": ("fs.replace() [os.replace]", "write"),
+        "module_alias_rename": ("fs.rename() [os.rename]", "write"),
+        "module_alias_rmtree": ("sh.rmtree() [shutil.rmtree]", "write"),
+        "module_alias_move": ("sh.move() [shutil.move]", "write"),
+        "plain_replace": ("os.replace()", "write"),
+        "plain_rename": ("os.rename()", "write"),
+        "function_alias_remove": ("discard() [os.remove]", "write"),
+        "function_alias_replace": ("replace() [os.replace]", "write"),
+        "function_alias_rename": ("rename() [os.rename]", "write"),
+        "function_alias_rmtree": ("wipe() [shutil.rmtree]", "write"),
+        "function_alias_move": ("move() [shutil.move]", "write"),
+        "module_level_name": ("erase() [os.unlink]", "write"),
+        # … and the statement that gave it the name
+        "<module>": ("fs.unlink [os.unlink] (handed on)", "write"),
+        "local_module_name": ("also.rmdir() [os.rmdir]", "write"),
+        "by_getattr": ("getattr(os, 'unlink')() [os.unlink]", "write"),
+        "imported_where_it_is_used": ("prune() [os.removedirs]", "write"),
+        "open_alias": ("read_file() [builtins.open]", "io"),
+        "io_open_alias": ("io_open() [io.open]", "io"),
+        "io_open_plain": ("io.open()", "io"),
+        "json_load_alias": ("parse_file() [json.load]", "io"),
+        "json_module_alias": ("j.load() [json.load]", "io"),
+        "numpy_alias": ("xp.load() [numpy.load]", "io"),
+        "os_path_alias": ("osp.exists() [os.path.exists]", "io"),
+        "os_path_from": ("ospath.getsize() [os.path.getsize]", "io"),
+        "os_path_through_the_alias": ("fs.path.isfile() [os.path.isfile]", "io"),
+        "os_listdir_alias": ("fs.listdir() [os.listdir]", "io"),
+    }
+
+
+def test_r2_a_name_no_statement_of_the_file_spells(tmp_path: Path) -> None:
+    """A star import, a module loaded by its name, the module table — and a
+    function of the package under a name it was assigned to."""
+    found = _accesses(
+        tmp_path,
+        """
+        import importlib
+        import sys
+        from os import *
+        from shutil import *
+
+        import pkg.core.publication as pub
+        from pkg.core.publication import publish_text
+
+        keep = pub.publish_text
+
+
+        def starred_remove(p): remove(p)
+        def starred_move(p, q): move(p, q)
+        def starred_listdir(p): listdir(p)
+        def loaded(p): __import__("os").remove(p)
+        def loaded_replace(p, q): __import__("os").replace(p, q)
+        def loaded_by_name(p, q): importlib.import_module("shutil").move(p, q)
+        def from_the_module_table(p, q): sys.modules["os"].rename(p, q)
+        def assigned_function_of_the_package(p): keep(p, "x")
+
+
+        def assigned_locally(p):
+            mine = publish_text
+            mine(p, "x")
+        """,
+        **{"core/publication.py": "def publish_text(path, text):\n    pass\n"},
+    )
+    assert found == {
+        "starred_remove": ("remove() [os.remove]", "write"),
+        "starred_move": ("move() [shutil.move]", "write"),
+        "starred_listdir": ("listdir() [os.listdir]", "io"),
+        "loaded": ("__import__('os').remove() [os.remove]", "write"),
+        "loaded_replace": ("__import__('os').replace() [os.replace]", "write"),
+        "loaded_by_name": ("importlib.import_module('shutil').move() [shutil.move]", "write"),
+        "from_the_module_table": ("sys.modules['os'].rename() [os.rename]", "write"),
+        "assigned_function_of_the_package": ("publish_text()", "write"),
+        "assigned_locally": [("publish_text (handed on)", "write"), ("publish_text()", "also")],
+        "<module>": ("pub.publish_text (handed on)", "write"),
+    }
+
+
+def test_r2_a_path_object_replaced_or_renamed_is_a_write(tmp_path: Path) -> None:
+    found = _accesses(
+        tmp_path,
+        """
+        import pathlib
+        from pathlib import Path
+        from pathlib import Path as P
+
+
+        def where(root: Path, name: str) -> Path:
+            return root / name
+
+
+        class Holder:
+            def __init__(self, target: Path) -> None:
+                self.target = target
+
+            def swap(self, other):
+                self.target.replace(other)
+
+
+        def constructed(p, q): Path(p).replace(q)
+        def constructed_alias(p, q): P(p).rename(q)
+        def constructed_dotted(p, q): pathlib.Path(p).replace(q)
+        def declared(path: Path, q): path.replace(q)
+        def declared_rename(path: Path, q): path.rename(q)
+        def declared_optional(maybe: Path | None, q): maybe.replace(q)
+        def joined(root: Path, q): (root / "a.json").replace(q)
+        def parent(root: Path, q): root.parent.rename(q)
+        def suffixed(root: Path, q): root.with_suffix(".bak").replace(q)
+        def returned(root: Path, q): where(root, "b").rename(q)
+
+
+        def assigned(root: Path, q):
+            temp = root / "a.tmp"
+            temp.replace(q)
+        """,
+    )
+    assert found == {
+        "Holder.swap": ("self.target.replace() [pathlib.Path.replace]", "write"),
+        "constructed": ("Path(p).replace() [pathlib.Path.replace]", "write"),
+        "constructed_alias": ("P(p).rename() [pathlib.Path.rename]", "write"),
+        "constructed_dotted": ("pathlib.Path(p).replace() [pathlib.Path.replace]", "write"),
+        "declared": ("path.replace() [pathlib.Path.replace]", "write"),
+        "declared_rename": ("path.rename() [pathlib.Path.rename]", "write"),
+        "declared_optional": ("maybe.replace() [pathlib.Path.replace]", "write"),
+        "joined": ("(root / 'a.json').replace() [pathlib.Path.replace]", "write"),
+        "parent": ("root.parent.rename() [pathlib.Path.rename]", "write"),
+        "suffixed": ("root.with_suffix('.bak').replace() [pathlib.Path.replace]", "write"),
+        "returned": ("where(root, 'b').rename() [pathlib.Path.rename]", "write"),
+        "assigned": ("temp.replace() [pathlib.Path.replace]", "write"),
+    }
+
+
+def test_r2_what_only_shares_a_name_with_a_file_function_stays_allowed(tmp_path: Path) -> None:
+    found = _accesses(
+        tmp_path,
+        """
+        import dataclasses
+        from dataclasses import dataclass, replace
+        from os import remove as discard
+
+
+        @dataclass(frozen=True)
+        class Rates:
+            mining: float = 1.0
+
+
+        def rename(old, new):
+            return {new: old}
+
+
+        def remove(items, item):
+            return [i for i in items if i != item]
+
+
+        class Queue:
+            def __init__(self) -> None:
+                self.items: list[int] = []
+
+            def replace(self, old: int, new: int) -> None:
+                self.items[self.items.index(old)] = new
+
+            def remove(self, item: int) -> None:
+                self.items.remove(item)
+
+
+        def strings(text: str, label):
+            a = text.replace("a", "b")
+            b = "x-y".replace("-", "_")
+            c = label.replace(" ", "")
+            return a, b, c
+
+
+        def records(rates: Rates, queue: Queue, items: list[int]):
+            faster = dataclasses.replace(rates, mining=2.0)
+            slower = replace(rates, mining=0.5)
+            queue.replace(1, 2)
+            queue.remove(2)
+            items.remove(3)
+            return faster, slower, rename("a", "b"), remove(items, 4)
+
+
+        def a_parameter_is_not_the_import(discard, p):
+            discard(p)
+
+
+        def a_local_value_is_not_the_import(p):
+            discard = print
+            discard(p)
+        """,
+    )
+    assert found == {}
+
+
+def test_r2_the_real_tree_keeps_its_writers_and_the_normal_edit(
+    policy: dict[str, Any], real: mb.Report, tmp_path: Path
+) -> None:
+    """What the wider classification finds on the real tree is the SAME
+    authority table (no entry added for it), and the two things that were
+    allowed stay allowed: a wrapper is followed, the assumptions are edited
+    by the function the table names."""
+    assert real.problems == [] and len(real.writers) == 80
+    assert len(policy["exceptions"]) == 6 and len(policy["conditionalWriters"]) == 2
+    writing = {w.function: w.chain for w in real.writers}
+    # the replacement of a file is now SEEN where it happens …
+    assert writing["results/store.py::ResultStore.delete"][0].startswith("os.rename() line ")
+    # … and the one normal edit of the assumptions is the table's
+    chain = writing["services/analysis_service.py::AnalysisService.put_economics_config"]
+    assert chain[0].startswith("analysis/economics.py::write_economics line ")
+    root = copy_of_src(tmp_path)
+    append(
+        root,
+        "analysis/capacity/builder.py",
+        """
+        import os as _fs
+
+
+        def _swap(a, b):
+            _fs.replace(a, b)
+
+
+        def keep(a, b):
+            _swap(a, b)
+        """,
+    )
+    found = _unauthorized(problems(root, policy))
+    assert set(found) == {
+        "analysis/capacity/builder.py::_swap",
+        "analysis/capacity/builder.py::keep",
+    }
+    assert found["analysis/capacity/builder.py::keep"].startswith(
+        "analysis/capacity/builder.py::_swap line "
+    )
+    assert "_fs.replace() [os.replace] line " in found["analysis/capacity/builder.py::keep"]
+
+
+def test_r2_a_file_function_named_without_being_called_is_an_access(tmp_path: Path) -> None:
+    """Stored, returned, handed to something that will call it."""
+    found = _accesses(
+        tmp_path,
+        """
+        import os
+        import os as fs
+        from functools import partial
+        from os import remove as discard
+        from pathlib import Path
+
+        from pkg.core.publication import publish_text
+
+
+        def to_map(paths): return list(map(os.remove, paths))
+        def to_partial(p): return partial(fs.replace, p)
+        def returned(): return discard
+        def opened(paths): return list(map(open, paths))
+        def a_path_method(paths): return list(map(Path.unlink, paths))
+        def a_publisher(paths): return [partial(publish_text, p) for p in paths]
+        def by_getattr(): return getattr(fs, "rmdir")
+
+
+        def stored_and_called(p):
+            gone = os.remove
+            gone(p)
+        """,
+        **{"core/publication.py": "def publish_text(path, text):\n    pass\n"},
+    )
+    assert found == {
+        "to_map": ("os.remove (handed on)", "write"),
+        "to_partial": ("fs.replace [os.replace] (handed on)", "write"),
+        "returned": ("discard [os.remove] (handed on)", "write"),
+        "opened": ("open (handed on)", "io"),
+        "a_path_method": ("Path.unlink [pathlib.Path.unlink] (handed on)", "write"),
+        "a_publisher": ("publish_text (handed on)", "write"),
+        "by_getattr": ("getattr(fs, 'rmdir') [os.rmdir] (handed on)", "write"),
+        "stored_and_called": [
+            ("os.remove (handed on)", "write"),
+            ("gone() [os.remove]", "also"),
+        ],
+    }
+
+
+def test_r2_what_the_resolution_still_does_not_follow(tmp_path: Path) -> None:
+    """Said, not hidden. A function of the PACKAGE handed on as a value is
+    not followed to what it writes, a receiver nothing declares is not known
+    to be a path, a callable taken out of a container is not known at all,
+    and of the standard modules only the writing and the opening functions
+    are followed when they are named without a call; the no-change and no-I/O
+    tests of the real evaluation (``test_read_only_requests``,
+    ``test_evaluation_snapshot``) hold those at run time."""
+    found = _accesses(
+        tmp_path,
+        """
+        import os
+
+        from pkg.analysis.keeper import keep
+
+
+        def a_function_of_the_package_as_a_value(paths):
+            return list(map(keep, paths))
+
+
+        def a_receiver_nothing_declares(thing, q):
+            thing.replace(q)
+
+
+        def from_a_container(table, p):
+            table["remove"](p)
+
+
+        def a_reading_function_as_a_value(paths):
+            return sorted(paths, key=os.path.getsize)
+        """,
+        authority={"analysis/keeper.py": ["keep"]},
+        **{
+            "core/publication.py": "def publish_text(path, text):\n    pass\n",
+            "analysis/keeper.py": (
+                "from pkg.core.publication import publish_text\n\n\n"
+                "def keep(path):\n    publish_text(path, 'x')\n"
+            ),
+        },
+    )
+    # the keeper is a declared writer; that the planted module hands it on is not seen
+    assert found == {}
+
+
+# --------------------------------------------------------------------------- #
+# R4 (PR #68 review) — the public names of the evaluation entry are its
+# ``__all__``: one criterion, for an import and for a member of the module
+# --------------------------------------------------------------------------- #
+def _experiment(tmp_path: Path, text: str) -> tuple[Path, Path]:
+    root = copy_of_src(tmp_path)
+    experiments = root / "minegen" / "experiments"
+    experiments.mkdir()
+    (experiments / "__init__.py").write_text("", encoding="utf-8")
+    run = experiments / "run.py"
+    run.write_text(dedent(text), encoding="utf-8")
+    return root, run
+
+
+def _declared_all(path: Path) -> list[str]:
+    """``__all__`` as the file states it — read here, not by the checker."""
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "__all__":
+            names: list[str] = ast.literal_eval(node.value)
+            return names
+    raise AssertionError(f"{path} declares no __all__")
+
+
+def test_r4_the_public_names_are_the_entry_s_all_and_each_is_importable(
+    policy: dict[str, Any], tmp_path: Path
+) -> None:
+    public = _declared_all(SRC / "minegen" / ENTRY)
+    assert public == [
+        "EvaluationProvenance",
+        "EvaluationProvenanceMismatchError",
+        "EvaluationSnapshot",
+        "ObservedFile",
+        "SensitivityPayload",
+        "WhatIfFactors",
+        "WhatIfOutcome",
+        "evaluate_case",
+        "evaluate_sensitivity",
+    ]
+    names = ",\n            ".join(public)
+    root, run = _experiment(
+        tmp_path,
+        f"""
+        import minegen.analysis.evaluation
+        from minegen.analysis import evaluation as engine
+        from minegen.analysis.evaluation import (
+            {names},
+        )
+
+
+        def use(snapshot):
+            a = engine.evaluate_case(snapshot, engine.WhatIfFactors())
+            b = minegen.analysis.evaluation.evaluate_sensitivity(snapshot)
+            c = getattr(engine, "EvaluationSnapshot")
+            return a, b, c
+        """,
+    )
+    assert problems(root, policy) == []
+    # a star import binds exactly the public names
+    run.write_text("from minegen.analysis.evaluation import *\n", encoding="utf-8")
+    assert problems(root, policy) == []
+
+
+#: an internal of the calculation reached THROUGH the public module
+R4_THROUGH_THE_ENTRY: dict[str, tuple[str, list[str]]] = {
+    "the calculator, imported from the entry": (
+        "from minegen.analysis.evaluation import evaluate_what_if\n",
+        [
+            "BE-05: experiments/run.py:1 → analysis/evaluation.py (evaluate_what_if) [eager] — "
+            + NOT_PUBLIC,
+            "BE-05: experiments/run.py:1 → analysis/sensitivity.py (evaluate_what_if) [eager] — "
+            "experiments (experiment) → analysis (domain), re-exported through "
+            "analysis/evaluation.py",
+        ],
+    ),
+    "the verified baseline, imported from the entry": (
+        "from minegen.analysis.evaluation import verified_base as base_of\n",
+        [
+            "BE-05: experiments/run.py:1 → analysis/evaluation.py (verified_base) [eager] — "
+            + NOT_PUBLIC,
+            "BE-05: experiments/run.py:1 → analysis/sensitivity.py (verified_base) [eager] — "
+            "experiments (experiment) → analysis (domain), re-exported through "
+            "analysis/evaluation.py",
+        ],
+    ),
+    "a private name of the entry itself": (
+        "from minegen.analysis.evaluation import _content_id\n",
+        [
+            "BE-05: experiments/run.py:1 → analysis/evaluation.py (_content_id) [eager] — "
+            + NOT_PUBLIC,
+        ],
+    ),
+    "a name without an underscore that the entry only uses": (
+        "from minegen.analysis.evaluation import canonical_json, threading\n",
+        [
+            "BE-05: experiments/run.py:1 → analysis/economics.py (canonical_json) [eager] — "
+            "experiments (experiment) → analysis (domain), re-exported through "
+            "analysis/evaluation.py",
+            "BE-05: experiments/run.py:1 → analysis/evaluation.py (canonical_json) [eager] — "
+            + NOT_PUBLIC,
+            "BE-05: experiments/run.py:1 → analysis/evaluation.py (threading) [eager] — "
+            + NOT_PUBLIC,
+        ],
+    ),
+    "a member of the module under an alias": (
+        """
+        from minegen.analysis import evaluation as engine
+
+
+        def run(snapshot, factors):
+            return engine.evaluate_what_if(snapshot.inputs(), factors)
+        """,
+        [
+            "BE-05: experiments/run.py:6 → analysis/evaluation.py (evaluate_what_if) [eager] — "
+            + NOT_PUBLIC
+            + ", used as engine.evaluate_what_if",
+        ],
+    ),
+    "a member of the dotted module, and one that is not called": (
+        """
+        import minegen.analysis.evaluation
+        import minegen.analysis.evaluation as engine
+
+        BASE_OF = engine.verified_base
+
+
+        def run(inputs):
+            return minegen.analysis.evaluation._content_id(inputs)
+        """,
+        [
+            "BE-05: experiments/run.py:9 → analysis/evaluation.py (_content_id) [eager] — "
+            + NOT_PUBLIC
+            + ", used as minegen.analysis.evaluation._content_id",
+            "BE-05: experiments/run.py:5 → analysis/evaluation.py (verified_base) [eager] — "
+            + NOT_PUBLIC
+            + ", used as engine.verified_base",
+        ],
+    ),
+    "a second name for the module, and getattr": (
+        """
+        from minegen.analysis import evaluation as engine
+
+        again = engine
+
+
+        def run(inputs, factors):
+            first = again.evaluate_what_if(inputs, factors)
+            return first, getattr(engine, "build_sensitivity")(inputs)
+        """,
+        [
+            "BE-05: experiments/run.py:9 → analysis/evaluation.py (build_sensitivity) [eager] — "
+            + NOT_PUBLIC
+            + ", used as getattr(engine, 'build_sensitivity')",
+            "BE-05: experiments/run.py:8 → analysis/evaluation.py (evaluate_what_if) [eager] — "
+            + NOT_PUBLIC
+            + ", used as again.evaluate_what_if",
+        ],
+    ),
+    "everything the module holds, by reflection": (
+        """
+        from minegen.analysis import evaluation as engine
+
+
+        def run(inputs, factors):
+            return engine.__dict__["evaluate_what_if"](inputs, factors)
+        """,
+        [
+            "BE-05: experiments/run.py:6 → analysis/evaluation.py (__dict__) [eager] — "
+            + NOT_PUBLIC
+            + ", used as engine.__dict__",
+        ],
+    ),
+    "the module loaded by its name": (
+        """
+        import importlib
+
+        engine = importlib.import_module("minegen.analysis.evaluation")
+
+
+        def run(inputs, factors):
+            direct = importlib.import_module("minegen.analysis.evaluation").verified_base
+            return engine.evaluate_what_if(inputs, factors), direct
+        """,
+        [
+            "BE-05: experiments/run.py:9 → analysis/evaluation.py (evaluate_what_if) [eager] — "
+            + NOT_PUBLIC
+            + ", used as engine.evaluate_what_if",
+            "BE-05: experiments/run.py:8 → analysis/evaluation.py (verified_base) [lazy] — "
+            + NOT_PUBLIC
+            + ", used as importlib.import_module('minegen.analysis.evaluation').verified_base",
+        ],
+    ),
+    "the calculator taken from the table of loaded modules": (
+        """
+        import sys
+
+        from minegen.analysis.evaluation import evaluate_case
+
+
+        def run(inputs, factors):
+            calculator = sys.modules["minegen.analysis.sensitivity"]
+            return calculator.evaluate_what_if(inputs, factors), evaluate_case
+        """,
+        [
+            "BE-05: experiments/run.py:9 → analysis/sensitivity.py (evaluate_what_if) [lazy] — "
+            "experiments (experiment) → analysis (domain), used as calculator.evaluate_what_if",
+        ],
+    ),
+    "the calculator behind the entry, through the package it was loaded into": (
+        """
+        import minegen
+        from minegen.analysis.evaluation import evaluate_case
+
+
+        def run(inputs, factors):
+            return minegen.analysis.sensitivity.evaluate_what_if(inputs, factors), evaluate_case
+        """,
+        [
+            "BE-05: experiments/run.py:7 → analysis/sensitivity.py (evaluate_what_if) [eager] — "
+            "experiments (experiment) → analysis (domain), used as "
+            "minegen.analysis.sensitivity.evaluate_what_if",
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(R4_THROUGH_THE_ENTRY))
+def test_r4_an_internal_reached_through_the_public_module_is_refused(
+    case: str, policy: dict[str, Any], tmp_path: Path
+) -> None:
+    text, expected = R4_THROUGH_THE_ENTRY[case]
+    root, run = _experiment(tmp_path, text)
+    assert problems(root, policy) == expected
+    # the same file with the public function instead passes
+    run.write_text("from minegen.analysis.evaluation import evaluate_case\n", encoding="utf-8")
+    assert problems(root, policy) == []
+
+
+def test_r4_what_the_member_check_does_not_follow(policy: dict[str, Any], tmp_path: Path) -> None:
+    """Said, not hidden: a public object is not looked INTO. Reflection on a
+    function the entry exports reaches its module's globals; that is not an
+    import and not a member of the module alias."""
+    root, _run = _experiment(
+        tmp_path,
+        """
+        from minegen.analysis.evaluation import evaluate_case
+
+
+        def run(inputs, factors):
+            return evaluate_case.__globals__["evaluate_what_if"](inputs, factors)
+        """,
+    )
+    assert problems(root, policy) == []
+
+
+def test_r4_what_was_refused_and_what_was_allowed_before_stays_so(
+    policy: dict[str, Any], tmp_path: Path
+) -> None:
+    root, _run = _experiment(
+        tmp_path, "from minegen.analysis.sensitivity import evaluate_what_if\n"
+    )
+    assert problems(root, policy) == [
+        "BE-05: experiments/run.py:1 → analysis/sensitivity.py (evaluate_what_if) [eager] — "
+        "experiments (experiment) → analysis (domain)"
+    ]
+    # the engines use each other's members as they always did
+    assert not any(v.rule == "BE-05" for v in mb.check(SRC, policy).violations)
+
+
+def test_r4_the_entry_declares_its_public_names_literally(tmp_path: Path) -> None:
+    built: list[Path] = []
+
+    def entry(text: str) -> list[str]:
+        files = {**ENGINES, "analysis/evaluation.py": text}
+        built.append(package(tmp_path / f"entry-{len(built)}", files))
+        return problems(built[-1], virtual_policy(**PUBLIC))
+
+    declared = dedent(
+        """
+        __all__ = ["evaluate_case"]
+
+
+        def evaluate_case(snapshot, factors):
+            return 0
+        """
+    )
+    assert entry(declared) == []
+    # no list, a computed one, one built up in steps: nothing is public, and
+    # the experiment of ``ENGINES`` that imports ``evaluate_case`` is refused
+    closed = [
+        "BE-05: experiments/run.py:1 → analysis/evaluation.py (evaluate_case) [eager] — "
+        + NOT_PUBLIC,
+        "POLICY: public evaluation entry analysis/evaluation.py declares no literal __all__ "
+        "— the list of its public names",
+    ]
+    assert entry(declared.replace('__all__ = ["evaluate_case"]\n', "")) == closed
+    assert entry(declared.replace('["evaluate_case"]', "sorted(globals())")) == closed
+    assert entry(declared + '\n__all__ += ["something_else"]\n') == closed
+    assert entry(declared + '\n__all__ = ["evaluate_case"]\n') == closed  # stated twice
+    assert entry(declared.replace('["evaluate_case"]', '["evaluate_case", "evaluate_cases"]')) == [
+        "POLICY: public evaluation entry analysis/evaluation.py lists evaluate_cases in "
+        "__all__ but does not define or import it"
+    ]
+    # an entry that stops listing a name has closed that door
+    assert entry(declared.replace('["evaluate_case"]', "[]")) == closed[:1]
 
 
 # --------------------------------------------------------------------------- #
