@@ -23,6 +23,13 @@
  * specifier that cannot be placed, and an `import()` whose argument is not a
  * string literal, are diagnostics — never a silently missing edge. Packages
  * and static assets are kept apart from source modules.
+ *
+ * FE-02 has a second half that is not about imports: what a comparison-only
+ * module may not DO to what it compares (`forbiddenUses`). It is read from
+ * the syntax tree of the module with the compiler's symbols — an import
+ * alias, a local name, a destructured member, a selector — never from the
+ * text of a line: a forbidden call written another way is the same call, and
+ * the words of one in a string or a comment are not a call.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -408,8 +415,8 @@ export interface Policy {
     mountedBy: string[]
     mayNotBeImportedBy: string[]
   }
-  /** FE-02: what a comparison module may not CALL */
-  forbiddenCalls: { pattern: string; why: string }[]
+  /** FE-02: what a comparison module may not call, take or use */
+  forbiddenCalls: ForbiddenUse[]
   /** FE-03: the entry and the packages that must stay behind a dynamic import */
   entry: string
   deferredPackages: string[]
@@ -658,6 +665,526 @@ export function pathFromEntry(reach: Map<string, string | null>, file: string): 
 // --------------------------------------------------------------------------- //
 // all of it
 // --------------------------------------------------------------------------- //
+// FE-02 — what a comparison-only module may not do, read from the syntax tree
+// --------------------------------------------------------------------------- //
+/** A use a comparison module may not make of what it compares. */
+export type ForbiddenUse =
+  /** a member of a named object (`of`: `api`) or of anything (`of`: `*`)
+   * whose name matches `names`, unless it is listed in `except` */
+  | { kind: 'method'; of: string; names: string; except?: string[]; why: string }
+  /** a store hook: `setState`, and every ACTION of its state. `module` is
+   * the file that declares the state — it says which members are actions;
+   * without it a member is judged by its use (called, or not) */
+  | { kind: 'store'; of: string; module?: string; why: string }
+  /** a global that is not used at all */
+  | { kind: 'global'; names: string[]; why: string }
+
+/** The members of a store's state: the functions, and the rest. */
+export interface StoreShape {
+  actions: Set<string>
+  data: Set<string>
+}
+
+type Stand =
+  | { kind: 'object'; of: string }
+  | { kind: 'store'; of: string }
+  | { kind: 'state'; of: string }
+  | { kind: 'member'; of: string; member: string; base: 'object' | 'state' }
+  | { kind: 'setState' | 'getter' | 'subscribe'; of: string }
+  | { kind: 'record'; fields: Map<string, Stand | undefined> }
+  | { kind: 'tuple'; items: (Stand | undefined)[] }
+
+interface Use {
+  position: number
+  line: number
+  text: string
+}
+
+type FunctionLike = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration
+
+const isFunctionLike = (node: ts.Node): node is FunctionLike =>
+  ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)
+
+const unwrapped = (node: ts.Expression): ts.Expression => {
+  let at = node
+  while (
+    ts.isParenthesizedExpression(at) ||
+    ts.isAsExpression(at) ||
+    ts.isSatisfiesExpression(at) ||
+    ts.isNonNullExpression(at) ||
+    ts.isTypeAssertionExpression(at) ||
+    ts.isAwaitExpression(at)
+  )
+    at = at.expression
+  return at
+}
+
+/** what a function gives back: its expression body, or the expression of its
+ * one top-level `return` */
+function returned(fn: FunctionLike): ts.Expression | undefined {
+  if (fn.body === undefined) return undefined
+  if (!ts.isBlock(fn.body)) return fn.body
+  const returns = fn.body.statements.filter(ts.isReturnStatement)
+  return returns.length === 1 ? returns[0]?.expression : undefined
+}
+
+/** the name a property is DECLARED or picked by: `a`, `'a'`, `0` */
+const memberKey = (node: ts.PropertyName | ts.Expression): string | undefined =>
+  ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isNumericLiteral(node)
+    ? node.text
+    : undefined
+
+/** the key of `x[…]` when it is written out: `x['a']`, `x[0]` — never `x[a]` */
+const literalKey = (node: ts.Expression): string | undefined => {
+  const at = unwrapped(node)
+  return ts.isStringLiteralLike(at) || ts.isNumericLiteral(at) ? at.text : undefined
+}
+
+/** The state a store module declares: the object its creator returns and the
+ * members of the state type it is created with. */
+export function storeShape(file: string, text: string, of: string): StoreShape {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TSX)
+  const shape: StoreShape = { actions: new Set(), data: new Set() }
+  const types = new Map<string, readonly ts.TypeElement[]>()
+  let created: ts.Expression | undefined
+  const collect = (node: ts.Node): void => {
+    if (ts.isInterfaceDeclaration(node)) types.set(node.name.text, node.members)
+    if (ts.isTypeAliasDeclaration(node) && ts.isTypeLiteralNode(node.type))
+      types.set(node.name.text, node.type.members)
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === of)
+      created = node.initializer
+    ts.forEachChild(node, collect)
+  }
+  collect(source)
+  if (created === undefined) return shape
+  const inside = (node: ts.Node): void => {
+    // the state type: `create<State>()(…)`
+    if (ts.isCallExpression(node))
+      for (const argument of node.typeArguments ?? [])
+        if (ts.isTypeReferenceNode(argument) && ts.isIdentifier(argument.typeName))
+          for (const member of types.get(argument.typeName.text) ?? []) {
+            const key = member.name === undefined ? undefined : memberKey(member.name)
+            if (key === undefined) continue
+            const isAction =
+              ts.isMethodSignature(member) ||
+              (ts.isPropertySignature(member) &&
+                member.type !== undefined &&
+                ts.isFunctionTypeNode(member.type))
+            ;(isAction ? shape.actions : shape.data).add(key)
+          }
+    // the creator: the first function that gives back an object
+    if (isFunctionLike(node)) {
+      const result = returned(node)
+      const literal = result === undefined ? undefined : unwrapped(result)
+      if (literal !== undefined && ts.isObjectLiteralExpression(literal)) {
+        for (const property of literal.properties) {
+          const key = property.name === undefined ? undefined : memberKey(property.name)
+          if (key === undefined) continue
+          const isAction =
+            ts.isMethodDeclaration(property) ||
+            (ts.isPropertyAssignment(property) && isFunctionLike(unwrapped(property.initializer)))
+          if (isAction) {
+            shape.actions.add(key)
+            shape.data.delete(key)
+          } else if (!shape.actions.has(key)) shape.data.add(key)
+        }
+        return
+      }
+    }
+    ts.forEachChild(node, inside)
+  }
+  inside(created)
+  return shape
+}
+
+/**
+ * Every forbidden use in ONE comparison module.
+ *
+ * Read from the syntax tree with the compiler's own symbols, so a name is
+ * what it was DECLARED as, wherever it is used:
+ *
+ * - an import under another name, a local name for the object, the store or
+ *   its state (`const client = api`, `const state = store.getState()`);
+ * - a member taken out by destructuring, also renamed, also nested;
+ * - a member obtained through a selector — `store((s) => s.member)`, an
+ *   object or an array of members, a wrapped selector, a destructured or a
+ *   separately declared one — and through `subscribe`;
+ * - a member reached by a literal key.
+ *
+ * A forbidden member is reported where it is TAKEN, called or not: a
+ * function handed to a button or to a mutation is never called in the file
+ * that hands it on. Where nothing says whether a member of a state is a
+ * function (no `module` in the policy), it is reported where it is called.
+ * The whole object, store or state handed to something else, and a member
+ * picked by a computed key, cannot be followed and are reported as that.
+ *
+ * Words are not uses: a string, a template, a comment and JSX text are not
+ * syntax of a call.
+ */
+export function forbiddenUses(
+  file: string,
+  text: string,
+  rules: readonly ForbiddenUse[],
+  shapes: ReadonlyMap<string, StoreShape> = new Map(),
+): string[] {
+  const name = file.endsWith('.tsx') ? '/module.tsx' : '/module.ts'
+  const host: ts.CompilerHost = {
+    getSourceFile: (wanted, languageVersion) =>
+      wanted === name ? ts.createSourceFile(name, text, languageVersion, true) : undefined,
+    getDefaultLibFileName: () => 'lib.d.ts',
+    writeFile: () => undefined,
+    getCurrentDirectory: () => '/',
+    getCanonicalFileName: (f) => f,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => '\n',
+    fileExists: (wanted) => wanted === name,
+    readFile: (wanted) => (wanted === name ? text : undefined),
+  }
+  // one file, no library, nothing resolved: only what THIS file declares
+  const program = ts.createProgram(
+    [name],
+    {
+      noLib: true,
+      noResolve: true,
+      target: ts.ScriptTarget.ESNext,
+      jsx: ts.JsxEmit.Preserve,
+      types: [],
+    },
+    host,
+  )
+  const source = program.getSourceFile(name)
+  if (source === undefined) return []
+  const checker = program.getTypeChecker()
+
+  const objects = new Set(rules.flatMap((r) => (r.kind === 'method' && r.of !== '*' ? [r.of] : [])))
+  const stores = new Map(rules.flatMap((r) => (r.kind === 'store' ? [[r.of, r] as const] : [])))
+  const globals = new Map(
+    rules.flatMap((r) => (r.kind === 'global' ? r.names.map((n) => [n, r.why] as const) : [])),
+  )
+  const anywhere = rules.flatMap((r) => (r.kind === 'method' && r.of === '*' ? [r] : []))
+  const firstWhy = (of: string): string =>
+    rules.find((r) => (r.kind === 'method' || r.kind === 'store') && r.of === of)?.why ?? ''
+
+  const byName = (text_: string): Stand | undefined =>
+    objects.has(text_)
+      ? { kind: 'object', of: text_ }
+      : stores.has(text_)
+        ? { kind: 'store', of: text_ }
+        : undefined
+
+  /** the first parameter of a selector / the parameters of a subscriber */
+  const handed = new Map<ts.Node, Stand>()
+
+  const memberOf = (base: Stand | undefined, key: string): Stand | undefined => {
+    if (base === undefined) return undefined
+    switch (base.kind) {
+      case 'object':
+        return { kind: 'member', of: base.of, member: key, base: 'object' }
+      case 'state':
+        return { kind: 'member', of: base.of, member: key, base: 'state' }
+      case 'store':
+        if (key === 'setState') return { kind: 'setState', of: base.of }
+        if (key === 'getState' || key === 'getInitialState') return { kind: 'getter', of: base.of }
+        if (key === 'subscribe') return { kind: 'subscribe', of: base.of }
+        return undefined
+      case 'record':
+        return base.fields.get(key)
+      case 'tuple':
+        return base.items[Number(key)]
+      default:
+        return undefined
+    }
+  }
+
+  const selectorOf = (argument: ts.Expression | undefined): FunctionLike | undefined => {
+    let at: ts.Node | undefined = argument === undefined ? undefined : unwrapped(argument)
+    // `useShallow(selector)` and the like
+    while (at !== undefined && ts.isCallExpression(at) && at.arguments[0] !== undefined)
+      at = unwrapped(at.arguments[0])
+    if (at !== undefined && ts.isIdentifier(at)) {
+      const declared = checker.getSymbolAtLocation(at)?.declarations?.[0]
+      if (declared !== undefined && ts.isFunctionDeclaration(declared)) at = declared
+      else if (
+        declared !== undefined &&
+        ts.isVariableDeclaration(declared) &&
+        declared.initializer !== undefined
+      )
+        at = unwrapped(declared.initializer)
+    }
+    return at !== undefined && isFunctionLike(at) ? at : undefined
+  }
+
+  const shapeOf = (expression: ts.Expression, depth: number): Stand | undefined => {
+    const at = unwrapped(expression)
+    if (ts.isObjectLiteralExpression(at)) {
+      const fields = new Map<string, Stand | undefined>()
+      for (const property of at.properties) {
+        const key = property.name === undefined ? undefined : memberKey(property.name)
+        if (key === undefined) continue
+        if (ts.isPropertyAssignment(property))
+          fields.set(key, shapeOf(property.initializer, depth + 1))
+        else if (ts.isShorthandPropertyAssignment(property))
+          fields.set(key, standsFor(property.name, depth + 1))
+      }
+      return { kind: 'record', fields }
+    }
+    if (ts.isArrayLiteralExpression(at))
+      return { kind: 'tuple', items: at.elements.map((e) => shapeOf(e, depth + 1)) }
+    return standsFor(at, depth)
+  }
+
+  const ofBinding = (element: ts.BindingElement, depth: number): Stand | undefined => {
+    // from the declaration down to this element
+    const path: ts.BindingElement[] = []
+    let at: ts.Node = element
+    while (ts.isBindingElement(at)) {
+      path.unshift(at)
+      at = at.parent.parent
+    }
+    let base: Stand | undefined
+    if (ts.isVariableDeclaration(at) && at.initializer !== undefined)
+      base = standsFor(at.initializer, depth + 1)
+    else if (ts.isParameter(at)) base = handed.get(at)
+    for (const step of path) {
+      if (step.dotDotDotToken !== undefined) continue // the rest is what it was taken from
+      const pattern = step.parent
+      const key = ts.isArrayBindingPattern(pattern)
+        ? String(pattern.elements.indexOf(step))
+        : memberKey(step.propertyName ?? (step.name as ts.Identifier))
+      // … out of something the file does not follow (`await import(…)`): by its name
+      base = key === undefined ? undefined : (memberOf(base, key) ?? byName(key))
+    }
+    return base
+  }
+
+  function standsFor(expression: ts.Expression, depth = 0): Stand | undefined {
+    if (depth > 16) return undefined
+    const at = unwrapped(expression)
+    if (ts.isIdentifier(at)) {
+      const symbol = ts.isShorthandPropertyAssignment(at.parent)
+        ? checker.getShorthandAssignmentValueSymbol(at.parent)
+        : checker.getSymbolAtLocation(at)
+      const declared = symbol?.declarations?.[0]
+      let found: Stand | undefined
+      if (declared !== undefined) {
+        if (handed.has(declared)) found = handed.get(declared)
+        else if (ts.isImportSpecifier(declared))
+          found = byName((declared.propertyName ?? declared.name).text)
+        else if (ts.isBindingElement(declared)) found = ofBinding(declared, depth)
+        else if (ts.isVariableDeclaration(declared) && declared.initializer !== undefined)
+          found = standsFor(declared.initializer, depth + 1)
+      }
+      // a name the file does not trace to anything else is what it is called
+      return found ?? byName(at.text)
+    }
+    if (ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at)) {
+      const key = ts.isPropertyAccessExpression(at)
+        ? at.name.text
+        : literalKey(at.argumentExpression)
+      if (key === undefined) return undefined
+      return memberOf(standsFor(at.expression, depth + 1), key) ?? byName(key)
+    }
+    if (ts.isCallExpression(at)) {
+      const callee = standsFor(at.expression, depth + 1)
+      if (callee?.kind === 'getter') return { kind: 'state', of: callee.of }
+      if (callee?.kind === 'store') {
+        if (at.arguments[0] === undefined) return { kind: 'state', of: callee.of }
+        const selector = selectorOf(at.arguments[0])
+        const result = selector === undefined ? undefined : returned(selector)
+        return result === undefined ? undefined : shapeOf(result, depth + 1)
+      }
+    }
+    return undefined
+  }
+
+  // who is handed the state: the selector of a hook call, a subscriber
+  const register = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const callee = standsFor(node.expression)
+      if (callee?.kind === 'store' || callee?.kind === 'subscribe') {
+        const fn = selectorOf(node.arguments[0])
+        const parameters = fn?.parameters.slice(0, callee.kind === 'store' ? 1 : 2) ?? []
+        for (const parameter of parameters) handed.set(parameter, { kind: 'state', of: callee.of })
+      }
+    }
+    ts.forEachChild(node, register)
+  }
+  register(source)
+  register(source) // a selector declared inside another one
+
+  const uses: Use[] = []
+  const lineOf = (node: ts.Node): number =>
+    source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1
+  const written = (node: ts.Node): string => {
+    const all = node.getText(source).replace(/\s+/g, ' ')
+    return all.length > 80 ? `${all.slice(0, 77)}…` : all
+  }
+  const say = (node: ts.Node, verb: string, what: string, canonical: string, why: string) => {
+    const resolved = canonical === what || canonical === '' ? '' : ` [${canonical}]`
+    uses.push({
+      position: node.getStart(source),
+      line: lineOf(node),
+      text: `FE-02: ${file}:${lineOf(node)} ${verb} ${what}${resolved} — ${why}`,
+    })
+  }
+  const isCalled = (node: ts.Node): boolean => {
+    let at = node
+    while (
+      ts.isParenthesizedExpression(at.parent) ||
+      ts.isNonNullExpression(at.parent) ||
+      ts.isAsExpression(at.parent)
+    )
+      at = at.parent
+    return ts.isCallExpression(at.parent) && at.parent.expression === at
+  }
+  const verbOf = (node: ts.Node): string => (isCalled(node) ? 'calls' : 'takes')
+  const isWindow = (node: ts.Expression): boolean => {
+    const at = unwrapped(node)
+    return ts.isIdentifier(at) && ['window', 'globalThis', 'self'].includes(at.text)
+  }
+
+  /** a member that was reached: `node` is where, `how` what is written */
+  const judge = (stand: Stand | undefined, key: string, node: ts.Node, how: string): void => {
+    const verb = ts.isBindingElement(node) ? 'takes' : verbOf(node)
+    for (const rule of anywhere)
+      if (new RegExp(rule.names).test(key) && !rule.except?.includes(key))
+        say(node, verb, how, key, rule.why)
+    if (stand === undefined) return
+    if (stand.kind === 'setState')
+      say(node, verb, how, `${stand.of}.setState`, stores.get(stand.of)?.why ?? '')
+    if (stand.kind !== 'member') return
+    if (stand.base === 'object') {
+      for (const rule of rules)
+        if (
+          rule.kind === 'method' &&
+          rule.of === stand.of &&
+          new RegExp(rule.names).test(stand.member) &&
+          !rule.except?.includes(stand.member)
+        )
+          say(node, verb, how, `${stand.of}.${stand.member}`, rule.why)
+      return
+    }
+    const shape = shapes.get(stand.of)
+    const canonical = `${stand.of}.getState().${stand.member}`
+    const why = stores.get(stand.of)?.why ?? ''
+    if (shape?.actions.has(stand.member) === true) say(node, verb, how, canonical, why)
+    else if (shape?.data.has(stand.member) !== true && verb === 'calls')
+      say(node, verb, how, canonical, why) // nothing says what it is: it is called
+  }
+
+  /** a position from which the whole thing can still be followed */
+  const followed = (node: ts.Expression): boolean => {
+    let at: ts.Node = node
+    while (
+      ts.isParenthesizedExpression(at.parent) ||
+      ts.isNonNullExpression(at.parent) ||
+      ts.isAsExpression(at.parent) ||
+      ts.isSatisfiesExpression(at.parent)
+    )
+      at = at.parent
+    const parent = at.parent
+    if (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent))
+      return parent.expression === at
+    if (ts.isCallExpression(parent)) return parent.expression === at
+    if (ts.isVariableDeclaration(parent)) return parent.initializer === at
+    if (ts.isTypeQueryNode(parent) || ts.isExportSpecifier(parent)) return true
+    // a selector that gives back the state itself: followed at the hook call
+    return isFunctionLike(parent) && parent.body === at && handed.has(parent.parameters[0] ?? at)
+  }
+
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(node)) {
+      const base = standsFor(node.expression)
+      judge(memberOf(base, node.name.text), node.name.text, node, written(node))
+      // `window.localStorage`
+      if (globals.has(node.name.text) && isWindow(node.expression))
+        say(node, 'uses', written(node), node.name.text, globals.get(node.name.text) ?? '')
+    } else if (ts.isElementAccessExpression(node)) {
+      const base = standsFor(node.expression)
+      const key = literalKey(node.argumentExpression)
+      if (key !== undefined && globals.has(key) && isWindow(node.expression))
+        say(node, 'uses', written(node), key, globals.get(key) ?? '')
+      if (key !== undefined) judge(memberOf(base, key), key, node, written(node))
+      else if (base?.kind === 'object' || base?.kind === 'state' || base?.kind === 'store')
+        say(node, verbOf(node), written(node), `a computed member of ${base.of}`, firstWhy(base.of))
+    } else if (ts.isBindingElement(node) && node.dotDotDotToken === undefined) {
+      const pattern = node.parent
+      const key = ts.isObjectBindingPattern(pattern)
+        ? memberKey(node.propertyName ?? (node.name as ts.Identifier))
+        : undefined
+      if (key !== undefined && !ts.isObjectBindingPattern(node.name)) {
+        const from = pattern.parent
+        const origin =
+          ts.isVariableDeclaration(from) && from.initializer !== undefined
+            ? ` = ${written(from.initializer)}`
+            : ''
+        judge(ofBinding(node, 0), key, node, `{ ${written(node)} }${origin}`)
+        if (
+          globals.has(key) &&
+          ts.isVariableDeclaration(from) &&
+          from.initializer !== undefined &&
+          isWindow(from.initializer)
+        )
+          say(node, 'uses', `{ ${written(node)} }${origin}`, key, globals.get(key) ?? '')
+      }
+    } else if (ts.isIdentifier(node)) {
+      const parent = node.parent
+      const isName =
+        (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+        (ts.isPropertyAssignment(parent) && parent.name === node) ||
+        (ts.isBindingElement(parent) && (parent.name === node || parent.propertyName === node)) ||
+        ((ts.isVariableDeclaration(parent) ||
+          ts.isParameter(parent) ||
+          ts.isFunctionDeclaration(parent) ||
+          ts.isImportClause(parent) ||
+          ts.isNamespaceImport(parent) ||
+          ts.isPropertySignature(parent) ||
+          ts.isMethodSignature(parent) ||
+          ts.isMethodDeclaration(parent) ||
+          ts.isJsxAttribute(parent)) &&
+          parent.name === node) ||
+        ts.isImportSpecifier(parent) || // either side of `a as b`
+        ts.isTypeReferenceNode(parent) ||
+        ts.isQualifiedName(parent)
+      if (!isName) {
+        if (globals.has(node.text))
+          say(node, 'uses', node.text, node.text, globals.get(node.text) ?? '')
+        const stand = standsFor(node)
+        if (stand?.kind === 'member' && stand.base === 'state' && isCalled(node)) {
+          // a member of a state under a local name, called here
+          const shape = shapes.get(stand.of)
+          if (shape?.actions.has(stand.member) !== true && shape?.data.has(stand.member) !== true)
+            say(
+              node,
+              'calls',
+              node.text,
+              `${stand.of}.getState().${stand.member}`,
+              stores.get(stand.of)?.why ?? '',
+            )
+        }
+        if (
+          (stand?.kind === 'object' || stand?.kind === 'store' || stand?.kind === 'state') &&
+          !followed(node)
+        )
+          say(
+            node,
+            'hands on',
+            node.text,
+            `the whole ${stand.kind === 'state' ? `state of ${stand.of}` : stand.of}, not followed`,
+            firstWhy(stand.of),
+          )
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  const seen = new Set<string>()
+  return uses
+    .sort((a, b) => a.position - b.position)
+    .flatMap((use) => (seen.has(use.text) ? [] : (seen.add(use.text), [use.text])))
+}
+
+// --------------------------------------------------------------------------- //
 export interface Report {
   graph: Graph
   owners: Map<string, string>
@@ -738,24 +1265,31 @@ export function check(root: string, policy: Policy): Report {
     }
   }
 
-  // FE-02: what a comparison-only module may not call
+  // FE-02: what a comparison-only module may not call, take or use
   for (const file of policy.comparison.modules)
     if (!graph.files.includes(file))
       problems.push(`POLICY: comparison module ${file} does not exist`)
+  const shapes = new Map<string, StoreShape>()
+  for (const rule of policy.forbiddenCalls) {
+    if (rule.kind !== 'store' || rule.module === undefined) continue
+    if (!graph.files.includes(rule.module)) {
+      problems.push(`POLICY: the store module ${rule.module} of ${rule.of} does not exist`)
+      continue
+    }
+    const shape = storeShape(rule.module, readFileSync(join(root, rule.module), 'utf8'), rule.of)
+    if (shape.actions.size + shape.data.size === 0)
+      problems.push(
+        `POLICY: the store module ${rule.module} declares no state of ${rule.of} the checker can read`,
+      )
+    shapes.set(rule.of, shape)
+  }
   const reservedFiles = policy.comparison.reserved.map(pattern)
   for (const file of graph.files) {
     if (!policy.comparison.modules.includes(file) && !reservedFiles.some((p) => p.test(file)))
       continue
-    const lines = readFileSync(join(root, file), 'utf8').split('\n')
-    for (const call of policy.forbiddenCalls) {
-      const expression = new RegExp(call.pattern)
-      lines.forEach((text, index) => {
-        if (!/^\s*(\/\/|\*|\/\*)/.test(text) && expression.test(text))
-          problems.push(
-            `FE-02: ${file}:${index + 1} calls ${text.trim().slice(0, 80)} — ${call.why}`,
-          )
-      })
-    }
+    problems.push(
+      ...forbiddenUses(file, readFileSync(join(root, file), 'utf8'), policy.forbiddenCalls, shapes),
+    )
   }
   for (const file of policy.comparison.mountedBy)
     if (!graph.files.includes(file))

@@ -87,7 +87,12 @@ const VIRTUAL: Policy = {
     mountedBy: ['components/Analysis.tsx'],
     mayNotBeImportedBy: ['components/FourD.tsx', 'scene/**', 'timeline/**'],
   },
-  forbiddenCalls: POLICY.forbiddenCalls,
+  // the real entries; the virtual trees have no module of the real store, so a
+  // state member is judged by how it is USED (called, or not)
+  forbiddenCalls: POLICY.forbiddenCalls.map(
+    (entry) =>
+      Object.fromEntries(Object.entries(entry).filter(([key]) => key !== 'module')) as typeof entry,
+  ),
   entry: 'main.tsx',
   deferredPackages: ['recharts', '@react-three/rapier'],
   exceptions: [],
@@ -477,12 +482,12 @@ describe('A1-08 — a comparison stays a comparison', () => {
         'export const keep = () => localStorage.setItem("c", "1")\n' +
         'export const unused = api2\n',
     })
-    expect(problems(changing).map((p) => p.replace(/:\d+ calls /, ' calls '))).toEqual([
-      'FE-02: components/Compare.tsx calls export const save = () => api.putEconomicsConfig("a") — a comparison never writes through the API',
-      'FE-02: components/Compare.tsx calls export const other = () => api.postWhatIf("a") — the one POST of a comparison is the read-only capacity POST',
-      'FE-02: components/Compare.tsx calls export const swap = () => useScenarioStore.setState({ scene: null }) — a comparison never replaces the active scenario or the baseline scene',
-      'FE-02: components/Compare.tsx calls export const open = () => useScenarioStore.getState().setScene(null) — a comparison never replaces the active scenario or the baseline scene',
-      'FE-02: components/Compare.tsx calls export const keep = () => localStorage.setItem("c", "1") — a comparison is never persisted',
+    expect(problems(changing).map((p) => p.replace(/:\d+ (calls|uses) /, ' $1 '))).toEqual([
+      'FE-02: components/Compare.tsx calls api.putEconomicsConfig — a comparison never writes through the API',
+      'FE-02: components/Compare.tsx calls api.postWhatIf — the one POST of a comparison is the read-only capacity POST',
+      'FE-02: components/Compare.tsx calls useScenarioStore.setState — a comparison never replaces the active scenario or the baseline scene',
+      'FE-02: components/Compare.tsx calls useScenarioStore.getState().setScene — a comparison never replaces the active scenario or the baseline scene',
+      'FE-02: components/Compare.tsx uses localStorage — a comparison is never persisted',
     ])
     // the same calls in a module that is NOT a comparison are its own business
     const editor = tree({
@@ -528,12 +533,330 @@ describe('A1-08 — a comparison stays a comparison', () => {
     )
     expect(check(other, POLICY).problems).toEqual([
       expect.stringMatching(
-        /^FE-02: components\/panels\/CapacityPanel\.tsx:\d+ calls export const swap = .* — a comparison never replaces the active scenario or the baseline scene$/,
+        /^FE-02: components\/panels\/CapacityPanel\.tsx:\d+ calls useScenarioStore\.setState — a comparison never replaces the active scenario or the baseline scene$/,
       ),
     ])
     // the explicit economics editor keeps its PUT
     expect(readFileSync(join(SRC, 'components/panels/AnalysisPanel.tsx'), 'utf8')).toContain(
       'api.putEconomicsConfig',
+    )
+  })
+})
+
+/** the 1-based line of the one line that ends with `mark` */
+function lineOf(root: string, file: string, mark: string): number {
+  const lines = readFileSync(join(root, file), 'utf8').split('\n')
+  const found = lines.flatMap((text, index) => (text.trimEnd().endsWith(mark) ? [index + 1] : []))
+  expect(found, mark).toHaveLength(1)
+  return found[0] ?? 0
+}
+
+const NEVER_REPLACES = 'a comparison never replaces the active scenario or the baseline scene'
+const NEVER_WRITES = 'a comparison never writes through the API'
+const NEVER_MOVES = 'a comparison never moves the baseline 4D'
+const NEVER_CACHED = 'a comparison is never written into a cache another view reads'
+const NEVER_PERSISTED = 'a comparison is never persisted'
+const ONE_POST = 'the one POST of a comparison is the read-only capacity POST'
+const CLIENT_ONLY = 'a comparison reaches the server through the API client only'
+
+/** what the review planted, and the same thing written every other way a
+ * module can write it: [the planted source, what is reported for the line
+ * marked `// <key>`, why] */
+const R3_PLANTED: Record<string, [string, string, string]> = {
+  // the review's (a): the action destructured out of the state
+  destructured: [
+    'export const viaGetState = () => {\n' +
+      '  const { setScene, epoch } = useScenarioStore.getState() // destructured\n' +
+      '  setScene(null, epoch)\n}\n',
+    'takes { setScene } = useScenarioStore.getState() [useScenarioStore.getState().setScene]',
+    NEVER_REPLACES,
+  ],
+  // the review's (b): the action obtained through a selector
+  selector: [
+    'export function useViaSelector() {\n' +
+      '  const setScene = useScenarioStore((s) => s.setScene) // selector\n' +
+      '  const epoch = useScenarioStore((s) => s.epoch)\n' +
+      '  return () => setScene(null, epoch)\n}\n',
+    'takes s.setScene [useScenarioStore.getState().setScene]',
+    NEVER_REPLACES,
+  ],
+  // the review's (c): the client under a local name
+  alias: [
+    'const client = api\n' +
+      'export const viaAlias = (id: string) =>\n' +
+      '  client.putEconomicsConfig(id, {} as never) // alias\n',
+    'calls client.putEconomicsConfig [api.putEconomicsConfig]',
+    NEVER_WRITES,
+  ],
+  direct: [
+    'export const swapState = () => useScenarioStore.setState({ scene: null }) // direct\n',
+    'calls useScenarioStore.setState',
+    NEVER_REPLACES,
+  ],
+  'state alias': [
+    'export const viaState = () => {\n' +
+      '  const state = useScenarioStore.getState()\n' +
+      '  state.replaceScenarioDocument({} as never) // state alias\n}\n',
+    'calls state.replaceScenarioDocument [useScenarioStore.getState().replaceScenarioDocument]',
+    NEVER_REPLACES,
+  ],
+  'import alias': [
+    "import { useScenarioStore as scenarioHook } from '@/stores/scenarioStore'\n" +
+      'export const renamed = () => scenarioHook.getState().setScenario(null) // import alias\n',
+    'calls scenarioHook.getState().setScenario [useScenarioStore.getState().setScenario]',
+    NEVER_REPLACES,
+  ],
+  'whole state': [
+    'export function useWholeState() {\n' +
+      '  const { applyScene } = useScenarioStore() // whole state\n' +
+      '  return applyScene\n}\n',
+    'takes { applyScene } = useScenarioStore() [useScenarioStore.getState().applyScene]',
+    NEVER_REPLACES,
+  ],
+  'selector object': [
+    'export const usePicked = () =>\n' +
+      '  useScenarioStore((s) => ({ scene: s.scene, set: s.setJob })) // selector object\n',
+    'takes s.setJob [useScenarioStore.getState().setJob]',
+    NEVER_REPLACES,
+  ],
+  'handed on': [
+    'export const mutation = { mutationFn: api.putEconomicsConfig } // handed on\n',
+    'takes api.putEconomicsConfig',
+    NEVER_WRITES,
+  ],
+  'member alias': [
+    'const { deleteScenario: forget } = api // member alias\n' +
+      'export const viaMember = (id: string) => forget(id)\n',
+    'takes { deleteScenario: forget } = api [api.deleteScenario]',
+    NEVER_WRITES,
+  ],
+  'by key': [
+    "export const byKey = (id: string) => api['deleteScenario'](id) // by key\n",
+    "calls api['deleteScenario'] [api.deleteScenario]",
+    NEVER_WRITES,
+  ],
+  'another post': [
+    'export const otherPost = (id: string) => api.postWhatIf(id, {}) // another post\n',
+    'calls api.postWhatIf',
+    ONE_POST,
+  ],
+  timeline: [
+    "import { useTimelineStore } from '@/stores/timelineStore'\n" +
+      'export const useRewind = () => useTimelineStore((s) => s.restart) // timeline\n',
+    'takes s.restart [useTimelineStore.getState().restart]',
+    NEVER_MOVES,
+  ],
+  cache: [
+    'export function useCacheWrite() {\n' +
+      '  const { setQueryData } = useQueryClient() // cache\n' +
+      '  return setQueryData\n}\n',
+    'takes { setQueryData } = useQueryClient() [setQueryData]',
+    NEVER_CACHED,
+  ],
+  storage: [
+    "export const persist = () => window.localStorage.setItem('c', '1') // storage\n",
+    'uses window.localStorage [localStorage]',
+    NEVER_PERSISTED,
+  ],
+  'storage by key': [
+    "export const stash = () => window['sessionStorage'].setItem('c', '1') // storage by key\n",
+    "uses window['sessionStorage'] [sessionStorage]",
+    NEVER_PERSISTED,
+  ],
+  'function selector': [
+    'function pickAction(s: { setScene: unknown }) {\n' +
+      '  return s.setScene // function selector\n}\n' +
+      'export const useNamed = () => useScenarioStore(pickAction as never)\n',
+    'takes s.setScene [useScenarioStore.getState().setScene]',
+    NEVER_REPLACES,
+  ],
+  'destructured selector': [
+    'export const useParameter = () =>\n' +
+      '  useScenarioStore(({ setJob }) => setJob) // destructured selector\n',
+    'takes { setJob } [useScenarioStore.getState().setJob]',
+    NEVER_REPLACES,
+  ],
+  subscriber: [
+    'export const watch = () =>\n' +
+      '  useScenarioStore.subscribe((s) => s.setScene(null, 0)) // subscriber\n',
+    'calls s.setScene [useScenarioStore.getState().setScene]',
+    NEVER_REPLACES,
+  ],
+  'loaded later': [
+    'export const lazily = async (id: string) => {\n' +
+      "  const { api: late } = await import('@/api/client')\n" +
+      '  return late.deleteScenario(id) // loaded later\n}\n',
+    'calls late.deleteScenario [api.deleteScenario]',
+    NEVER_WRITES,
+  ],
+  'whole client': [
+    'export const everything = () => Object.values(api) // whole client\n',
+    'hands on api [the whole api, not followed]',
+    NEVER_WRITES,
+  ],
+  'computed key': [
+    'export const anyOf = (key: string) =>\n' +
+      '  (api as unknown as Record<string, () => void>)[key]?.() // computed key\n',
+    'calls (api as unknown as Record<string, () => void>)[key] [a computed member of api]',
+    NEVER_WRITES,
+  ],
+  'around the client': [
+    "export const raw = (id: string) => fetch(`/api/v1/scenarios/${id}`, { method: 'DELETE' }) // around the client\n",
+    'uses fetch',
+    CLIENT_ONLY,
+  ],
+}
+
+/** what a comparison module may go on doing */
+const R3_ALLOWED =
+  // the review's (d): the words of a forbidden call are not a call
+  'export const NOTE = "useScenarioStore.setState({ scene: null })"\n' +
+  'export const HINT = `api.putEconomicsConfig(id) and localStorage are not used here`\n' +
+  '// useScenarioStore.getState().setScene(null, 0); api.deleteScenario(id)\n' +
+  '/* window.localStorage.setItem("c", "1") */\n' +
+  // reading the baseline, every way
+  'export function useReads() {\n' +
+  '  const scene = useScenarioStore((s) => s.scene)\n' +
+  '  const { scenario, epoch } = useScenarioStore.getState()\n' +
+  '  const picked = useScenarioStore((s) => ({ scene: s.scene, jobs: s.jobs }))\n' +
+  '  const state = useScenarioStore.getState()\n' +
+  '  return [scene, scenario, epoch, picked.scene, state.sceneRevision, state.scene?.status]\n}\n' +
+  // the read-only requests, also through a local name
+  'const reader = api\n' +
+  'export const reads = (id: string) =>\n' +
+  '  [reader.getEconomicsConfig(id), api.getCapacityBaseline(id), api.postCapacity] as const\n' +
+  // something of its own that only shares a name
+  'const local = { putEconomicsConfig: (id: string) => id, setState: (v: number) => v }\n' +
+  'export const own = () => [local.putEconomicsConfig("a"), local.setState(1)]\n' +
+  'export const labels = { localStorage: "a label", setQueryData: "another" }\n'
+
+describe('R3 (PR #68 review) — what a comparison may not do, however it is written', () => {
+  const of = (key: string): [string, string, string] => R3_PLANTED[key] ?? ['', '', '']
+  const planted = (keys: string[]): string => keys.map((key) => of(key)[0]).join('')
+  const expected = (root: string, file: string, keys: string[]): string[] =>
+    keys
+      .map((key) => ({ key, line: lineOf(root, file, `// ${key}`) }))
+      .sort((a, b) => a.line - b.line)
+      .map(({ key, line }) => `FE-02: ${file}:${line} ${of(key)[1]} — ${of(key)[2]}`)
+
+  it('in the comparison panel of the real tree: every way of writing it is reported', () => {
+    const panel = 'components/panels/CapacityPanel.tsx'
+    const keys = Object.keys(R3_PLANTED)
+    const root = copyOfSrc()
+    expect(check(root, POLICY).problems).toEqual([])
+    append(root, panel, planted(keys))
+    expect(check(root, POLICY).problems).toEqual(expected(root, panel, keys))
+    // each one alone is reported too (not only in the company of the others)
+    for (const key of ['destructured', 'selector', 'alias']) {
+      const alone = copyOfSrc()
+      append(alone, panel, of(key)[0])
+      expect(check(alone, POLICY).problems, key).toEqual(expected(alone, panel, [key]))
+    }
+  })
+
+  it('in an experiment module (reserved): the same', () => {
+    const file = 'experiments/whatIfRun.ts'
+    const header =
+      "import { useQueryClient } from '@tanstack/react-query'\n" +
+      "import { api } from '@/api/client'\n" +
+      "import { useScenarioStore } from '@/stores/scenarioStore'\n"
+    const keys = Object.keys(R3_PLANTED)
+    const root = copyOfSrc()
+    mkdirSync(join(root, 'experiments'), { recursive: true })
+    writeFileSync(join(root, file), `${header}${R3_ALLOWED}`)
+    expect(check(root, POLICY).problems).toEqual([])
+    writeFileSync(join(root, file), `${header}${R3_ALLOWED}${planted(keys)}`)
+    expect(check(root, POLICY).problems).toEqual(expected(root, file, keys))
+  })
+
+  it('what a comparison goes on doing stays allowed, and so does the editing screen', () => {
+    const root = copyOfSrc()
+    append(root, 'components/panels/CapacityPanel.tsx', R3_ALLOWED)
+    expect(check(root, POLICY).problems).toEqual([])
+    // the explicit economics editor is no comparison: it keeps its PUT, and
+    // may replace the scene
+    append(
+      root,
+      'components/panels/AnalysisPanel.tsx',
+      'export const editorMayWrite = () => useScenarioStore.getState().setScene(null, 0)\n',
+    )
+    expect(check(root, POLICY).problems).toEqual([])
+    expect(readFileSync(join(SRC, 'components/panels/AnalysisPanel.tsx'), 'utf8')).toContain(
+      'api.putEconomicsConfig',
+    )
+  })
+
+  it('without the module of the store, a member of the state is judged by its use', () => {
+    // a virtual tree: nothing says which members of the state are actions
+    const declared =
+      "import { api } from '@/api/client'\n" +
+      'declare const useScenarioStore: {\n' +
+      '  <T>(selector: (s: Record<string, never>) => T): T\n' +
+      '  getState(): Record<string, (...a: unknown[]) => void>\n' +
+      '  setState(p: object): void\n}\n'
+    const file = 'components/Compare.tsx'
+    const root = tree({
+      ...BASE,
+      'api/client.ts': 'export const api = { get: () => null, putThing: (a: string) => a }\n',
+      [file]:
+        `${declared}export const Compare = () => {\n` +
+        '  const scene = useScenarioStore((s) => s.scene)\n' +
+        '  const { setScene, epoch } = useScenarioStore.getState()\n' +
+        '  const reset = useScenarioStore((s) => s.reset)\n' +
+        '  const client = api\n' +
+        '  return [\n' +
+        '    scene,\n' +
+        '    epoch,\n' +
+        '    () => setScene(null, epoch), // called: destructured\n' +
+        '    () => reset(), // called: selector\n' +
+        '    () => client.putThing("a"), // called: alias\n' +
+        '    "useScenarioStore.setState({ scene: null })",\n' +
+        '  ]\n}\n',
+    })
+    expect(problems(root)).toEqual([
+      `FE-02: ${file}:${lineOf(root, file, '// called: destructured')} calls setScene [useScenarioStore.getState().setScene] — ${NEVER_REPLACES}`,
+      `FE-02: ${file}:${lineOf(root, file, '// called: selector')} calls reset [useScenarioStore.getState().reset] — ${NEVER_REPLACES}`,
+      `FE-02: ${file}:${lineOf(root, file, '// called: alias')} calls client.putThing [api.putThing] — ${NEVER_WRITES}`,
+    ])
+  })
+
+  it('what the syntax tree of ONE module does not tell is said, not hidden', () => {
+    // a function of ANOTHER module (no comparison itself) is not followed
+    // into what it does: the browser test of the capacity comparison
+    // (`backend/tests/test_shell_e2e.py`) and the read-only request tests
+    // hold the baseline at run time
+    const root = copyOfSrc()
+    writeFileSync(
+      join(root, 'components/panels/outsideHelper.ts'),
+      "import { useScenarioStore } from '@/stores/scenarioStore'\n" +
+        'export const wipe = () => useScenarioStore.getState().setScene(null, 0)\n',
+    )
+    append(
+      root,
+      'components/panels/CapacityPanel.tsx',
+      "import { wipe } from './outsideHelper'\nexport const indirect = () => wipe()\n",
+    )
+    expect(check(root, POLICY).problems).toEqual([])
+  })
+
+  it('the policy names the store module, and it must be one the checker can read', () => {
+    const stores = POLICY.forbiddenCalls.filter((entry) => 'module' in entry)
+    expect(stores.map((entry) => (entry as { module: string }).module)).toEqual([
+      'stores/scenarioStore.ts',
+      'stores/timelineStore.ts',
+    ])
+    const gone = copyOfSrc()
+    rmSync(join(gone, 'stores/timelineStore.ts'))
+    expect(check(gone, POLICY).problems).toContain(
+      'POLICY: the store module stores/timelineStore.ts of useTimelineStore does not exist',
+    )
+    const opaque = copyOfSrc()
+    writeFileSync(
+      join(opaque, 'stores/timelineStore.ts'),
+      'export const useTimelineStore = Object.freeze({})\n',
+    )
+    expect(check(opaque, POLICY).problems).toContain(
+      'POLICY: the store module stores/timelineStore.ts declares no state of useTimelineStore the checker can read',
     )
   })
 })

@@ -137,28 +137,45 @@
   },
   "forbiddenCalls": [
     {
-      "pattern": "\\bapi\\.(put|delete|patch)[A-Z]\\w*\\(",
+      "kind": "method",
+      "of": "api",
+      "names": "^(put|delete|patch)[A-Z]\\w*$",
       "why": "a comparison never writes through the API"
     },
     {
-      "pattern": "\\bapi\\.post(?!Capacity\\()[A-Z]\\w*\\(",
+      "kind": "method",
+      "of": "api",
+      "names": "^post[A-Z]\\w*$",
+      "except": ["postCapacity"],
       "why": "the one POST of a comparison is the read-only capacity POST"
     },
     {
-      "pattern": "\\buseScenarioStore\\.(setState|getState\\(\\)\\.\\w+\\()",
+      "kind": "store",
+      "of": "useScenarioStore",
+      "module": "stores/scenarioStore.ts",
       "why": "a comparison never replaces the active scenario or the baseline scene"
     },
     {
-      "pattern": "\\buseTimelineStore\\.(setState|getState\\(\\)\\.\\w+\\()",
+      "kind": "store",
+      "of": "useTimelineStore",
+      "module": "stores/timelineStore.ts",
       "why": "a comparison never moves the baseline 4D"
     },
     {
-      "pattern": "\\bsetQueryData\\(",
+      "kind": "method",
+      "of": "*",
+      "names": "^setQueryData$",
       "why": "a comparison is never written into a cache another view reads"
     },
     {
-      "pattern": "\\b(localStorage|sessionStorage|indexedDB)\\b",
+      "kind": "global",
+      "names": ["localStorage", "sessionStorage", "indexedDB"],
       "why": "a comparison is never persisted"
+    },
+    {
+      "kind": "global",
+      "names": ["fetch", "XMLHttpRequest", "WebSocket", "EventSource"],
+      "why": "a comparison reaches the server through the API client only"
     }
   ],
   "entry": "main.tsx",
