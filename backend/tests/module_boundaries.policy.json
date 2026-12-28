@@ -151,11 +151,11 @@
       "what": "reserved: optimizers over the experiment contract"
     }
   ],
-  "publicEvaluation": [],
+  "publicEvaluation": ["analysis/evaluation.py"],
   "evaluation": {
     "modules": [
-      "analysis/builder.py", "analysis/capacity/builder.py", "analysis/sensitivity.py",
-      "analysis/timeseries.py"
+      "analysis/builder.py", "analysis/capacity/builder.py", "analysis/evaluation.py",
+      "analysis/sensitivity.py", "analysis/timeseries.py"
     ],
     "forbidden": [
       "adapters/**", "api/**", "core/publication.py", "core/revision.py", "demos/**", "exchange/**",

@@ -2535,3 +2535,122 @@ acceptance.
   physics, UNDERHAND Cut & Fill, WARPED production geometry, a metal-price /
   grade / recovery revenue model, candidate what-ifs, any optimizer or
   result → design feedback.
+
+## Evaluation boundary — capture once, evaluate from memory (A2, rule 236)
+
+The what-if and the sensitivity grid were already ONE calculator
+(`analysis/sensitivity.evaluate_what_if`) on inputs read once per request.
+What they could not do was outlive the request: the inputs lived in the
+request's local variables. A2 gives them an owner — an `EvaluationSnapshot` —
+so the same mine can be captured once and evaluated as often as needed
+(base, development rate × 1.2, a grid, tomorrow's 24A experiment) without
+reading the mine again, and so that what happens to the mine afterwards
+cannot reach into a result.
+
+```mermaid
+flowchart TD
+    A["POST …/analysis/what-if · GET …/analysis/sensitivity"] --> B["AnalysisService"]
+    B --> C["capture: bound document read → ONE artifact snapshot → validation"]
+    C --> D["EvaluationSnapshot — inputs fixed in memory"]
+    D --> E["analysis.evaluation: evaluate_case · evaluate_sensitivity"]
+    E --> F["analysis.sensitivity (the existing calculator) · MineTimelineBuilder in memory"]
+    F --> G["WhatIfOutcome · SensitivityPayload"]
+    G --> H["live request only: every observed file observed again"]
+    H --> I["the existing response, or 409 READ_SNAPSHOT_CHANGED"]
+    K["AnalysisService.capture_evaluation — a read that cannot write"] --> D
+    D -.-> J["an evaluation that is not a live request ends at G"]
+    J -.-> E
+```
+
+| contract | owner | what it does |
+| --- | --- | --- |
+| `AnalysisService.capture_evaluation(scenario_id, expected_scenario_revision=None) → EvaluationSnapshot` | service layer (`services/analysis_service.py`) | reads, validates, fixes; NEVER writes; the last thing before the snapshot is handed out is a comparison of every observed file with a second observation |
+| `evaluate_case(snapshot, factors) → WhatIfOutcome` | `minegen.analysis.evaluation` — the PUBLIC evaluation entry | one case from the snapshot and the factors alone |
+| `evaluate_sensitivity(snapshot, perturbations_pct=None) → SensitivityPayload` | the same module | the base and every case through the same single-case calculator, on ONE verified baseline |
+| `AnalysisService.what_if` / `.sensitivity` | service layer | capture → the two functions above → re-observe the files → the existing response or the existing 409 |
+
+```python
+service = AnalysisService(store)                       # as api/deps.py builds it
+snapshot = service.capture_evaluation(scenario_id)     # one read of the mine
+base = evaluate_case(snapshot, WhatIfFactors())
+d120 = evaluate_case(snapshot, WhatIfFactors(development_rate=1.2))
+# … the economics of the mine are replaced, the scenario regenerated, the
+# directory deleted: `snapshot` answers what it answered
+assert evaluate_case(snapshot, WhatIfFactors()) == base
+grid = evaluate_sensitivity(snapshot)                  # 54 cases, the same inputs
+```
+
+**What is captured.** Exactly what the live request read before
+(`SENSITIVITY_ARTIFACTS`, one `ArtifactReader.snapshot` at the bound
+`scenario.json` revision): the scenario document; the world arrays revision
+and the world commit record; `network.json`, `stopes.json`, `timeline.json`
+(typed model and raw document — a field that is absent in a PER_CUT_V1
+production document stays absent, never filled from a model default); the
+Effective Ramp of the ACTIVE source with its pair checks (`resolve_effective_ramp`,
+LEGACY or LAYOUT_V2), `levels.json`, the level accesses of a LAYOUT_V2 ramp
+and the optional `shafts.json` (raw documents, as the timeline builder takes
+them); and the assumption document. No GLB, no geology array, nothing the
+calculation does not read. An absent optional source is absent in the
+snapshot (the evaluation answers `NOT_AVAILABLE`); a present unusable one
+raises its own typed error at the capture and is never turned into a conflict
+or into "not available".
+
+**Where it came from is a record, not a check.** `snapshot.provenance`
+(`EvaluationProvenance`, immutable) holds every observed file — the scenario
+revision, the arrays revision, the world record, each derived file of the
+read set present or absent with its revision, and BOTH revisions of the
+assumptions (the content revision of the validated configuration and the
+revision of the file, which moves when the same content is written again).
+The five revisions a response shows (`AnalysisSources`) are a subset of it.
+Whether the mine is still that is the service's question: it compares the
+whole fingerprint — never the five alone — at the end of a capture and at the
+end of a live request. An evaluation never looks.
+
+**What a snapshot guarantees** (`tests/test_evaluation_contract.py`,
+`tests/test_evaluation_snapshot.py`):
+
+- it owns its data — the capture hands over objects parsed from the bytes it
+  read and keeps none of them (`EvaluationSnapshot.adopting`); a snapshot
+  built from objects a caller still holds takes a deep copy;
+- it hands out nothing mutable of its own (`provenance` is immutable,
+  `sources` is new on every read, `inputs()` is a deep copy) and no attribute
+  can be assigned;
+- an evaluation validates the factors into its own object and builds every
+  outcome fresh, so no two evaluations share a factor object, an intermediate
+  or a result — any order, any number of threads, a failed case in between;
+- `content_id()` identifies what was captured by content (sorted keys, list
+  order kept, absence marked; no revision, path or time) and `is_intact()`
+  recomputes it — a reproducibility handle for 24A, part of no response;
+- one grid is not 55 mines: every case reads the same inputs and the same
+  verified baseline (`sensitivity.VerifiedBase`, the consistency checks the
+  calculator ran once per CASE before and now runs once per input set); only
+  a case that changes a schedule rate builds anything of size, and drops it.
+
+**A capture cannot write.** The live routes keep the documented migration on
+read (`ScenarioStore.get`, rules 40/46: an older scenario document is
+rewritten and its derived state discarded). `capture_evaluation` reads
+through `ScenarioStore.read_bound` instead — the current-version document
+and the revision of the very bytes it was parsed from, decided on those bytes
+and not on a second read — and an older document is refused with
+`ScenarioUpgradeRequiredError` before anything is written (a newer one with
+the existing `UnsupportedSchemaVersionError`). A demo is captured in place.
+The error is internal: no route raises it and the wire catalogue is
+unchanged.
+
+**What did not change.** No route, request, response field, status, error
+code or OpenAPI schema (`scripts/a2_api_baseline.py compare`, parent against
+final: 20 what-if responses, the default sensitivity of four mines, nine
+further requests, the OpenAPI document — equal, value for value). The
+calculation itself (`scaled_economics`, `scaled_schedule`, the in-memory
+`MineTimelineBuilder` run and its `verify_timeline` against the SCALED
+schedule and the stored production document, the ledger, NPV, IRR). The
+capacity comparison (rule 234) and its own result model; the what-if takes no
+concurrency limit. The live read protocol: `get_bound`, the artifact snapshot
+at that revision, and the final re-observation.
+
+**Held statically too** (rule 235): `analysis/evaluation.py` is in the policy's
+evaluation boundary (EV-01: no store, no artifact reader, no service, no API,
+no file) and is the one `publicEvaluation` entry an experiment may import
+(BE-05) — `test_module_boundaries.py::test_a2_12_*` plants each forbidden
+access into a copy of the real module and passes a virtual experiment that
+uses the entry, with no exception added.

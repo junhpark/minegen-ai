@@ -61,6 +61,11 @@ text.
 
 ## What the baseline contains
 
+The table is the baseline tree (`60c47e3`). The A1+A2 change adds one product
+file (`analysis/evaluation.py`): 218 backend files, 929 internal references
+(911 eager), and the same 18 violations on 6 file pairs, 4 recorded cycles and
+80 writers — nothing in the three lists changed.
+
 | | backend (`backend/src/minegen`) | frontend (`frontend/src`) |
 | --- | ---: | ---: |
 | product source files | 217 | 218 |
@@ -110,7 +115,7 @@ flowchart TD
 | BE-02 | a domain package importing a service, the API, the composition root, the application, a tool, FastAPI, an experiment or an optimizer. Domain packages may share models with each other |
 | BE-03 | a service importing the API, the composition root or the application; an API router importing the application; a tool importing the API layer; anything but the application importing a tool |
 | BE-04 | `exchange`, `adapters` and `results` importing a service or the API layer; an adapter or a result importing a domain package (MineExchange is their input). A service assembling the inputs of an export is unchanged |
-| BE-05 | an experiment importing anything but the public evaluation entry (`publicEvaluation` in the policy — a private name of it included); an optimizer importing an engine instead of the experiments; an engine importing an experiment |
+| BE-05 | an experiment importing anything but the public evaluation entry (`publicEvaluation` in the policy: `analysis/evaluation.py` since A2 — its own names and the request / result types it re-exports; a private name of it is not public); an optimizer importing an engine instead of the experiments; an engine importing an experiment |
 
 Rules apply to every import that executes — at import time or inside a
 function — and follow a name through the modules that only re-export it, so a
@@ -198,8 +203,9 @@ write `economics.json` through the scenario store (`economics_path`,
 exception of the FILE; it must not become a licence for whoever imports the
 file. So the policy names the calculators — `analysis/builder.py`,
 `analysis/sensitivity.py`, `analysis/timeseries.py`,
-`analysis/capacity/builder.py` — as the **evaluation boundary**, and for each
-of them the check holds two things:
+`analysis/capacity/builder.py`, and since A2 the public evaluation entry
+`analysis/evaluation.py` — as the **evaluation boundary**, and for each of
+them the check holds two things:
 
 - **imports**: no file of `services/`, `api/`, `main.py`, `demos/`,
   `regression/`, `results/`, `adapters/`, `exchange/`, `core/publication.py`
@@ -212,8 +218,9 @@ of them the check holds two things:
   failure prints the chain of calls down to the offending one.
 
 On the baseline the four calculators reach 136 functions in 23 files (the
-evidence lists them) and none of them is on that list, so the rule starts with **no finding and has no
-exception mechanism** — `EV-01` is not a rule an exception can name. Using
+evidence lists them; with the A2 entry, five modules reach 158 functions in
+24 files) and none of them is on that list, so the rule starts with **no
+finding and has no exception mechanism** — `EV-01` is not a rule an exception can name. Using
 `production_rate` passes; the same function coming to call `write_economics`
 fails with the chain (`test_ev_01_*`). The limit is the one stated below: an
 unresolvable receiver is not followed.
@@ -292,8 +299,12 @@ fails.
   debt that shrinks takes its exception with it. Duplicates, unknown rules,
   files that do not exist and an entry without a reason are named.
 - The same number of violations in another place fails: nothing is counted.
-- The exception list is fixed on the baseline tree, before any A2 code: what
-  A2 adds is held against it unchanged.
+- The exception list was fixed on the baseline tree, before any A2 code, and
+  what A2 added was held against it unchanged: the A2 product code passed the
+  A1 policy as committed (0 problems, the same 6 exceptions, 4 cycles and 80
+  writers). The policy then gained exactly two lines for A2 — the new module
+  in the evaluation boundary, and the same module as the one
+  `publicEvaluation` entry of BE-05 — and no exception.
 
 ## Acceptance tests
 
@@ -308,4 +319,5 @@ fails.
 | A1-07 `write_economics` under an alias, a new publishing / deleting function, a local wrapper, a typed receiver; `production_rate` and the economics PUT pass | `test_a1_07_*`; the calculators' side of it: `test_ev_01_*` |
 | A1-08 a comparison changing the baseline scene; the 4D reading the comparison store; virtual experiment and optimizer modules | "A1-08"; `test_be_05_*` |
 | A1-09 the files of a current-format mine before and after analysis, what-if, sensitivity and capacity, success and refusal; the migration of an older document on a separate copy | `test_read_only_requests.py::test_a1_09_*` |
+| A2-12 the real `analysis/evaluation.py`: six forbidden accesses planted one at a time; a virtual experiment that uses the entry, and five that go behind it | `test_module_boundaries.py::test_a2_12_*` |
 | A1-10 the same requests at the parent and at the final commit | `python scripts/a2_api_baseline.py collect …` at each commit, then `compare` (the comparison itself: `test_a2_api_baseline_script.py`) |

@@ -1278,11 +1278,309 @@ def test_be_05_what_an_experiment_an_optimizer_and_an_engine_may_not_do(
     assert all(p.startswith(("BE-05", "BE-02")) for p in found), found
 
 
+def test_be_05_a_name_the_public_entry_re_exports_is_part_of_its_contract(tmp_path: Path) -> None:
+    files = {
+        **ENGINES,
+        "analysis/calculator.py": "class Factors:\n    pass\n\n\ndef _scaled():\n    return 1\n",
+        "analysis/evaluation.py": (
+            "from pkg.analysis.calculator import Factors, _scaled\n\n\n"
+            "def evaluate_case(snapshot, factors):\n    return _scaled()\n"
+        ),
+    }
+    through_the_entry = "from pkg.analysis.evaluation import Factors, evaluate_case\n"
+    root = package(tmp_path / "entry", {**files, "experiments/run.py": through_the_entry})
+    assert problems(root, virtual_policy(**PUBLIC)) == []
+    # the same type taken from the module that defines it is the engine's
+    # inside, and a private name stays private through the entry too
+    direct = package(
+        tmp_path / "direct",
+        {**files, "experiments/run.py": "from pkg.analysis.calculator import Factors\n"},
+    )
+    assert problems(direct, virtual_policy(**PUBLIC)) == [
+        "BE-05: experiments/run.py:1 → analysis/calculator.py (Factors) [eager] — "
+        "experiments (experiment) → analysis (domain)"
+    ]
+    private = package(
+        tmp_path / "private",
+        {**files, "experiments/run.py": "from pkg.analysis.evaluation import _scaled\n"},
+    )
+    assert problems(private, virtual_policy(**PUBLIC)) == [
+        "BE-05: experiments/run.py:1 → analysis/calculator.py (_scaled) [eager] — "
+        "a private name of the evaluation entry",
+        "BE-05: experiments/run.py:1 → analysis/evaluation.py (_scaled) [eager] — "
+        "a private name of the evaluation entry",
+    ]
+
+
 def test_be_05_the_public_entry_must_exist(tmp_path: Path) -> None:
     found = problems(
         package(tmp_path, ENGINES), virtual_policy(publicEvaluation=["analysis/nowhere.py"])
     )
     assert "POLICY: public evaluation entry analysis/nowhere.py does not exist" in found
+
+
+# --------------------------------------------------------------------------- #
+# A2-12 — the REAL evaluation entry: inside the boundary, and the one door
+# --------------------------------------------------------------------------- #
+ENTRY = "analysis/evaluation.py"
+
+
+def test_a2_12_the_real_entry_is_public_inside_the_boundary_and_needed_no_exception(
+    policy: dict[str, Any], real: mb.Report
+) -> None:
+    assert policy["publicEvaluation"] == [ENTRY]
+    assert ENTRY in policy["evaluation"]["modules"]
+    assert real.problems == []
+    # what A2 added is held against what A1 recorded: the same six exceptions,
+    # four cycles and eighty writers — none of them names the new module
+    assert len(policy["exceptions"]) == 6 and len(policy["lazyCycles"]) == 4
+    assert len(real.writers) == 80
+    named = json.dumps([policy["exceptions"], policy["lazyCycles"], policy["writeAuthority"]])
+    assert ENTRY not in named
+    assert not any(v.source == ENTRY or v.target == ENTRY for v in real.violations)
+    # it imports the calculator, the result models and ONE helper of the
+    # economics module — the canonical text of a configuration, not its storage
+    imported = {
+        (e.target, e.symbol, e.kind)
+        for e in real.graph.edges
+        if e.source == ENTRY and e.internal and e.how != "package"
+    }
+    assert {target for target, _symbol, _kind in imported} == {
+        "analysis/economics.py",
+        "analysis/models.py",
+        "analysis/sensitivity.py",
+    }
+    assert {symbol for target, symbol, _k in imported if target == "analysis/economics.py"} == {
+        "canonical_json"
+    }
+    assert {kind for _t, _s, kind in imported} == {"eager"}
+    # and what it calls is the existing calculator, down to the scheduler
+    reached = set(real.evaluation)
+    assert {
+        f"{ENTRY}::evaluate_case",
+        f"{ENTRY}::evaluate_sensitivity",
+        "analysis/sensitivity.py::evaluate_what_if",
+        "analysis/sensitivity.py::build_sensitivity",
+        "analysis/sensitivity.py::verified_base",
+        "scheduling/builder.py::MineTimelineBuilder.build",
+    } <= reached
+    # the capture is the service's, and it is not a writer
+    writing = {w.function for w in real.writers}
+    assert "services/analysis_service.py::AnalysisService.capture_evaluation" not in writing
+    assert "services/scenario_service.py::ScenarioStore.read_bound" not in writing
+    assert "services/scenario_service.py::ScenarioStore.get" in writing  # the read that migrates
+
+
+@pytest.mark.parametrize(
+    ("planted", "expected"),
+    [
+        pytest.param(
+            """
+            from minegen.services.scenario_service import ScenarioStore
+
+
+            def refresh(snapshot: EvaluationSnapshot, store: ScenarioStore) -> WhatIfOutcome:
+                store.get(snapshot.scenario_id)
+                return evaluate_case(snapshot, WhatIfFactors())
+            """,
+            [
+                "BE-02: {entry}:{line} → services/scenario_service.py (ScenarioStore) [eager] — "
+                "analysis (domain) → services (service)",
+                "EV-01: {entry}::refresh → services/scenario_service.py::ScenarioStore.get — "
+                "services/scenario_service.py is storage, service, API or application code",
+                "EV-01: {entry}:{line} imports services/scenario_service.py (ScenarioStore) "
+                "[eager] — services/scenario_service.py is storage, service, API or application "
+                "code",
+            ],
+            id="the scenario store",
+        ),
+        pytest.param(
+            """
+            def reader_of(store: object) -> object:
+                from minegen.services.artifact_reader import ArtifactReader
+
+                return ArtifactReader(store)
+            """,
+            [
+                "BE-02: {entry}:{line} → services/artifact_reader.py (ArtifactReader) [lazy] — "
+                "analysis (domain) → services (service)",
+                "EV-01: {entry}::reader_of → services/artifact_reader.py::ArtifactReader.__init__ "
+                "— services/artifact_reader.py is storage, service, API or application code",
+                "EV-01: {entry}:{line} imports services/artifact_reader.py (ArtifactReader) "
+                "[lazy] — services/artifact_reader.py is storage, service, API or application "
+                "code",
+            ],
+            id="the artifact reader, imported on demand",
+        ),
+        pytest.param(
+            """
+            from typing import TYPE_CHECKING
+
+            if TYPE_CHECKING:
+                from minegen.services.analysis_service import AnalysisService
+            """,
+            [
+                "EV-01: {entry}:{line} imports services/analysis_service.py (AnalysisService) "
+                "[type] — services/analysis_service.py is storage, service, API or application "
+                "code",
+            ],
+            id="the capturing service, as a type only",
+        ),
+        pytest.param(
+            """
+            from minegen.analysis import economics as _assumptions
+
+
+            def current_assumptions(snapshot: EvaluationSnapshot, store: Any) -> object:
+                return _assumptions.observe_economics(store, snapshot.scenario_id).config
+            """,
+            [
+                "EV-01: {entry}::current_assumptions → analysis/economics.py::observe_economics — "
+                "analysis/economics.py::observe_economics reads or writes the store",
+            ],
+            id="the assumptions read again, through a module alias",
+        ),
+        pytest.param(
+            """
+            def cached(snapshot: EvaluationSnapshot) -> object:
+                with open(f"/tmp/{snapshot.scenario_id}.json", encoding="utf-8") as handle:
+                    return json.load(handle)
+            """,
+            [
+                "EV-01: {entry}::cached calls json.load() at {entry}:{after} — file-system "
+                "access from the evaluation",
+                "EV-01: {entry}::cached calls open() at {entry}:{line} — file-system access "
+                "from the evaluation",
+            ],
+            id="a file of its own",
+        ),
+        pytest.param(
+            """
+            from minegen.api.deps import get_analysis_service
+
+
+            def live(snapshot: EvaluationSnapshot) -> object:
+                return get_analysis_service().what_if(snapshot.scenario_id, WhatIfFactors())
+            """,
+            [
+                "BE-02: {entry}:{line} → api/deps.py (get_analysis_service) [eager] — "
+                "analysis (domain) → composition (composition)",
+                "EV-01: {entry}::live → api/deps.py::get_analysis_service — api/deps.py is "
+                "storage, service, API or application code",
+                # followed through the provider's declared return type
+                "EV-01: {entry}::live → services/analysis_service.py::AnalysisService.what_if — "
+                "services/analysis_service.py is storage, service, API or application code",
+                "EV-01: {entry}:{line} imports api/deps.py (get_analysis_service) [eager] — "
+                "api/deps.py is storage, service, API or application code",
+            ],
+            id="the live service through the composition root",
+        ),
+    ],
+)
+def test_a2_12_a_forbidden_access_planted_in_the_real_entry_fails(
+    policy: dict[str, Any], tmp_path: Path, planted: str, expected: list[str]
+) -> None:
+    root = copy_of_src(tmp_path)
+    path = root / "minegen" / ENTRY
+    before = len(path.read_text(encoding="utf-8").splitlines())
+    append(root, ENTRY, planted)
+    text = path.read_text(encoding="utf-8").splitlines()
+    forbidden = ("minegen.services", "minegen.api", "open(", "observe_economics(")
+    line = next(i for i in range(before, len(text)) if any(f in text[i] for f in forbidden)) + 1
+    found = problems(root, policy)
+    wanted = sorted(e.format(entry=ENTRY, line=line, after=line + 1) for e in expected)
+    assert [p for p in found if p.startswith(("BE-02", "EV-01"))] == wanted, found
+    # an import of the composition root from below also closes an import-time
+    # cycle, which is reported as that; nothing else is
+    rest = [p for p in found if p not in wanted]
+    assert all(p.startswith("CYCLE-") for p in rest), rest
+    assert bool(rest) is ("minegen.api.deps" in planted), rest
+    # the copy without the planted lines is the tree that passes
+    path.write_text("\n".join(text[:before]) + "\n", encoding="utf-8")
+    assert problems(root, policy) == []
+
+
+def test_a2_12_an_experiment_uses_the_real_entry_and_nothing_behind_it(
+    policy: dict[str, Any], tmp_path: Path
+) -> None:
+    root = copy_of_src(tmp_path)
+    experiments = root / "minegen" / "experiments"
+    experiments.mkdir()
+    (experiments / "__init__.py").write_text("", encoding="utf-8")
+    run = experiments / "run.py"
+    allowed = dedent(
+        """
+        from minegen.analysis.evaluation import (
+            EvaluationSnapshot,
+            SensitivityPayload,
+            WhatIfFactors,
+            WhatIfOutcome,
+            evaluate_case,
+            evaluate_sensitivity,
+        )
+        from minegen.core.models import ApiModel
+
+
+        class Compared(ApiModel):
+            base: WhatIfOutcome
+            faster: WhatIfOutcome
+
+
+        def base_and_d120(snapshot: EvaluationSnapshot) -> Compared:
+            return Compared(
+                base=evaluate_case(snapshot, WhatIfFactors()),
+                faster=evaluate_case(snapshot, WhatIfFactors(development_rate=1.2)),
+            )
+
+
+        def grid(snapshot: EvaluationSnapshot) -> SensitivityPayload:
+            return evaluate_sensitivity(snapshot)
+        """
+    )
+    run.write_text(allowed, encoding="utf-8")
+    # the experiment that will exist in 24A passes today, with NO new exception
+    assert problems(root, policy) == []
+
+    for extra, expected in (
+        (
+            "from minegen.analysis.sensitivity import evaluate_what_if\n",
+            "BE-05: experiments/run.py:{n} → analysis/sensitivity.py (evaluate_what_if) [eager] — "
+            "experiments (experiment) → analysis (domain)",
+        ),
+        (
+            "from minegen.analysis.evaluation import _content_id\n",
+            "BE-05: experiments/run.py:{n} → analysis/evaluation.py (_content_id) [eager] — "
+            "a private name of the evaluation entry",
+        ),
+        (
+            "from minegen.services.analysis_service import AnalysisService\n",
+            "BE-05: experiments/run.py:{n} → services/analysis_service.py (AnalysisService) "
+            "[eager] — experiments (experiment) → services (service)",
+        ),
+        (
+            "from minegen.scheduling.builder import MineTimelineBuilder\n",
+            "BE-05: experiments/run.py:{n} → scheduling/builder.py (MineTimelineBuilder) [eager] — "
+            "experiments (experiment) → scheduling (domain)",
+        ),
+        (
+            "from minegen.services.scenario_service import ScenarioStore\n",
+            "BE-05: experiments/run.py:{n} → services/scenario_service.py (ScenarioStore) [eager] "
+            "— experiments (experiment) → services (service)",
+        ),
+    ):
+        run.write_text(allowed + extra, encoding="utf-8")
+        n = len((allowed + extra).splitlines())
+        assert problems(root, policy) == [expected.format(n=n)], extra
+    # and the engines may not come to know the experiments
+    run.write_text(allowed, encoding="utf-8")
+    append(root, "analysis/sensitivity.py", "from minegen.experiments.run import grid as _grid\n")
+    found = problems(root, policy)
+    assert any(
+        p.startswith("BE-02: analysis/sensitivity.py:")
+        and "→ experiments/run.py (grid) [eager] — analysis (domain) → experiments (experiment)"
+        in p
+        for p in found
+    ), found
 
 
 # --------------------------------------------------------------------------- #

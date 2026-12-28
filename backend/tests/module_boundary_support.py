@@ -797,7 +797,10 @@ def violations(graph: Graph, policy: Mapping[str, Any]) -> list[Violation]:
         target_role = role_of.get(target_owner, "")
         if target_role in allowed:
             continue
-        if source_role == "experiment" and e.target in public:
+        # the public evaluation entry, and the names it re-exports: importing
+        # ``X`` FROM the entry is the entry's contract wherever ``X`` is defined
+        through_entry = e.target in public or (bool(e.via) and e.via[0] in public)
+        if source_role == "experiment" and through_entry:
             if e.symbol.startswith("_"):
                 out.append(
                     Violation(

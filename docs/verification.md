@@ -136,6 +136,49 @@ traceback and the log path. Everything else lives in `backend/.verification/`
 statuses and counts, steps, failed tests), `golden-summary.json`,
 `survey-detail.json`, `runtime-summary.json`.
 
+## Module boundaries and the evaluation boundary (A1 · A2, rules 235 – 236)
+
+Nothing here is a separate gate: every test below is collected by the
+existing tiers, and no marker, lint rule or authority rule changed.
+
+| what | where | tier |
+|---|---|---|
+| backend import graph, owners, BE-01 … BE-05, cycles, write authority, EV-01, the real evaluation entry (A2-12) | `backend/tests/test_module_boundaries.py` | FAST |
+| what an `EvaluationSnapshot` guarantees, in memory | `backend/tests/test_evaluation_contract.py` | FAST |
+| the baseline comparison's own rules | `backend/tests/test_a2_api_baseline_script.py` | FAST |
+| every read-only analysis request against the files of real mines (A1-09) | `backend/tests/test_read_only_requests.py` | FULL (`e2e`) |
+| capture, fixed inputs and the live requests on real mines (A2-01 … A2-11) | `backend/tests/test_evaluation_snapshot.py` | FULL (`e2e`) |
+| frontend import graph, FE-00 … FE-03 | `frontend/src/moduleBoundaries.test.ts` | FULL frontend (Vitest) — NOT part of FAST |
+
+```bash
+# repository root, pinned environments
+(cd backend && python -m pytest -q tests/test_module_boundaries.py tests/test_no_raw_artifact_reads.py \
+    tests/test_publication.py tests/test_adapters_core.py)
+(cd frontend && npx vitest run src/moduleBoundaries.test.ts src/entryChunk.test.ts \
+    src/components/panels/analysisIsolation.test.ts)
+(cd backend && python -m pytest -q tests/test_evaluation_contract.py tests/test_evaluation_snapshot.py \
+    tests/test_read_only_requests.py tests/test_analysis_api.py tests/test_capacity_api.py \
+    tests/test_fill_cycle_e2e.py)
+
+# the sorted evidence of a scan, outside the repository
+python backend/tests/module_boundary_support.py --report "$OUT/backend.json"
+(cd frontend && MODULE_BOUNDARIES_REPORT="$OUT/frontend.json" npx vitest run src/moduleBoundaries.test.ts)
+
+# the existing what-if / sensitivity API before and after a change: the same
+# command at both commits, on the reference mines of scripts/e2_compare_capacity.py
+python scripts/a2_api_baseline.py collect --store "$E2_RUN/store" --output-dir "$OUT/parent" --measure
+python scripts/a2_api_baseline.py collect --store "$E2_RUN/store" --output-dir "$OUT/final" --measure
+python scripts/a2_api_baseline.py compare "$OUT/parent" "$OUT/final"      # exit 0 = EQUAL
+```
+
+The boundary scans read source text only (no network, no mine, no
+application start) and write nothing unless `--report` /
+`MODULE_BOUNDARIES_REPORT` names a path. The mines of the two `e2e` modules
+are one session fixture (`evaluation_mines`, `tests/evaluation_support.py`):
+six small mines built through the API on first use, never changed — a test
+that changes a file works on a copy that keeps every modification time — and
+compared with their built state when the session ends.
+
 ## Release authority (AC-01A)
 
 `fullAuthority` is a JUDGEMENT over the whole run, not "the mode was full and

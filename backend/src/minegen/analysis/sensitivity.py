@@ -39,7 +39,11 @@ from minegen.analysis.builder import (
 )
 from minegen.analysis.cashflow import build_buckets
 from minegen.analysis.economics import EconomicsConfig, production_rate
-from minegen.analysis.integrity import AnalysisSourceInconsistentError, verify_timeline
+from minegen.analysis.integrity import (
+    AnalysisSourceInconsistentError,
+    ProductionUnit,
+    verify_timeline,
+)
 from minegen.analysis.irr import planning_irr
 from minegen.analysis.models import (
     ECONOMICS_DISCLAIMER,
@@ -50,6 +54,8 @@ from minegen.analysis.models import (
 )
 from minegen.core.enums import TaskType
 from minegen.core.models import ApiModel, ScheduleConfig
+from minegen.mining.models import ProductionPayload
+from minegen.network.models import NetworkPayload
 from minegen.scheduling.builder import MineTimelineBuilder
 from minegen.scheduling.models import TimelinePayload, TimelineTask
 
@@ -60,10 +66,13 @@ __all__ = [
     "SensitivityCase",
     "SensitivityInputs",
     "SensitivityPayload",
+    "VerifiedBase",
     "WhatIfFactors",
     "WhatIfOutcome",
     "build_sensitivity",
+    "check_perturbations",
     "evaluate_what_if",
+    "verified_base",
 ]
 
 WHAT_IF_LABEL: Final[Literal["WHAT-IF OVERRIDE — NOT SCENARIO VALUE"]] = (
@@ -176,6 +185,44 @@ class SensitivityInputs:
     shafts_payload: dict[str, Any] | None
 
 
+@dataclass(frozen=True)
+class VerifiedBase:
+    """The baseline of ONE input set after the analysis's own consistency
+    checks (``verify_network`` / ``verify_production`` /
+    ``verify_fill_cycle_declaration`` / ``verify_timeline``): what every case
+    evaluated on those inputs starts from. It depends on the inputs alone, so
+    it is computed once per input set and READ by each case — no case changes
+    any of it (a reschedule builds its own timeline and its own task index).
+    ``missing`` names the sections that are not AVAILABLE."""
+
+    missing: tuple[str, ...]
+    network: NetworkPayload | None
+    payload: ProductionPayload | None
+    units: tuple[ProductionUnit, ...]
+    timeline: TimelinePayload | None
+    per_unit: dict[str, dict[TaskType, TimelineTask]]
+
+
+def verified_base(inputs: SensitivityInputs) -> VerifiedBase:
+    """The three projections every what-if began with, once. Raises what they
+    raise (``AnalysisSourceInconsistentError`` for sources that contradict
+    each other); a source that is simply not there is a ``missing`` section."""
+    a = inputs.analysis
+    development, network = _development(a)
+    production, payload, units = _production(a)
+    schedule, timeline, per_unit = _schedule(a, network, payload)
+    missing = tuple(
+        name
+        for name, section in (
+            ("development", development),
+            ("production", production),
+            ("schedule", schedule),
+        )
+        if section.availability != "AVAILABLE"
+    )
+    return VerifiedBase(missing, network, payload, tuple(units), timeline, per_unit)
+
+
 def scaled_economics(config: EconomicsConfig, f: WhatIfFactors) -> EconomicsConfig:
     dev = config.development_costs
     prod = config.production_costs
@@ -233,22 +280,18 @@ def _unavailable(factors: WhatIfFactors, reason: str, rebuilt: bool = False) -> 
     )
 
 
-def evaluate_what_if(inputs: SensitivityInputs, factors: WhatIfFactors) -> WhatIfOutcome:
+def evaluate_what_if(
+    inputs: SensitivityInputs, factors: WhatIfFactors, base: VerifiedBase | None = None
+) -> WhatIfOutcome:
+    """ONE case. ``base`` is :func:`verified_base` of the SAME ``inputs`` when
+    the caller evaluates more than one case on them (the sensitivity grid, a
+    captured snapshot); absent, it is computed here, as it always was."""
     a = inputs.analysis
-    development, network = _development(a)
-    production, payload, units = _production(a)
-    schedule, timeline, per_unit = _schedule(a, network, payload)
-    missing = [
-        name
-        for name, section in (
-            ("development", development),
-            ("production", production),
-            ("schedule", schedule),
-        )
-        if section.availability != "AVAILABLE"
-    ]
-    if missing:
-        return _unavailable(factors, f"SOURCE_NOT_AVAILABLE: requires {', '.join(missing)}")
+    if base is None:
+        base = verified_base(inputs)
+    if base.missing:
+        return _unavailable(factors, f"SOURCE_NOT_AVAILABLE: requires {', '.join(base.missing)}")
+    network, payload, timeline, per_unit = base.network, base.payload, base.timeline, base.per_unit
     assert network is not None and payload is not None and timeline is not None
     rebuilt = False
     if factors.reschedules():
@@ -327,7 +370,13 @@ def evaluate_what_if(inputs: SensitivityInputs, factors: WhatIfFactors) -> WhatI
     if config is not None and production_rate(config, a.scenario.mining.method) is not None:
         scaled = scaled_economics(config, factors)
         ledger, breakdown = economics_ledger(
-            scaled, network, payload, units, timeline, per_unit, scaled.cashflow_bucket_days
+            scaled,
+            network,
+            payload,
+            list(base.units),
+            timeline,
+            per_unit,
+            scaled.cashflow_bucket_days,
         )
         buckets = build_buckets(ledger, scaled.annual_discount_rate)
         npv = math.fsum(b.discounted_net_cashflow for b in buckets)
@@ -362,12 +411,22 @@ def _with_deltas(outcome: WhatIfOutcome, base: WhatIfOutcome) -> WhatIfOutcome:
     )
 
 
-def build_sensitivity(
-    inputs: SensitivityInputs, perturbations_pct: tuple[float, ...] = DEFAULT_PERTURBATIONS_PCT
-) -> SensitivityPayload:
+def check_perturbations(perturbations_pct: tuple[float, ...]) -> None:
     for p in perturbations_pct:
         if not (-99.0 <= p <= 900.0) or p == 0.0:
             raise ValueError("perturbations must be non-zero percentages in [-99, 900]")
+
+
+def build_sensitivity(
+    inputs: SensitivityInputs,
+    perturbations_pct: tuple[float, ...] = DEFAULT_PERTURBATIONS_PCT,
+    verified: VerifiedBase | None = None,
+) -> SensitivityPayload:
+    """The grid: the unperturbed base and one case per parameter and
+    perturbation, every one through :func:`evaluate_what_if` on the same
+    inputs and ONE verified baseline (``verified``, computed here when the
+    caller holds none)."""
+    check_perturbations(perturbations_pct)
     a = inputs.analysis
     sources = AnalysisSources(
         scenario_revision=a.scenario_revision,
@@ -376,7 +435,9 @@ def build_sensitivity(
         timeline_revision=a.timeline.revision if a.timeline else None,
         economics_revision=a.economics_revision,
     )
-    base = evaluate_what_if(inputs, WhatIfFactors())
+    if verified is None:
+        verified = verified_base(inputs)
+    base = evaluate_what_if(inputs, WhatIfFactors(), verified)
     parameters = [ParameterSpec(key=k, label=lbl, kind=kind) for k, lbl, kind in PARAMETERS]
     if base.status != "AVAILABLE":
         return SensitivityPayload(
@@ -393,7 +454,7 @@ def build_sensitivity(
         for pct in perturbations_pct:
             factor = 1.0 + pct / 100.0
             factors = WhatIfFactors(**{key: factor})
-            outcome = _with_deltas(evaluate_what_if(inputs, factors), base)
+            outcome = _with_deltas(evaluate_what_if(inputs, factors, verified), base)
             cases.append(
                 SensitivityCase(
                     parameter=key,

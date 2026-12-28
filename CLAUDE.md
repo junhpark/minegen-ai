@@ -3877,3 +3877,57 @@ code, the code and the rule win and the map is corrected.
          the product never executed to scan it. The same functions check any
          root, so a negative test fails through the checker the real tree
          passes through.
+236. Evaluation boundary: capture once, evaluate from memory (A2;
+     `docs/architecture.md` "Evaluation boundary").
+     (a) THREE OWNERS. The SERVICE captures
+         (`AnalysisService.capture_evaluation`, and the same capture inside
+         the live `what_if` / `sensitivity`): it reads, validates and builds
+         an `EvaluationSnapshot`. `minegen.analysis.evaluation` EVALUATES —
+         `evaluate_case(snapshot, factors)`,
+         `evaluate_sensitivity(snapshot, perturbations_pct)` — from the
+         snapshot and the factors alone: no store, no artifact reader, no
+         service, no API, no file, no global state (EV-01 statically; zero
+         store / file / socket calls counted on the running code). The
+         SERVICE again decides whether the mine is still what was captured.
+         A new consumer (24A experiments) calls these two functions; it does
+         not loop over the HTTP route, call the calculator's internals or
+         read the mine itself.
+     (b) NO SECOND CALCULATION. `evaluate_case` is
+         `sensitivity.evaluate_what_if` and `evaluate_sensitivity` is
+         `sensitivity.build_sensitivity` on the snapshot's inputs; no
+         formula is copied. The consistency checks every case began with are
+         computed once per input set (`VerifiedBase`) and read by each case.
+     (c) THE LIVE ROUTES ARE CAPTURE → EVALUATE → RE-OBSERVE, and nothing in
+         their contract moved: the bound document read (`get_bound`, with
+         its documented migration on read), ONE artifact snapshot at that
+         revision, the same response, and after the computation every
+         observed file observed again — 409 `READ_SNAPSHOT_CHANGED` when one
+         moved. That last check is never dropped because a capture was used.
+     (d) "MOVED" IS EVERY OBSERVED FILE: the scenario document, the world
+         arrays and commit record, each derived file of the read set
+         (present or absent, with its revision — the ramp files of both
+         sources, the levels, the level accesses, the optional shafts) and
+         the assumption FILE revision (the same content written again has
+         moved). Never the five revisions of a response alone.
+     (e) A CAPTURE NEVER WRITES. It reads the document through
+         `ScenarioStore.read_bound` — the bytes and their revision bound
+         under the store lock, the version decided on those bytes — and
+         refuses an older document with `ScenarioUpgradeRequiredError`
+         BEFORE any write; the migration on read stays where it was (the
+         live routes) and is not propagated. The error is internal: no new
+         route, no new wire code. A present unusable source raises its own
+         typed error at the capture — never rewritten as a conflict, never
+         hidden as "not available".
+     (f) A SNAPSHOT OWNS ITS DATA AND SHARES NONE OF IT. The capture hands
+         over objects it parsed and keeps none (`adopting`); the constructor
+         deep-copies what a caller still holds. Nothing mutable is handed
+         out; factors are validated into a new object per evaluation and
+         every outcome is built fresh. After the capture the mine may be
+         regenerated, its assumptions replaced or its directory deleted: the
+         snapshot answers what it answered, with the sources it was captured
+         from.
+     (g) NOT IN THIS RULE'S SCOPE, deliberately: an experiment store, run
+         history, batches, cancellation, optimization, a new HTTP API, a new
+         response field (the content identifier of a snapshot is part of no
+         response), a global cache, and any merge of the E2 capacity
+         comparison with the evaluator.
