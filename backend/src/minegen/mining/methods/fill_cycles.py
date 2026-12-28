@@ -43,6 +43,8 @@ __all__ = [
     "FillCyclePlanError",
     "build_fill_cycle_plan",
     "cure_task_id",
+    "declared_fill_cycle_of",
+    "fill_cycle_declaration_mismatch",
     "fill_cycle_id",
     "fill_cycle_plan_integrity",
     "fill_cycle_plan_of",
@@ -562,6 +564,84 @@ def fill_cycle_plan_integrity(production: Mapping[str, Any]) -> str | None:
     found = _differs(dict(block), derived, "fillCyclePlan")
     if found is not None:
         return f"{FILL_CYCLE_TAG}: the persisted plan is not the plan of its own cuts — {found}"
+    return None
+
+
+def declared_fill_cycle_of(scenario_document: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The fill cycle a RAW ``scenario.json`` document declares: its
+    ``mining.methodParameters.fillCycle`` block when the scenario's method is
+    Cut & Fill, else ``None`` (PER_CUT_V1 is the absence of the block; under
+    another method the persisted production is judged by the method check,
+    never here). Raises ``FillCyclePlanError`` (``FILL_CYCLE_CONFIG_INVALID``)
+    when the key is present but is not an object — a declaration that cannot
+    be read is never taken for "none"."""
+    mining = scenario_document.get("mining")
+    if not isinstance(mining, Mapping) or mining.get("method") != "CUT_AND_FILL":
+        return None
+    parameters = mining.get("methodParameters")
+    if not isinstance(parameters, Mapping):
+        return None
+    block = parameters.get("fillCycle")
+    if block is None:
+        return None
+    if not isinstance(block, Mapping):
+        raise FillCyclePlanError(
+            "FILL_CYCLE_CONFIG_INVALID", f"the scenario's fillCycle is not an object ({block!r})"
+        )
+    return block
+
+
+def _declaration(block: Mapping[str, Any]) -> tuple[Any, Any, Any]:
+    """(mode, preparation days, strike limit) of a raw fill-cycle block; a
+    number is compared as a float and a bool is never a number."""
+
+    def number(value: Any) -> Any:
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            return value
+        return float(value)
+
+    return (
+        block.get("mode"),
+        number(block.get("preparationDaysPerCycle")),
+        number(block.get("maxCycleStrikeM")),
+    )
+
+
+def fill_cycle_declaration_mismatch(
+    declared: Mapping[str, Any] | None, production: Mapping[str, Any]
+) -> str | None:
+    """A scenario's DECLARED fill cycle (the raw camelCase ``fillCycle``
+    block — mode and both inputs; ``None`` = PER_CUT_V1) against the plan a
+    Cut & Fill production document PERSISTS (mode and both inputs, exactly).
+    ``None`` when they agree — including the PER_CUT_V1 pair, which names a
+    fill cycle on neither side. A declaration without a result, a result
+    without a declaration, or two different declarations is the SAME refusal
+    wherever a production artifact is generated from, re-read, analysed or
+    exported (PR #65 review B1): a PANEL_LIFT_V2 scenario is never served a
+    per-cut result, and a per-cut scenario never a PANEL_LIFT_V2 one."""
+    block = production.get("fillCyclePlan")
+    if declared is None and block is None:
+        return None
+    if declared is None:
+        return (
+            "FILL_CYCLE_CONFIG_MISMATCH: the production artifact carries a PANEL_LIFT_V2 "
+            "fill-cycle plan but the scenario declares none (PER_CUT_V1) — regenerate the "
+            "production"
+        )
+    if block is None:
+        return (
+            "FILL_CYCLE_RESULT_MISSING: the scenario declares the PANEL_LIFT_V2 fill cycle but "
+            "the production artifact carries no fill-cycle plan — regenerate the production; "
+            "the schedule never falls back to PER_CUT_V1"
+        )
+    if not isinstance(block, Mapping):
+        return f"{FILL_CYCLE_TAG}: fillCyclePlan is not an object"
+    persisted, wanted = _declaration(block), _declaration(declared)
+    if persisted != wanted:
+        return (
+            f"FILL_CYCLE_CONFIG_MISMATCH: the scenario declares fillCycle {wanted!r} but the "
+            f"production artifact was generated under {persisted!r} — regenerate the production"
+        )
     return None
 
 

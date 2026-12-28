@@ -36,6 +36,26 @@ non-finite or negative values are refused, every earliest start / end is
 recomputed in topological order and compared with the stored value, and the
 critical path is walked back from the last-ending task.
 
+EXIT CODE (PR #65 review B3 — a run that verified nothing is never a success):
+
+    0  PASS            every requested row was generated and its schedule
+                       rechecked; every requested experiment ran and holds;
+                       no store or stored-demo file changed
+    1  FAILED          a row could not be generated, a requested row or
+                       experiment is missing, no schedule was verified, a
+                       recheck / reconciliation / experiment check does not
+                       hold, or a file changed
+    2  usage           an input is not valid — refused BEFORE anything is
+                       generated (a non-positive or non-finite fill-cycle
+                       input, an unknown row, ``--sensitivity`` without C1 /
+                       C2, a non-empty output directory)
+    3  NOT_APPLICABLE  nothing failed, but a requested row or experiment is
+                       not applicable: the production reported the typed
+                       ``FILL_CYCLE_STRIKE_LIMIT_EXCEEDED`` (a declared limit
+                       the panels exceed). The comparison was NOT made.
+
+``run.json`` records ``verdict``, ``exitCode`` and every reason.
+
 Everything here is a synthetic PLANNING comparison of two declared scheduling
 scenarios. It is not a production forecast, a mine life, an equipment or
 fill-plant capacity statement, or a ranking of the two cycles.
@@ -61,6 +81,12 @@ if str(BACKEND / "src") not in sys.path:
 
 YEAR_DAYS = 365.0
 DAY_TOLERANCE = 1e-6
+EXIT_PASS, EXIT_FAILED, EXIT_USAGE, EXIT_NOT_APPLICABLE = 0, 1, 2, 3
+#: the ONE production failure that is a RESULT of the comparison rather than
+#: an error of the run: the declared strike-length limit is below the actual
+#: panels. Identified by the typed code the persisted production result
+#: carries — never by which row failed and never from an exception's text.
+NOT_APPLICABLE_CODE = "FILL_CYCLE_STRIKE_LIMIT_EXCEEDED"
 DEVELOPMENT = "DEVELOPMENT"
 PREP = "STOPE_PREPARATION"
 STOPING = "STOPING"
@@ -739,6 +765,42 @@ ROW_IDS = {
 }
 
 
+def failure_code(reason: Any) -> str | None:
+    """The typed code a production / schedule failure reason starts with
+    (``CODE: detail``); ``None`` when the reason carries none."""
+    if not isinstance(reason, str) or ":" not in reason:
+        return None
+    code = reason.split(":", 1)[0].strip()
+    return code if code and code.replace("_", "").isalnum() and code.upper() == code else None
+
+
+def not_applicable_reason(store: Path, scenario_id: str) -> str | None:
+    """The failure reason of the row's PERSISTED production result when — and
+    only when — that result is a FAILED Cut & Fill production carrying the
+    typed ``NOT_APPLICABLE_CODE``. Every other failure (an invalid input, an
+    exception, another production failure, no production at all) is ``None``:
+    it is a failure of the run and is reported as one."""
+    path = store / scenario_id / "derived" / "stopes.json"
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(document, dict):
+        return None
+    if document.get("method") != "CUT_AND_FILL" or document.get("status") != "FAILED":
+        return None
+    reason = document.get("failureReason")
+    return str(reason) if failure_code(reason) == NOT_APPLICABLE_CODE else None
+
+
+def base_document(recipe: Any) -> Any:
+    """The scenario document of a row's recipe — the demo baker's own
+    realization (BASELINE preset, seed 1, one fault)."""
+    from minegen.demos.bake import realize_recipe
+
+    return realize_recipe(recipe)
+
+
 def generate_rows(
     out: Path,
     labels: Sequence[str],
@@ -747,7 +809,7 @@ def generate_rows(
 ) -> tuple[Any, dict[str, dict[str, Any]]]:
     from minegen.core.enums import MiningMethodType, ScenarioPreset
     from minegen.core.models import ScenarioCreate
-    from minegen.demos.bake import DEMO_RECIPES, FULL_STAGES, DemoBaker, DemoRecipe, realize_recipe
+    from minegen.demos.bake import DEMO_RECIPES, FULL_STAGES, DemoBaker, DemoRecipe
 
     demos = {r.id: r for r in DEMO_RECIPES}
 
@@ -772,8 +834,12 @@ def generate_rows(
         "C2": reference("C2", MiningMethodType.CUT_AND_FILL),
     }
 
+    def plain(recipe: DemoRecipe) -> ScenarioCreate:
+        document: ScenarioCreate = base_document(recipe)
+        return document
+
     def with_fill_cycle(recipe: DemoRecipe) -> ScenarioCreate:
-        document = realize_recipe(recipe).model_dump(mode="json", by_alias=True)
+        document = base_document(recipe).model_dump(mode="json", by_alias=True)
         parameters = dict(document["mining"]["methodParameters"])
         parameters["fillCycle"] = dict(fill)
         document["mining"]["methodParameters"] = parameters
@@ -795,18 +861,24 @@ def generate_rows(
                 "stages": list(recipe.stages),
             },
         }
+        if label == "C2":
+            entry["recipe"]["fillCycle"] = dict(fill)
         try:
-            if label == "C2":
-                baker.bake(recipe, document=with_fill_cycle, log=log)
-                entry["recipe"]["fillCycle"] = dict(fill)
-            else:
-                baker.bake(recipe, log=log)
+            baker.bake(recipe, document=with_fill_cycle if label == "C2" else plain, log=log)
             entry["status"] = "GENERATED"
         except Exception as err:
-            # a declared limit the panels exceed is a RESULT (not applicable),
-            # never raised to make the row succeed
-            entry["status"] = "NOT_APPLICABLE" if label == "C2" else "FAILED"
-            entry["reason"] = str(err)
+            # A failure is a FAILURE of the run (exit 1) — an invalid input, an
+            # exception, any production failure — with ONE exception that is
+            # a result: the persisted production says, by its typed code,
+            # that the declared strike-length limit is below the panels.
+            # Which row failed decides nothing (PR #65 review B3).
+            reason = not_applicable_reason(out / "store", recipe.id)
+            if reason is not None:
+                entry.update(status="NOT_APPLICABLE", failureCode=NOT_APPLICABLE_CODE)
+                entry["reason"] = reason
+            else:
+                entry["status"] = "FAILED"
+                entry["reason"] = f"{type(err).__name__}: {err}"
         entry["seconds"] = round(time.monotonic() - started, 1)
         record[label] = entry
         log(f"{label}: {entry['status']} in {entry['seconds']} s")
@@ -944,7 +1016,12 @@ def run_sensitivity(
             production = stored_production
         entry["productionRegenerated"] = regenerated
         if production["status"] != "SUCCESS":
-            entry.update(status="NOT_APPLICABLE", reason=production["failureReason"])
+            code = failure_code(production["failureReason"])
+            entry.update(
+                status="NOT_APPLICABLE" if code == NOT_APPLICABLE_CODE else "FAILED",
+                failureCode=code,
+                reason=production["failureReason"],
+            )
             results.append(entry)
             continue
         built = MineTimelineBuilder(sc).build(
@@ -1228,6 +1305,114 @@ def git_dirty() -> bool | None:
     return bool(out.strip())
 
 
+def fill_cycle_input_problem(fill: Mapping[str, Any]) -> str | None:
+    """The application's OWN input contract for the declared fill cycle
+    (``CutFillFillCycle``: both numbers finite and positive) — judged before
+    a single row is generated, so an invalid input is a usage error and never
+    a row that "does not apply"."""
+    from pydantic import ValidationError
+
+    from minegen.core.models import CutFillFillCycle
+
+    try:
+        CutFillFillCycle.model_validate(dict(fill))
+    except ValidationError as err:
+        return "; ".join(
+            f"{'.'.join(str(part) for part in e['loc'])}: {e['msg']}" for e in err.errors()
+        )
+    return None
+
+
+def _verified(row: Mapping[str, Any] | None) -> bool:
+    """A row whose schedule was generated AND agrees with the independent
+    recheck and the critical-path reconciliation."""
+    if not row or "schedule" not in row:
+        return False
+    schedule = row["schedule"]
+    path = schedule.get("criticalPathToEnd")
+    return bool(schedule["recheck"]["agrees"] and path is not None and path["reconciles"])
+
+
+def judge_run(
+    *,
+    labels: Sequence[str],
+    report: Mapping[str, Any],
+    sensitivity_requested: bool,
+    sensitivity: Sequence[Mapping[str, Any]],
+    failed_checks: Sequence[Mapping[str, Any]],
+    hashes_identical: bool | None,
+    stored_unchanged: bool | None,
+    stored_missing: Sequence[str] = (),
+) -> tuple[str, list[str], list[str]]:
+    """``(verdict, problems, not applicable)`` of a run — PR #65 review B3.
+
+    PASS only when EVERY requested row was generated and verified, at least
+    one schedule was verified, every requested experiment ran and holds and
+    no file changed. A problem makes the run FAILED. With no problem, a row
+    or experiment the production itself declared not applicable (the typed
+    ``NOT_APPLICABLE_CODE``) makes it NOT_APPLICABLE — the comparison was not
+    made, and that is never reported as a pass."""
+    problems: list[str] = []
+    not_applicable: list[str] = []
+    for label in labels:
+        row = report.get(label)
+        if row is None:
+            problems.append(f"row {label} was requested and is missing from the report")
+        elif "schedule" in row:
+            if not _verified(row):
+                problems.append(
+                    f"row {label}: the independent recheck or the critical-path reconciliation "
+                    "does not hold"
+                )
+        elif row.get("status") == "NOT_APPLICABLE" and (
+            row.get("failureCode") == NOT_APPLICABLE_CODE
+        ):
+            not_applicable.append(f"row {label}: {row.get('reason')}")
+        else:
+            problems.append(f"row {label} {row.get('status')}: {row.get('reason')}")
+    if not any(_verified(report.get(label)) for label in labels):
+        if problems or not not_applicable:
+            problems.append("no schedule was generated and verified")
+        else:
+            # nothing failed and nothing was verified: every requested row is
+            # not applicable — NOT_APPLICABLE (exit 3), never a pass
+            not_applicable.append("no schedule was generated and verified")
+    for label, row in report.items():
+        if label not in labels and "schedule" in row and not _verified(row):
+            problems.append(f"{label}: the independent recheck does not hold")
+    for label in stored_missing:
+        problems.append(f"row {label}: no stored demo to compare with under --stored-demos")
+    if sensitivity_requested:
+        for label in (x for x in ("C1", "C2") if x in labels):
+            cases = [c for c in sensitivity if c.get("row") == label]
+            if not _verified(report.get(label)):
+                continue  # the row itself is already a problem / not applicable above
+            mode = str(report[label]["schedule"]["fillCycleMode"])
+            wanted = {(variable, level) for variable, level, _ in sensitivity_cases(mode)}
+            found = {(str(c["variable"]), str(c["level"])) for c in cases}
+            for variable, level in sorted(wanted - found):
+                problems.append(f"experiment {label} {variable} {level} was not run")
+            for case in cases:
+                name = f"experiment {label} {case['variable']} {case['level']}"
+                if case.get("status") == "OK":
+                    if not (case.get("recheckAgrees") and case.get("criticalPathReconciles")):
+                        problems.append(f"{name}: the independent recheck does not hold")
+                elif case.get("status") == "NOT_APPLICABLE" and (
+                    case.get("failureCode") == NOT_APPLICABLE_CODE
+                ):
+                    not_applicable.append(f"{name}: {case.get('reason')}")
+                else:
+                    problems.append(f"{name} {case.get('status')}: {case.get('reason')}")
+        for check in failed_checks:
+            problems.append(f"sensitivity check does not hold — {check['check']}")
+        if hashes_identical is not True:
+            problems.append("the store changed while the experiments ran")
+    if stored_unchanged is False:
+        problems.append("a stored demo file changed")
+    verdict = "FAILED" if problems else ("NOT_APPLICABLE" if not_applicable else "PASS")
+    return verdict, problems, not_applicable
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--output-dir", type=Path, required=True, help="a new or EMPTY directory")
@@ -1257,19 +1442,30 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     out: Path = args.output_dir
-    if out.exists() and any(out.iterdir()):
-        parser.error(f"--output-dir {out} is not empty: nothing is ever overwritten")
-    out.mkdir(parents=True, exist_ok=True)
+    # -- every input is judged BEFORE anything is created or generated (B3):
+    #    ``parser.error`` exits with EXIT_USAGE (2)
     labels = [x.strip() for x in args.rows.split(",") if x.strip()]
     unknown = sorted(set(labels) - set(ROW_ORDER))
     if unknown:
         parser.error(f"unknown rows {unknown}")
     labels = [x for x in ROW_ORDER if x in labels]
+    if not labels:
+        parser.error("--rows selects no row")
     fill = {
         "mode": "PANEL_LIFT_V2",
         "preparationDaysPerCycle": float(args.fill_prep_days),
         "maxCycleStrikeM": float(args.fill_strike_limit_m),
     }
+    invalid = fill_cycle_input_problem(fill)
+    if invalid is not None:
+        parser.error(f"the fill-cycle input of C2 is not valid — {invalid}")
+    if args.sensitivity and not {"C1", "C2"} & set(labels):
+        parser.error("--sensitivity runs the experiments of C1 and C2: neither is in --rows")
+    if args.stored_demos is not None and not args.stored_demos.is_dir():
+        parser.error(f"--stored-demos {args.stored_demos} is not a directory")
+    if out.exists() and any(out.iterdir()):
+        parser.error(f"--output-dir {out} is not empty: nothing is ever overwritten")
+    out.mkdir(parents=True, exist_ok=True)
 
     def log(message: str) -> None:
         print(message, flush=True)
@@ -1299,9 +1495,15 @@ def main(argv: list[str] | None = None) -> int:
                 if summary[name] is not None:
                     write_json(out / f"critical_path_{label}_{name}.json", summary[name]["path"])
             write_csv(out / f"yearly_{label}.csv", summary["yearly"])
+        stored_missing: list[str] = []
         if args.stored_demos:
             for label in ("D-longhole", "D-cut-fill"):
                 sid = ROW_IDS[label]
+                if (
+                    label in labels
+                    and not (args.stored_demos / sid / "derived" / "timeline.json").exists()
+                ):
+                    stored_missing.append(label)
                 if (args.stored_demos / sid / "derived" / "timeline.json").exists():
                     row = load_row(args.stored_demos, sid)
                     report[f"{label} (stored)"] = {
@@ -1402,6 +1604,18 @@ def main(argv: list[str] | None = None) -> int:
     stored_unchanged = (
         file_hashes(args.stored_demos) == stored_before if args.stored_demos else None
     )
+    failed = [c for c in checks if not c["holds"]]
+    verdict, problems, not_applicable = judge_run(
+        labels=labels,
+        report=report,
+        sensitivity_requested=bool(args.sensitivity),
+        sensitivity=sensitivity,
+        failed_checks=failed,
+        hashes_identical=hashes_identical,
+        stored_unchanged=stored_unchanged,
+        stored_missing=stored_missing,
+    )
+    exit_code = {"PASS": EXIT_PASS, "NOT_APPLICABLE": EXIT_NOT_APPLICABLE}.get(verdict, EXIT_FAILED)
     run = {
         "script": "scripts/e1_compare_cut_fill_cycles.py",
         "gitSha": git_sha(),
@@ -1414,6 +1628,10 @@ def main(argv: list[str] | None = None) -> int:
         "storedDemos": str(args.stored_demos) if args.stored_demos else None,
         "storedDemosUnchanged": stored_unchanged,
         "storeUnchangedBySensitivity": hashes_identical,
+        "verdict": verdict,
+        "exitCode": exit_code,
+        "problems": problems,
+        "notApplicable": not_applicable,
         "seconds": round(time.monotonic() - started, 1),
         "disclaimer": (
             "Synthetic planning comparison of declared scheduling scenarios. Not a production "
@@ -1438,31 +1656,21 @@ def main(argv: list[str] | None = None) -> int:
             f"{row['quantities']['productionObjectCount']!s:>12}"
             f"{s['fillCycleCount']!s:>8}{s['taskCount']:>8}{s['milestones']['endDay']:>12.2f}"
         )
-    failed = [c for c in checks if not c["holds"]]
-    problems = [
-        label
-        for label, row in report.items()
-        if "schedule" in row
-        and not (
-            row["schedule"]["recheck"]["agrees"]
-            and row["schedule"]["criticalPathToEnd"]["reconciles"]
-        )
-    ]
+    verified = [label for label in labels if _verified(report.get(label))]
     log("")
-    log(f"independent recheck / critical-path reconciliation failures: {problems or 'none'}")
+    log(f"schedules generated and independently rechecked: {len(verified)} of {len(labels)}")
     if args.sensitivity:
         log(f"sensitivity checks: {len(checks) - len(failed)} of {len(checks)} hold")
         log(f"store unchanged by the experiments: {hashes_identical}")
     if args.stored_demos:
         log(f"stored demos unchanged: {stored_unchanged}")
+    for item in not_applicable:
+        log(f"NOT APPLICABLE — {item}")
+    for item in problems:
+        log(f"PROBLEM — {item}")
+    log(f"verdict: {verdict} (exit code {exit_code})")
     log(f"written to {out} in {run['seconds']} s")
-    ok = (
-        not problems
-        and not failed
-        and hashes_identical is not False
-        and stored_unchanged is not False
-    )
-    return 0 if ok else 1
+    return exit_code
 
 
 if __name__ == "__main__":

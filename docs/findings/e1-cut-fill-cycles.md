@@ -1,7 +1,10 @@
 # Finding E1 — the mined cut and the fill cycle were one thing; they are two
 
-Status: **ADDRESSED in E1** (branch `engineering/e1-cut-fill-cycles`). Rule 232
-records the contract; rule 196 is now scoped to the per-cut cycle. The per-cut
+Status: **ADDRESSED in E1** (branch `engineering/e1-cut-fill-cycles`, merged
+as PR #65); the three data-integrity findings of its independent review are
+addressed in `fix/e1-cycle-integrity-and-verification` (rule 233, § Independent
+review below). Rule 232 records the contract; rule 196 is now scoped to the
+per-cut cycle. The per-cut
 schedule (`PER_CUT_V1`) stays the default and its outputs are unchanged; a
 second, explicitly chosen fill cycle (`PANEL_LIFT_V2`) is added. Longhole, Room
 & Pillar, every stored mine and the baked demos are untouched.
@@ -360,20 +363,58 @@ No existing test was deleted, no tolerance widened and no snapshot regenerated.
    and re-entry criteria, and the simultaneous availability of crews, equipment
    and the fill plant.
 
+## Independent review of PR #65 — three integrity findings, addressed (rule 233)
+
+The independent review accepted the process model (per-cut default, explicit
+`PANEL_LIFT_V2`, the 1.3.1 extension, cycle-owned PREP / CURE) and withheld
+acceptance of the DATA INTEGRITY around it. Nothing below was observed on a
+file the application wrote; each was reproduced on a copy that was edited by
+hand, first on main (`92fe0c8`) and then against the fix.
+
+| finding | reproduced before the fix | now |
+| --- | --- | --- |
+| **B1** — a stored result was not checked against the scenario it belongs to | scenario 50 m, stored plan 51 m: production, timeline, scene, analysis and time series answered 200, the what-if 200 with a FAILED body (only the exports refused). A PANEL_LIFT_V2 scenario whose production AND timeline had lost every fill-cycle key was served as if it were a per-cut mine — with the 1,176-task schedule of the fill cycle | the scenario document is observed under the same lock hold as the artifacts (`ArtifactSnapshot.scenario_data`) and the declared mode / preparation days / strike limit are compared with the persisted plan wherever a production is read: 409 `ARTIFACT_MALFORMED` on every read including the production itself, `SCENE_ARTIFACT_INVALID` on the scene; the reverse (per-cut scenario, stored plan) too |
+| **B2** — the summary of a timeline was trusted | `timeline.json.endDay` + 10 days, tasks untouched: analysis 200 with end day 1,539.685055 instead of 1,529.685055, fixed operating cost 30,793,701.10 instead of 30,593,701.10 (20,000 per day), Planning NPV −25,033,707.84 instead of −24,900,033.74. Deleting `metrics.fillCycleCount` alone: 200 everywhere | `scheduling/integrity.py` re-derives `startDay`, `endDay`, `metrics.endDay`, the task counts and `firstStopingDay` from the tasks — every method — and the timeline and everything built on it answer 409 before a figure is computed; `fillCycleCount` is a required integer under PANEL_LIFT_V2. The production alone is still served |
+| **B3** — the comparison script could exit 0 having verified nothing | `--rows C2 --fill-prep-days -1`: "NOT_APPLICABLE", exit 0. An exception in every row: zero schedules, "no recheck failure", exit 0 | inputs are judged before anything is generated (exit 2); only the persisted, typed `FILL_CYCLE_STRIKE_LIMIT_EXCEEDED` is "not applicable" (exit 3 — never a pass); any other failure, a missing row or experiment, or zero verified schedules is exit 1 |
+
+The reviewer's own check (seven stored states × eight routes, 56 expectations;
+`MINEGEN_DEMOS_AUTOBAKE=0 python check_pr65.py` from `backend/`): **26
+mismatches and exit 1 on main, 0 mismatches and exit 0 with the fix** — the
+clean, restored and early-release controls agree in both.
+
+What did not change: the task graph, every duration and rate, the defaults,
+the unit costs, the documents the application writes (a per-cut, Longhole or
+Room & Pillar document gains no key) and the reference numbers above. One
+existing test pinned the MESSAGE of a later check for a production that had
+lost its plan; that defect is now stopped at the earlier scenario boundary
+(`FILL_CYCLE_RESULT_MISSING`, the production read itself included), the later
+pair check is still asserted on the same two documents, and the recovery path
+(regenerate the production, then the schedule) is tested. No test was
+disabled and no 200 was admitted.
+
 ## Reproduce
 
     cd backend && python -m pip install -e ".[dev]" -c constraints/verify-py312.txt && cd ..
     OUT=$(mktemp -d)
     python scripts/e1_compare_cut_fill_cycles.py --output-dir "$OUT" --sensitivity
+    echo "$?"
     #   optional: --stored-demos <dir of baked demos>   (read only; hashes compared)
     #   optional: --fill-prep-days 5 --fill-strike-limit-m 60 --rows L,C1,C2
 
-About 12.5 minutes on 4 cores. The script exits 0 only when the recheck and the
-critical-path reconciliation hold for every row, every sensitivity check holds
-and no store file changed. Output: `run.json` (commit, settings), `report.json`
-(every row and comparison), `rows.csv`, `critical_path_<row>_*.json`,
-`yearly_<row>.csv`, `sensitivity.json` / `.csv`, store hash files. The output
-directory must be new or empty; it is not committed.
+About 11 to 13 minutes on 4 cores. Exit code (also in `run.json` as `verdict`
+/ `exitCode`, with every reason):
+
+| code | verdict | meaning |
+| ---: | --- | --- |
+| 0 | PASS | every requested row generated and independently rechecked, every requested experiment run and holding, no store or stored-demo file changed |
+| 1 | FAILED | a row could not be generated, a requested row or experiment is missing, no schedule was verified, a recheck / reconciliation / check does not hold, or a file changed |
+| 2 | usage | an input is not valid — refused before anything is generated (a non-positive or non-finite fill-cycle input, an unknown row, `--sensitivity` without C1 / C2, a non-empty output directory) |
+| 3 | NOT_APPLICABLE | nothing failed, but the production reported the typed `FILL_CYCLE_STRIKE_LIMIT_EXCEEDED` for a requested row or experiment: the comparison was not made |
+
+Output: `run.json` (commit, settings, verdict), `report.json` (every row and
+comparison), `rows.csv`, `critical_path_<row>_*.json`, `yearly_<row>.csv`,
+`sensitivity.json` / `.csv`, store hash files. The output directory must be
+new or empty; it is not committed.
 
 ## References
 

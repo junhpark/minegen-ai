@@ -18,7 +18,9 @@ from collections.abc import Iterable, Mapping
 from typing import Any, ClassVar
 
 from minegen.core.enums import EdgeType, MiningMethodType, TaskType
+from minegen.core.models import CutFillParameters, Scenario
 from minegen.mining.methods.fill_cycle_contract import verify_fill_cycle_timeline
+from minegen.mining.methods.fill_cycles import fill_cycle_declaration_mismatch
 from minegen.mining.methods.integrity import cut_fill_integrity, room_pillar_integrity
 from minegen.mining.models import (
     CutFillMetrics,
@@ -30,6 +32,7 @@ from minegen.mining.models import (
     StopesPayload,
 )
 from minegen.network.models import NetworkPayload
+from minegen.scheduling.integrity import timeline_summary_failure_of
 from minegen.scheduling.models import TimelinePayload, TimelineTask
 
 __all__ = [
@@ -260,6 +263,39 @@ def verify_production(
     verify_production_metrics(payload)
 
 
+def verify_fill_cycle_declaration(
+    scenario: Scenario,
+    payload: ProductionPayload,
+    production_raw: Mapping[str, Any] | None = None,
+) -> None:
+    """PR #65 review B1: a SUCCESS Cut & Fill production artifact is the
+    production of the fill cycle its SCENARIO declares — the same mode,
+    preparation days and strike-length limit
+    (``fill_cycles.fill_cycle_declaration_mismatch``, the comparison the
+    schedule, the artifact reader and MineExchange use). A PANEL_LIFT_V2
+    scenario beside a production without a plan is refused even when the
+    timeline carries no fill cycle either: the pair check alone read that as
+    a valid per-cut pair. A scenario of another method is left to the method
+    check of ``verify_production`` / ``verify_timeline``."""
+    if not isinstance(payload, CutFillPayload):
+        return
+    params = scenario.mining.method_parameters
+    if scenario.mining.method is not MiningMethodType.CUT_AND_FILL:
+        return
+    declared = params.fill_cycle if isinstance(params, CutFillParameters) else None
+    raw = (
+        production_raw
+        if production_raw is not None
+        else payload.model_dump(mode="json", by_alias=True, include={"fill_cycle_plan"})
+    )
+    mismatch = fill_cycle_declaration_mismatch(
+        None if declared is None else declared.model_dump(mode="json", by_alias=True),
+        {"fillCyclePlan": raw.get("fillCyclePlan")},
+    )
+    if mismatch is not None:
+        raise AnalysisSourceInconsistentError(f"scenario.json / stopes.json — {mismatch}")
+
+
 def _weighted_grade(units: list[ProductionUnit]) -> float | None:
     graded = [(u.grade_proxy, u.tonnes) for u in units if u.grade_proxy is not None]
     if not graded:
@@ -422,6 +458,11 @@ def verify_timeline(
     its geometric tonnes. Returns ``unit id → {task type → task}`` for the
     production tasks (the cashflow timing lookup).
 
+    PR #65 review B2: ``startDay`` 0, ``endDay`` = ``metrics.endDay`` = the
+    latest task end, and the declared task counts are re-derived from the
+    task list (``scheduling/integrity.py``) — the analysis never prices a
+    stored end day that the tasks do not carry.
+
     E1 (rule 232): a Cut & Fill production artifact or timeline that carries
     PANEL_LIFT_V2 fill cycles is additionally held to the fill-cycle contract
     (``mining/methods/fill_cycle_contract.py`` — the plan of the artifact's
@@ -563,6 +604,14 @@ def verify_timeline(
             f"timeline.json metrics.firstStopingDay {declared_first!r} ≠ the earliest "
             f"STOPING start {first!r}"
         )
+    # PR #65 review B2: the summary every figure is priced on — day 0, the end
+    # day (fixed operating days, the bucket count), the task counts — is the
+    # summary of the timeline's OWN tasks (``scheduling/integrity.py``). The
+    # checks above name a missing or foreign task first; this one refuses a
+    # summary that the tasks, complete as they are, do not carry.
+    summary = timeline_summary_failure_of(timeline)
+    if summary is not None:
+        raise AnalysisSourceInconsistentError(f"timeline.json — {summary}")
     if isinstance(payload, CutFillPayload):
         _verify_fill_cycles(payload, timeline, production_raw, timeline_raw, schedule)
     return per_unit

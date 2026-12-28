@@ -7,9 +7,11 @@ Module-scoped stacks (minutes): registered ``e2e`` in ``conftest``."""
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
+import os
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -20,6 +22,7 @@ from fastapi.testclient import TestClient
 import minegen.services.analysis_service as analysis_service_module
 from minegen.core.artifacts import NETWORK_ARTIFACT, STOPES_ARTIFACT, TIMELINE_ARTIFACT
 from minegen.core.models import ScenarioCreate
+from minegen.scheduling.integrity import timeline_summary_failure
 from minegen.services.artifact_reader import ArtifactReader
 from minegen.services.scenario_service import ScenarioStore
 from tests import analysis_support as fx
@@ -652,3 +655,84 @@ def test_h3_sensitivity_and_what_if_are_read_only_and_reschedule_in_memory(
         longhole.client.get(f"{base}/design/timeline").json()["endDay"]
         == analysis["schedule"]["endDay"]
     )
+
+
+# --------------------------------------------------------------------------- #
+# PR #65 review B2 — the stored summary is the summary of the tasks, for EVERY
+# method (regression of the three real artifacts + the refusal)
+# --------------------------------------------------------------------------- #
+
+
+def _end_day_plus_ten(timeline: dict[str, Any]) -> None:
+    timeline["endDay"] += 10.0
+
+
+def _metrics_end_day_plus_ten(timeline: dict[str, Any]) -> None:
+    timeline["metrics"]["endDay"] += 10.0
+
+
+def _one_task_too_many(timeline: dict[str, Any]) -> None:
+    timeline["metrics"]["taskCount"] += 1
+
+
+def _first_stoping_a_day_late(timeline: dict[str, Any]) -> None:
+    timeline["metrics"]["firstStopingDay"] += 1.0
+
+
+@pytest.mark.parametrize("method", ["longhole", "cut_fill", "room_pillar"])
+def test_review_b2_the_stored_summary_is_the_summary_of_the_tasks_for_every_method(
+    method: str, request: pytest.FixtureRequest
+) -> None:
+    """The REAL timeline of each implemented method passes the re-derivation
+    untouched (Longhole counts stope tasks and omits ``productionTaskCount``;
+    Cut & Fill PER_CUT_V1 and Room & Pillar count production tasks — no key
+    is added to any of them), and a stored summary the tasks do not carry is
+    refused by the timeline and everything built on it BEFORE a figure is
+    computed from it. The production artifact is still served."""
+    stack: TabularStack = request.getfixturevalue(method)
+    base = f"/api/v1/scenarios/{stack.sid}"
+    path = stack.derived / TIMELINE_ARTIFACT
+    good, stat = path.read_bytes(), path.stat()
+    document = json.loads(good)
+    assert timeline_summary_failure(document) is None
+    assert document["endDay"] == document["metrics"]["endDay"]
+    assert document["endDay"] == max(t["endDay"] for t in document["tasks"])
+    assert ("production" in document) == (method != "longhole")
+    assert ("productionTaskCount" in document["metrics"]) == (method != "longhole")
+    assert "fillCycleCount" not in document["metrics"]
+    assert stack.client.get(f"{base}/design/timeline").status_code == 200
+    clean = _analysis(stack)
+    try:
+        for mutate, fragment in (
+            (_end_day_plus_ten, "is not the latest task end"),
+            (_metrics_end_day_plus_ten, "metrics.endDay"),
+            (_one_task_too_many, "metrics.taskCount"),
+            (_first_stoping_a_day_late, "metrics.firstStopingDay"),
+        ):
+            broken = copy.deepcopy(document)
+            mutate(broken)
+            path.write_text(json.dumps(broken), encoding="utf-8")
+            for route in ("/design/timeline", ANALYSIS, "/analysis/timeseries"):
+                r = stack.client.get(f"{base}{route}")
+                assert r.status_code == 409, (method, route, fragment, r.text[:200])
+                detail = r.json()["detail"]
+                assert detail["code"] == "ARTIFACT_MALFORMED", (method, route, detail)
+                assert TIMELINE_ARTIFACT in detail["message"] and fragment in detail["message"]
+            for route in ("/export/mine-exchange", "/analysis/what-if"):
+                kw = {"json": {"miningRate": 1.1}} if route.endswith("what-if") else {}
+                r = stack.client.post(f"{base}{route}", **kw)
+                assert r.status_code == 409, (method, route, fragment, r.text[:200])
+            scene = stack.client.get(f"{base}/scene")
+            assert scene.status_code == 409
+            assert scene.json()["detail"]["code"] == "SCENE_ARTIFACT_INVALID"
+            assert [a["artifact"] for a in scene.json()["detail"]["artifacts"]] == [
+                TIMELINE_ARTIFACT
+            ]
+            assert stack.client.get(f"{base}/design/production").status_code == 200
+    finally:
+        # the module's other tests compare this stack byte- AND stat-wise
+        path.write_bytes(good)
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    again = _analysis(stack)
+    assert again["schedule"] == clean["schedule"]
+    assert again["economics"] == clean["economics"]

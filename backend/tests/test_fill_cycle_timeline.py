@@ -583,6 +583,15 @@ def _d_count(p: dict[str, Any], tl: dict[str, Any]) -> None:
     tl["metrics"]["fillCycleCount"] += 1
 
 
+def _d_count_missing(p: dict[str, Any], tl: dict[str, Any]) -> None:
+    # PR #65 review B2: ONLY the declared count is gone — this used to pass
+    del tl["metrics"]["fillCycleCount"]
+
+
+def _d_count_not_an_integer(p: dict[str, Any], tl: dict[str, Any]) -> None:
+    tl["metrics"]["fillCycleCount"] = float(tl["metrics"]["fillCycleCount"])
+
+
 DOCUMENT_CORRUPTIONS = [
     (_d_drop_access, "wrong precedence"),
     (_d_early_fill, "starts on day"),
@@ -599,6 +608,8 @@ DOCUMENT_CORRUPTIONS = [
     (_d_plan_edited, "not the plan of its own cuts"),
     (_d_state_boundary, "enters BACKFILLED"),
     (_d_count, "fillCycleCount"),
+    (_d_count_missing, "metrics.fillCycleCount None is not the integer count"),
+    (_d_count_not_an_integer, "metrics.fillCycleCount 84.0 is not the integer count"),
 ]
 
 
@@ -654,6 +665,77 @@ def test_t5_the_analysis_refuses_a_corrupted_fill_cycle_pair(
     corrupt(production, timeline)
     with pytest.raises(AnalysisSourceInconsistentError):
         build_analysis(_inputs(chain, "v2", production=production, timeline=timeline))
+
+
+# --------------------------------------------------------------------------- #
+# PR #65 review B1 / B2 — the analysis, in memory (the stored files and every
+# route are in ``tests/test_fill_cycle_e2e.py``)
+# --------------------------------------------------------------------------- #
+
+
+def test_b1_the_analysis_refuses_a_production_that_is_not_of_the_scenarios_fill_cycle(
+    chain: dict[str, Any],
+) -> None:
+    """Scenario ↔ production, where the analysis reads them: a plan generated
+    under another declared limit; a PANEL_LIFT_V2 scenario whose production
+    AND timeline lost every fill-cycle key (the pair check alone has nothing
+    to object to); and a per-cut scenario handed a PANEL_LIFT_V2 pair."""
+    other_limit = copy.deepcopy(chain["v2"]["stopes"])
+    other_limit["fillCyclePlan"]["maxCycleStrikeM"] = 51.0
+    with pytest.raises(AnalysisSourceInconsistentError, match="FILL_CYCLE_CONFIG_MISMATCH"):
+        build_analysis(_inputs(chain, "v2", production=other_limit))
+
+    production = copy.deepcopy(chain["v2"]["stopes"])
+    timeline = copy.deepcopy(chain["v2"]["timeline"])
+    _d_plan_lost(production, timeline)
+    _d_cycles_lost(production, timeline)
+    assert verify_fill_cycle_timeline(production, timeline) is None  # the pair is blind to it
+    with pytest.raises(AnalysisSourceInconsistentError, match="FILL_CYCLE_RESULT_MISSING"):
+        build_analysis(_inputs(chain, "v2", production=production, timeline=timeline))
+    with pytest.raises(AnalysisSourceInconsistentError, match="FILL_CYCLE_RESULT_MISSING"):
+        build_timeseries(_inputs(chain, "v2", production=production, timeline=timeline), 30.0)
+
+    with pytest.raises(AnalysisSourceInconsistentError, match=r"declares none \(PER_CUT_V1\)"):
+        build_analysis(
+            _inputs(
+                chain,
+                "v1",
+                production=chain["v2"]["stopes"],
+                timeline=chain["v2"]["timeline"],
+            )
+        )
+    # the two real pairs are, of course, analysed
+    for which in ("v1", "v2"):
+        assert build_analysis(_inputs(chain, which)).schedule.availability == "AVAILABLE"
+
+
+@pytest.mark.parametrize("which", ["v1", "v2"])
+def test_b2_the_analysis_never_prices_an_end_day_the_tasks_do_not_carry(
+    chain: dict[str, Any], which: str
+) -> None:
+    """The fixed operating cost is charged over ``endDay − startDay`` and the
+    cashflow is bucketed up to ``endDay``: a stored end day ten days after the
+    latest task end used to be priced. Per-cut and panel-lift alike."""
+    clean = build_analysis(_inputs(chain, which)).model_dump(mode="json", by_alias=True)
+    tasks = chain[which]["timeline"]["tasks"]
+    assert clean["schedule"]["endDay"] == max(t["endDay"] for t in tasks)
+    for path, fragment in (
+        (("endDay",), "is not the latest task end"),
+        (("metrics", "endDay"), "metrics.endDay"),
+    ):
+        timeline = copy.deepcopy(chain[which]["timeline"])
+        node = timeline
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] += 10.0
+        with pytest.raises(AnalysisSourceInconsistentError, match=fragment):
+            build_analysis(_inputs(chain, which, timeline=timeline))
+        with pytest.raises(AnalysisSourceInconsistentError, match=fragment):
+            build_timeseries(_inputs(chain, which, timeline=timeline), 30.0)
+    started = copy.deepcopy(chain[which]["timeline"])
+    started["startDay"] = 1.0
+    with pytest.raises(AnalysisSourceInconsistentError, match=r"startDay 1\.0 is not day 0"):
+        build_analysis(_inputs(chain, which, timeline=started))
 
 
 # --------------------------------------------------------------------------- #

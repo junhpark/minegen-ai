@@ -21,6 +21,13 @@ with the OTHER observations of the SAME snapshot → a typed read state.
                incomplete two-file unit, GLB bytes ≠ the report's content
                hash). Never served, never ``null``.
 
+The scenario document is part of the observation where an artifact was
+generated FOR something the scenario declares (rule 233): a snapshot that
+observes ``stopes.json`` captures the bytes of ``scenario.json`` under the
+SAME lock hold (``ArtifactSnapshot.scenario_data``), and the production /
+timeline checks compare the declared Cut & Fill fill cycle with the persisted
+plan as a pure function of that snapshot — never a second look at the file.
+
 Scope and non-goals, stated because they are contract (AC-01F A12 / §10.2):
 
 * **No new revision semantics.** Every freshness comparison uses
@@ -101,8 +108,14 @@ from minegen.legacy.pr53_cut_fill import validate_pr53_cut_fill
 from minegen.legacy.pr53_levels import validate_pr53_levels
 from minegen.levels.models import LevelsPayload
 from minegen.mining.methods.fill_cycle_contract import verify_fill_cycle_timeline
+from minegen.mining.methods.fill_cycles import (
+    FillCyclePlanError,
+    declared_fill_cycle_of,
+    fill_cycle_declaration_mismatch,
+)
 from minegen.mining.models import CUT_FILL_MODEL_VERSION, parse_production_payload
 from minegen.network.models import NetworkPayload
+from minegen.scheduling.integrity import timeline_summary_failure
 from minegen.scheduling.models import TimelinePayload
 from minegen.services.artifact_errors import (
     ArtifactMalformedError,
@@ -196,6 +209,13 @@ class ArtifactSnapshot:
     #: only :meth:`ArtifactReader.require_world` interprets it
     world_record: FileObservation
     files: Mapping[str, FileObservation]
+    #: the BYTES of ``scenario.json`` at that same instant — captured under
+    #: the SAME lock hold as ``scenario_revision`` and the files, and only by
+    #: a snapshot that observes the production artifact (PR #65 review B1:
+    #: what a production artifact was generated FOR is declared by the
+    #: scenario, so the two are judged as ONE observation and no check opens
+    #: a file a second time). ``None`` when not observed, absent or unreadable
+    scenario_data: bytes | None = None
 
     def observation(self, file_name: str) -> FileObservation | None:
         return self.files.get(file_name)
@@ -927,28 +947,142 @@ def _levels_cut_fill_version_check(
     )
 
 
+#: the production key that persists a fill-cycle plan, as it appears in the
+#: bytes of ``stopes.json`` — a cheap way to know that a per-cut production
+#: need not be parsed a second time for its timeline (the production's own
+#: read always judges the PARSED document)
+_FILL_CYCLE_PLAN_KEY = b'"fillCyclePlan"'
+
+
+@dataclass(frozen=True)
+class _FillCycleDeclaration:
+    """What the scenario document of a snapshot declares about the fill cycle."""
+
+    #: the document was read and its method is Cut & Fill. ``False`` leaves
+    #: the judgement to whoever owns it: the scenario's own read for a
+    #: document that cannot be read, the method check for another method
+    judged: bool
+    #: the raw ``fillCycle`` block; ``None`` = PER_CUT_V1
+    block: Mapping[str, Any] | None = None
+    #: the block is present but cannot be read as a declaration
+    failure: str | None = None
+
+    @property
+    def panel_lift(self) -> bool:
+        return self.judged and (self.block is not None or self.failure is not None)
+
+
+def _fill_cycle_declaration(snapshot: ArtifactSnapshot) -> _FillCycleDeclaration:
+    """Parsed from ``snapshot.scenario_data`` — the bytes captured under the
+    lock hold that captured the artifacts. Nothing is opened here."""
+    data = snapshot.scenario_data
+    if data is None:
+        return _FillCycleDeclaration(judged=False)
+    try:
+        document = json.loads(data)
+    except (ValueError, RecursionError):
+        return _FillCycleDeclaration(judged=False)
+    if not isinstance(document, dict):
+        return _FillCycleDeclaration(judged=False)
+    mining = document.get("mining")
+    if not isinstance(mining, dict) or mining.get("method") != "CUT_AND_FILL":
+        return _FillCycleDeclaration(judged=False)
+    try:
+        return _FillCycleDeclaration(judged=True, block=declared_fill_cycle_of(document))
+    except FillCyclePlanError as err:
+        return _FillCycleDeclaration(judged=True, failure=str(err))
+
+
+def _production_fill_cycle_failure(
+    production: Mapping[str, Any], snapshot: ArtifactSnapshot
+) -> str | None:
+    """PR #65 review B1 — the SCENARIO ↔ PRODUCTION boundary of the fill
+    cycle, on the ONE observation of both (``snapshot.scenario_data`` was
+    captured under the lock hold that captured ``stopes.json``; nothing is
+    re-opened here).
+
+    A SUCCESS Cut & Fill production artifact must have been generated under
+    the fill cycle its scenario declares: the same mode, preparation days and
+    strike-length limit (``fill_cycle_declaration_mismatch`` — the comparison
+    the schedule, the analysis and MineExchange use). A PANEL_LIFT_V2 scenario
+    beside a production without a plan is refused even when NOTHING beside it
+    names a fill cycle any more; a per-cut scenario beside a PANEL_LIFT_V2
+    plan is refused too.
+
+    Not judged here, on purpose: a FAILED production (its failure reason is
+    what the user must see), another method's payload or a scenario of
+    another method (the service's ``PRODUCTION_METHOD_MISMATCH``), a legacy
+    artifact (its LEGACY pre-check ran first) and a scenario document that
+    cannot be read (the scenario's own read reports that)."""
+    if production.get("method") != "CUT_AND_FILL" or production.get("status") != "SUCCESS":
+        return None
+    declaration = _fill_cycle_declaration(snapshot)
+    if not declaration.judged:
+        return None
+    if declaration.failure is not None:
+        return declaration.failure
+    return fill_cycle_declaration_mismatch(declaration.block, production)
+
+
+def _stopes_fill_cycle_check(
+    document: dict[str, Any], snapshot: ArtifactSnapshot
+) -> tuple[ReadState, Exception] | None:
+    """After the parse: a Cut & Fill production artifact that was not
+    generated under the fill cycle of THIS scenario is MALFORMED — never
+    served as the scenario's production, never repaired (the user regenerates
+    it). See ``_production_fill_cycle_failure``."""
+    failure = _production_fill_cycle_failure(document, snapshot)
+    if failure is None:
+        return None
+    return (STATE_MALFORMED, ArtifactMalformedError(STOPES_ARTIFACT, failure))
+
+
+def _timeline_summary_check(
+    document: dict[str, Any], _snapshot: ArtifactSnapshot
+) -> tuple[ReadState, Exception] | None:
+    """PR #65 review B2 — every method: the summary of a SUCCESS timeline
+    (``startDay`` 0, ``endDay`` = ``metrics.endDay`` = the latest task end,
+    the task counts, the first STOPING day) is re-derived from its own task
+    list (``scheduling/integrity.py``). A stored ``endDay`` that its tasks do
+    not carry used to be served — and priced as fixed operating days."""
+    failure = timeline_summary_failure(document)
+    if failure is None:
+        return None
+    return (STATE_MALFORMED, ArtifactMalformedError(TIMELINE_ARTIFACT, failure))
+
+
 def _timeline_fill_cycle_check(
     document: dict[str, Any], snapshot: ArtifactSnapshot
 ) -> tuple[ReadState, Exception] | None:
-    """E1 (rule 232): a re-read ``timeline.json`` that carries Cut & Fill
-    PANEL_LIFT_V2 fill cycles — or sits beside a production artifact that
-    declares a fill-cycle plan — is held to the fill-cycle contract against
-    the ``stopes.json`` of the SAME snapshot (``mining/methods/
-    fill_cycle_contract.py``: the plan of the artifact's own cuts, the
-    3·N + 2·G task set, PREP / CURE ownership, precedence, bases, times, the
-    cuts' state boundaries and ``releaseDay == CURE.endDay``). A stored file
-    with a dropped access dependency, an early fill or cure, a plain cure on
-    a cemented cycle, a mis-anchored PREP / CURE, a link into another cycle,
-    a task swapped for a duplicate, or a fill-cycle result present on one
-    side only is MALFORMED — never served, never read as PER_CUT_V1.
+    """E1 (rule 232): a re-read ``timeline.json`` of a Cut & Fill mine is held
+    to the fill cycle of its SCENARIO and of the ``stopes.json`` of the SAME
+    snapshot, in that order (PR #65 review B1):
+
+    1. scenario ↔ production — ``_production_fill_cycle_failure``: the
+       production beside the timeline must be the one of the declared fill
+       cycle. A PANEL_LIFT_V2 scenario whose production AND timeline both
+       lost every fill-cycle key is refused here; it used to read as a
+       per-cut pair.
+    2. production ↔ timeline — the fill-cycle contract
+       (``mining/methods/fill_cycle_contract.py``: the plan of the artifact's
+       own cuts, the 3·N + 2·G task set, PREP / CURE ownership, precedence,
+       bases, times, the cuts' state boundaries, the REQUIRED integer
+       ``metrics.fillCycleCount`` and ``releaseDay == CURE.endDay``).
+
+    A stored file with a dropped access dependency, an early fill or cure, a
+    plain cure on a cemented cycle, a mis-anchored PREP / CURE, a link into
+    another cycle, a task swapped for a duplicate, or a fill-cycle result
+    present on one side only is MALFORMED — never served, never read as
+    PER_CUT_V1.
 
     The timeline is a file derived from the level development, so every
-    snapshot that reads it already observes ``stopes.json`` (``_files_of``).
-    A PER_CUT_V1 pair is recognized without parsing the production document
-    (neither side names a fill cycle) and costs nothing. The rates of the
-    scenario are not a file of ``derived/``: here every task type must use
-    ONE rate; the analysis and MineExchange, which hold the scenario, check
-    the configured values too."""
+    snapshot that reads it already observes ``stopes.json`` (``_files_of``)
+    and, with it, the scenario document. A PER_CUT_V1 pair of a per-cut
+    scenario is recognized without parsing the production document (nothing
+    names a fill cycle) and costs nothing. The rates of the scenario are not
+    judged here: every task type must use ONE rate; the analysis and
+    MineExchange, which hold the typed scenario, check the configured values
+    too."""
     if document.get("status") != "SUCCESS":
         return None
     block = document.get("production")
@@ -960,8 +1094,12 @@ def _timeline_fill_cycle_check(
     obs = snapshot.observation(STOPES_ARTIFACT)
     if obs is None or not obs.present or obs.data is None:
         return None  # the production artifact's own read reports its state
-    if not has_result and b'"fillCyclePlan"' not in obs.data:
-        return None  # PER_CUT_V1, Longhole, Room & Pillar: no fill cycle on either side
+    if (
+        not has_result
+        and _FILL_CYCLE_PLAN_KEY not in obs.data
+        and not _fill_cycle_declaration(snapshot).panel_lift
+    ):
+        return None  # PER_CUT_V1, Longhole, Room & Pillar: no fill cycle anywhere
     try:
         production = json.loads(obs.data)
     except ValueError:
@@ -980,6 +1118,16 @@ def _timeline_fill_cycle_check(
                 TIMELINE_ARTIFACT,
                 "it carries Cut & Fill fill cycles but stopes.json is not a SUCCESS Cut & Fill "
                 "production artifact",
+            ),
+        )
+    upstream = _production_fill_cycle_failure(production, snapshot)
+    if upstream is not None:
+        return (
+            STATE_MALFORMED,
+            ArtifactMalformedError(
+                TIMELINE_ARTIFACT,
+                f"the production artifact it was scheduled from is not the production of this "
+                f"scenario — {STOPES_ARTIFACT}: {upstream}",
             ),
         )
     failure = verify_fill_cycle_timeline(production, document)
@@ -1153,14 +1301,19 @@ READ_SPECS: Mapping[str, ReadSpec] = {
         absent_error=StopesNotGeneratedError,
         parser=parse_production_payload,
         pre_checks=(_stopes_cut_fill_legacy_check,),
+        # PR #65 review B1: a Cut & Fill production is the production of the
+        # fill cycle its scenario declares (same snapshot, same lock hold)
+        checks=(_stopes_fill_cycle_check,),
     ),
     TIMELINE_ARTIFACT: _spec(
         TIMELINE_ARTIFACT,
         absent_error=TimelineNotGeneratedError,
         model=TimelinePayload,
-        # E1 (rule 232): the Cut & Fill fill-cycle contract against the
-        # production artifact of the same snapshot (PANEL_LIFT_V2 only)
-        checks=(_timeline_fill_cycle_check,),
+        # PR #65 review B2 (every method): the summary is the summary of the
+        # document's own tasks. Then E1 (rule 232) / review B1: the fill cycle
+        # of the scenario, of the production artifact of the same snapshot and
+        # of the timeline are ONE (scenario ↔ production, production ↔ timeline)
+        checks=(_timeline_summary_check, _timeline_fill_cycle_check),
     ),
     COMMUNICATION_ARTIFACT: _spec(
         COMMUNICATION_ARTIFACT,
@@ -1237,13 +1390,22 @@ class ArtifactReader:
         requested = self._files_of(names)
         observations: dict[str, FileObservation] = {}
         derived = self.store.derived_dir(scenario_id)
+        scenario_data: bytes | None = None
         with self.store.lock(scenario_id):
-            scenario_revision = file_revision(self.store.scenario_path(scenario_id))
+            scenario_path = self.store.scenario_path(scenario_id)
+            scenario_revision = file_revision(scenario_path)
             arrays_revision = file_revision(self.store.arrays_path(scenario_id))
             world_record = self._observe_world_record(derived)
             for file_name in requested:
                 want_bytes = file_name.endswith(".json") or glb_bytes
                 observations[file_name] = self._observe(derived / file_name, want_bytes)
+            if STOPES_ARTIFACT in observations and scenario_revision is not None:
+                # the document the production artifact was generated FOR, in
+                # the same lock hold as the artifact itself (review B1)
+                try:
+                    scenario_data = scenario_path.read_bytes()
+                except OSError:
+                    scenario_data = None
         if expect_scenario_revision is not None and scenario_revision != expect_scenario_revision:
             raise ReadSnapshotChangedError(scenario_id, "scenario.json changed")
         if expect_arrays_revision is not None and arrays_revision != expect_arrays_revision:
@@ -1254,6 +1416,7 @@ class ArtifactReader:
             arrays_revision=arrays_revision,
             world_record=world_record,
             files=observations,
+            scenario_data=scenario_data,
         )
 
     @classmethod
