@@ -3,7 +3,7 @@
  * Defaults always come from the backend registry table carried by the scene
  * (`availableMethods[].defaultParameters`); nothing here invents a value.
  */
-import type { MiningConfig } from '@/types/api'
+import type { CutFillParameters, FillCycleMode, MiningConfig } from '@/types/api'
 import type { MiningMethodType } from '@/types/enums'
 import type { MiningMethodSummary } from '@/types/scene'
 
@@ -63,4 +63,69 @@ export function reconcileMiningDraft(
   persisted: MiningConfig,
 ): MiningDraftState {
   return state.identity === identity ? state : { identity, draft: persisted }
+}
+
+/* ------------------------------------------------------------------ */
+/* E1 (rule 232) — the Cut & Fill fill cycle of the draft              */
+/* ------------------------------------------------------------------ */
+
+/** The UI labels of the two fill cycles (English source keys of `tr`). */
+export const FILL_CYCLE_LABEL: Record<FillCycleMode, string> = {
+  PER_CUT_V1: 'Fill per cut (existing)',
+  PANEL_LIFT_V2: 'Fill per panel and lift (research)',
+}
+
+/** Absence of `fillCycle` IS the retained per-cut cycle. */
+export function fillCycleModeOf(mp: CutFillParameters): FillCycleMode {
+  return mp.fillCycle ? 'PANEL_LIFT_V2' : 'PER_CUT_V1'
+}
+
+/**
+ * Switch the draft's fill cycle. PER_CUT_V1 REMOVES the key (there is one
+ * representation of it: no `fillCycle`). PANEL_LIFT_V2 keeps values already
+ * in the draft; a first selection starts with BOTH numbers unset (NaN) — the
+ * registry carries no default for them and the frontend never invents one
+ * (rule 124), so the user must type both before the draft can be applied.
+ * `fillCycle` stays the LAST key, as the backend serializes it, so an
+ * unchanged draft compares equal to the persisted document.
+ */
+export function withFillCycleMode(mp: CutFillParameters, mode: FillCycleMode): CutFillParameters {
+  const { fillCycle, ...rest } = mp
+  if (mode === 'PER_CUT_V1') return rest
+  return {
+    ...rest,
+    fillCycle: fillCycle ?? {
+      mode: 'PANEL_LIFT_V2',
+      preparationDaysPerCycle: Number.NaN,
+      maxCycleStrikeM: Number.NaN,
+    },
+  }
+}
+
+export function withFillCycleValue(
+  mp: CutFillParameters,
+  key: 'preparationDaysPerCycle' | 'maxCycleStrikeM',
+  value: number,
+): CutFillParameters {
+  if (!mp.fillCycle) return mp
+  const { fillCycle, ...rest } = mp
+  return { ...rest, fillCycle: { ...fillCycle, [key]: value } }
+}
+
+/**
+ * Why a draft cannot be applied yet (an English `tr` key), or null. Both
+ * PANEL_LIFT_V2 numbers are required, finite and positive; nothing is
+ * defaulted, clamped or corrected here or in the backend.
+ */
+export function fillCycleDraftProblem(draft: MiningConfig): string | null {
+  const mp = draft.methodParameters
+  if (mp?.kind !== 'CUT_AND_FILL' || !mp.fillCycle) return null
+  const ok = (v: number) => Number.isFinite(v) && v > 0
+  if (!ok(mp.fillCycle.preparationDaysPerCycle)) {
+    return 'Enter the preparation time per cycle (days, greater than 0).'
+  }
+  if (!ok(mp.fillCycle.maxCycleStrikeM)) {
+    return 'Enter the strike length limit of a cycle (m, greater than 0).'
+  }
+  return null
 }

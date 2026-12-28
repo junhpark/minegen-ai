@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any, ClassVar
 
 from minegen.core.enums import EdgeType, MiningMethodType, TaskType
+from minegen.mining.methods.fill_cycle_contract import verify_fill_cycle_timeline
 from minegen.mining.methods.integrity import cut_fill_integrity, room_pillar_integrity
 from minegen.mining.models import (
     CutFillMetrics,
@@ -407,6 +408,10 @@ def verify_timeline(
     timeline: TimelinePayload,
     network: NetworkPayload,
     payload: ProductionPayload,
+    *,
+    production_raw: Mapping[str, Any] | None = None,
+    timeline_raw: Mapping[str, Any] | None = None,
+    schedule: Any | None = None,
 ) -> dict[str, dict[TaskType, TimelineTask]]:
     """Task ids unique, ``start ≤ end`` with a consistent duration,
     dependencies exist, every DEVELOPMENT target is a network edge (with a
@@ -415,7 +420,17 @@ def verify_timeline(
     production method agrees with the scenario, and every production unit
     carries the method's required task types with a basis quantity equal to
     its geometric tonnes. Returns ``unit id → {task type → task}`` for the
-    production tasks (the cashflow timing lookup)."""
+    production tasks (the cashflow timing lookup).
+
+    E1 (rule 232): a Cut & Fill production artifact or timeline that carries
+    PANEL_LIFT_V2 fill cycles is additionally held to the fill-cycle contract
+    (``mining/methods/fill_cycle_contract.py`` — the plan of the artifact's
+    own cuts, the 3·N + 2·G task set, ownership, precedence, bases, times,
+    state boundaries and release days) BEFORE any quantity or cashflow is
+    read from it. ``production_raw`` / ``timeline_raw`` are the documents as
+    read (re-serialized from the models when not given); ``schedule`` is the
+    ``ScheduleConfig`` the timeline was built under. A PER_CUT_V1 pair
+    carries no cycle on either side and is checked exactly as before."""
     tasks = timeline.tasks
     if dup := _duplicates(t.id for t in tasks):
         raise AnalysisSourceInconsistentError(f"timeline.json duplicate task ids {dup}")
@@ -548,4 +563,35 @@ def verify_timeline(
             f"timeline.json metrics.firstStopingDay {declared_first!r} ≠ the earliest "
             f"STOPING start {first!r}"
         )
+    if isinstance(payload, CutFillPayload):
+        _verify_fill_cycles(payload, timeline, production_raw, timeline_raw, schedule)
     return per_unit
+
+
+def _verify_fill_cycles(
+    payload: CutFillPayload,
+    timeline: TimelinePayload,
+    production_raw: Mapping[str, Any] | None,
+    timeline_raw: Mapping[str, Any] | None,
+    schedule: Any | None,
+) -> None:
+    """E1 (rule 232): the fill-cycle contract of a Cut & Fill pair. Nothing is
+    serialized or checked for a PER_CUT_V1 pair (no plan, no cycle result)."""
+    block = timeline.production
+    metrics = timeline.metrics
+    has_result = (
+        block is not None and (block.fill_cycles is not None or block.fill_cycle_mode is not None)
+    ) or (metrics is not None and metrics.fill_cycle_count is not None)
+    if payload.fill_cycle_plan is None and not has_result:
+        return
+    failure = verify_fill_cycle_timeline(
+        production_raw
+        if production_raw is not None
+        else payload.model_dump(mode="json", by_alias=True),
+        timeline_raw
+        if timeline_raw is not None
+        else timeline.model_dump(mode="json", by_alias=True),
+        schedule=schedule,
+    )
+    if failure is not None:
+        raise AnalysisSourceInconsistentError(f"timeline.json / stopes.json — {failure}")

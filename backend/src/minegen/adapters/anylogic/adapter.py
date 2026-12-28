@@ -70,6 +70,10 @@ PRODUCTION_PATH = "data/production_units.csv"
 TASKS_PATH = "data/tasks.csv"
 PROGRESS_PATH = "data/development_progress.csv"
 STATES_PATH = "data/production_states.csv"
+#: E1 (rule 232): written ONLY when the bundle's timeline carries the
+#: ``cutFillFillCycles`` extension (Cut & Fill PANEL_LIFT_V2); every other
+#: package is byte-for-byte what it was
+FILL_CYCLES_PATH = "data/fill_cycles.csv"
 TEMPLATE_PATH = "templates/simulation_inputs.csv"
 
 STOPES_DOC = PRODUCTION_DOCUMENTS["STOPES"]
@@ -326,6 +330,23 @@ def build_anylogic_package(bundle: MineExchangeBundle) -> AdapterPackage:
                 source_group=TIMELINE_GROUP,
                 subject=s.entity_id,
             )
+    for cycle in timeline.fill_cycles or []:
+        for task_id in (cycle.prep_task_id, cycle.cure_task_id):
+            if task_id not in task_ids:
+                raise MineExchangeBundleInvalidError(
+                    f"fill cycle task {task_id!r} is not a task",
+                    adapter=adapter,
+                    source_group=TIMELINE_GROUP,
+                    subject=cycle.cycle_id,
+                )
+        for entity_id in cycle.cut_entity_ids:
+            if entity_id not in production_id_set:
+                raise MineExchangeBundleInvalidError(
+                    f"fill cycle cut {entity_id!r} is not an exported production unit",
+                    adapter=adapter,
+                    source_group=TIMELINE_GROUP,
+                    subject=cycle.cycle_id,
+                )
     if capability is not None:
         for ce in capability.edges:
             if ce.edge_id not in edges:
@@ -520,6 +541,42 @@ def build_anylogic_package(bundle: MineExchangeBundle) -> AdapterPackage:
         target_semantic="PRODUCTION_STATES",
         source_files=[TIMELINE_PATH],
     )
+    if timeline.fill_cycles is not None:
+        # E1 (rule 232): the Cut & Fill PANEL_LIFT_V2 cycles are part of the
+        # schedule the package hands over — who owns each PREP / CURE task and
+        # when the cured fill is released — and are never dropped on the way
+        pkg.add(
+            FILL_CYCLES_PATH,
+            write_csv(
+                (
+                    "cycleId",
+                    "blockId",
+                    "panelId",
+                    "liftIndexInBlock",
+                    "cemented",
+                    "cutEntityIds",
+                    "prepTaskId",
+                    "cureTaskId",
+                    "releaseDay",
+                ),
+                [
+                    (
+                        c.cycle_id,
+                        c.block_id,
+                        c.panel_id,
+                        c.lift_index_in_block,
+                        c.cemented,
+                        json.dumps(c.cut_entity_ids, separators=(",", ":")),
+                        c.prep_task_id,
+                        c.cure_task_id,
+                        c.release_day,
+                    )
+                    for c in timeline.fill_cycles
+                ],
+            ).encode("utf-8"),
+            target_semantic="FILL_CYCLES",
+            source_files=[TIMELINE_PATH],
+        )
     pkg.add(
         TEMPLATE_PATH,
         write_csv(
@@ -618,6 +675,14 @@ def build_anylogic_package(bundle: MineExchangeBundle) -> AdapterPackage:
             "taskCount": len(timeline.tasks),
             "developmentProgressCount": len(timeline.developments),
             "productionStateCount": len(timeline.production_states),
+            **(
+                {}
+                if timeline.fill_cycles is None
+                else {
+                    "fillCycleMode": timeline.fill_cycle_mode,
+                    "fillCycleCount": len(timeline.fill_cycles),
+                }
+            ),
             "timelineStartDay": timeline.start_day,
             "timelineEndDay": timeline.end_day,
             "miningMethod": (method or {}).get("requestedMethod"),
@@ -677,6 +742,18 @@ def _readme(fields: dict[str, Any]) -> bytes:
         "  production_states.csv     one row per state transition; state(day) = latest",
         "                            transition whose day <= day (exact boundary), initialState",
         "                            before the first",
+        *(
+            [
+                "  fill_cycles.csv           Cut & Fill PANEL_LIFT_V2 fill cycles: one lift of one",
+                "                            panel is prepared once (prepTaskId, first cut),",
+                "                            filled together and cured once (cureTaskId, last",
+                "                            cut); releaseDay = the cure's end. A cut can be",
+                "                            BACKFILLED before its cycle is released. A research",
+                "                            scheduling scenario, never a stability statement",
+            ]
+            if "fillCycleCount" in d
+            else []
+        ),
         "templates/simulation_inputs.csv  columns only — every value blank (no silent default)",
         "roundtrip/                MineResult 1.0 kit: result_manifest.json (bound to this",
         "                          export's snapshot), vehicle_samples.csv, edge_metrics.csv,",

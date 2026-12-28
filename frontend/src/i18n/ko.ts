@@ -15,6 +15,8 @@
 export const KO: Record<string, string> = {
   '(inactive)': '(비활성)',
   '3D context': '3D 컨텍스트',
+  'A cut can be shown as backfilled before its fill cycle is released: the cycle is released when its one cure ends.':
+    '컷이 충전 완료로 표시되어도 충전 주기는 아직 해제되지 않았을 수 있습니다. 주기는 한 번의 양생이 끝나야 해제됩니다.',
   'A job is running — Reset waits until it finishes':
     '작업이 실행 중입니다 — 끝난 뒤 초기화할 수 있습니다',
   'A read-only projection of the persisted design: the layout ranking, the selection, the active ramp source and the capability graph as typed engineering checks and a candidate comparison. It never creates geometry, changes feasibility or re-ranks. Dual egress is a design advisory, not a statutory compliance determination.':
@@ -187,6 +189,7 @@ export const KO: Record<string, string> = {
   Crosscuts: '크로스컷',
   'Crosscuts (centerline)': '크로스컷(중심선)',
   Cumulative: '누적',
+  'Cure by fill class': '충전 분류별 양생',
   Currency: '통화',
   'Current day': '현재 일',
   'Current design': '현재 설계',
@@ -198,6 +201,8 @@ export const KO: Record<string, string> = {
   cuts: '컷',
   Cuts: '컷',
   'Cuts / backfills': '컷 / 충전',
+  'Cycle strike length limit (declared)': '주기 주향 길이 상한(선언값)',
+  'Cycle strike length limit (m)': '주기 주향 길이 상한 (m)',
   'Damage pen.': '손상대 페널티',
   Days: '일',
   'Decline profile': '사갱 종단면',
@@ -285,6 +290,10 @@ export const KO: Record<string, string> = {
   'engineering rank (layout authority)': '공학 순위(배치 결과 기준)',
   'engineering rank {rank} · {length} comparable': '공학 순위 {rank} · 비교 연장 {length}',
   'engineering scores per candidate': '후보별 공학 점수',
+  'Enter the preparation time per cycle (days, greater than 0).':
+    '주기당 준비 일수를 입력하세요(일, 0보다 큰 값).',
+  'Enter the strike length limit of a cycle (m, greater than 0).':
+    '주기의 주향 길이 상한을 입력하세요(m, 0보다 큰 값).',
   Entries: '레벨 입구',
   'Enumerates a finite declared grid of ramp families (spiral, longitudinal, switchback) from the authoritative portal, validates every delivered centerline against every required level, and ranks the feasible ones. Hard constraints stay hard: a violated constraint makes a candidate infeasible and is never turned into a score penalty. The Development / Geology / Geometry scores are planning comparators, not a cost estimate and not an optimality claim.':
     '기준 갱구에서 출발하는 램프 유형(나선형 · 주향 평행형 · 스위치백)의 유한한 선언 격자를 열거하고, 전달된 모든 중심선을 모든 필수 레벨에 대해 검증한 뒤 실현 가능한 후보에 순위를 매깁니다. 하드 제약은 끝까지 하드입니다: 위반한 후보는 실현 불가가 되며 점수 페널티로 바뀌지 않습니다. 굴진 · 지질 · 기하 점수는 계획 비교 지표일 뿐 비용 추정이나 최적성 주장이 아닙니다.',
@@ -322,6 +331,13 @@ export const KO: Record<string, string> = {
   'Field slice': '필드 단면',
   file: '파일',
   'File ▾': '파일 ▾',
+  'Fill cycle': '충전 주기',
+  'Fill cycles': '충전 주기 수',
+  'Fill cycles (one preparation and one cure each)': '충전 주기 수(주기마다 준비·양생 1회)',
+  'Fill per cut (existing)': '구간별 충전(기존)',
+  'Fill per cut: every cut is prepared, filled and cured on its own, so a shorter cut length adds preparation and cure time.':
+    '구간별 충전: 컷마다 따로 준비·충전·양생하므로, 컷 길이를 줄이면 준비와 양생 시간이 그만큼 늘어납니다.',
+  'Fill per panel and lift (research)': '패널·리프트별 충전(연구용)',
   'First production': '최초 생산',
   'First production day': '최초 생산일',
   'First stoping': '최초 채광',
@@ -401,6 +417,7 @@ export const KO: Record<string, string> = {
   'Irregular morphology (synthetic, backend-resolved)': '불규칙 형태(합성, 백엔드 확정)',
   Iso: '등각',
   'Isometric view of the orebody': '광체 등각 뷰',
+  'Largest cycle void': '가장 큰 주기 공동',
   Layers: '레이어',
   'Laying out levels…': '레벨 배치 중…',
   Layout: '배치',
@@ -451,6 +468,7 @@ export const KO: Record<string, string> = {
   'Loading…': '불러오는 중…',
   'Loads illustrative round numbers into the editor. Nothing is saved until you press Save.':
     '예시용 어림수를 편집기에 채웁니다. 저장을 누르기 전에는 아무것도 저장되지 않습니다.',
+  'Longest cycle (strike)': '가장 긴 주기(주향)',
   'Longhole Open Stoping': '장공 개방 채광법(LHOS)',
   'Longhole Open Stoping — Implemented': '장공 개방 채광법(LHOS) — 구현됨',
   LONGITUDINAL: '주향 평행형',
@@ -551,6 +569,8 @@ export const KO: Record<string, string> = {
   'Not generated': '미생성',
   'Not implemented': '미구현',
   'Not in Walk': '워크스루에서는 사용할 수 없습니다',
+  'Not modelled: whether crews and equipment can travel the cut order, egress during filling, and shared fill-plant or loader capacity.':
+    '모델링하지 않는 항목: 작업자·장비가 컷 순서대로 실제 이동할 수 있는지, 충전 중 탈출로, 공용 충전 플랜트·적재 장비의 용량.',
   'NOT SATISFIED': '미충족',
   'not satisfied': '미충족',
   NOT_VALIDATED: '미검증',
@@ -629,6 +649,8 @@ export const KO: Record<string, string> = {
   Portal: '갱구',
   Position: '위치',
   'preferred access length': '선호 접근 갱도 길이',
+  'Preparation per cycle': '주기당 준비',
+  'Preparation per cycle (days)': '주기당 준비 (일)',
   Preset: '프리셋',
   'Preview the deterministic realization for this preset + seed':
     '이 프리셋 + 시드의 결정론적 실현을 미리 봅니다',
@@ -703,6 +725,8 @@ export const KO: Record<string, string> = {
   'Requires a successful mine network.': '성공한 갱도 네트워크가 필요합니다.',
   'rerun in memory': '메모리에서 재계산',
   'Reschedule development': '일정 재생성',
+  'Research scenario — one lift of one panel is one fill cycle: prepared once, its cuts stoped and mucked in turn, filled together and cured once. Overhand stoping only; lifts are never merged.':
+    '연구용 시나리오 — 한 패널의 한 리프트가 충전 주기 하나입니다. 한 번 준비하고, 컷을 차례로 채광·적재한 뒤 함께 충전하고 한 번 양생합니다. 상향식 채광에만 적용하며 여러 리프트를 한 주기로 묶지 않습니다.',
   Reset: '초기화',
   'Reset from {stage}': '{stage}부터 초기화',
   'Reset from {stage}…': '{stage}부터 초기화…',
@@ -868,12 +892,16 @@ export const KO: Record<string, string> = {
   'The orebody solid': '광체 솔리드',
   "The planned production volumes of the scenario's mining method — longhole stopes between adjacent levels, Cut & Fill lifts of cuts with their 1:1 backfills, or Room & Pillar rooms (heading and benches) with retained pillars — as orebody-aligned prisms the backend generated from the level development. Volume, tonnes and the grade proxy are deterministic planning quantities — never resources, reserves, a feasibility grade or a geotechnical pillar design.":
     '시나리오 채광법의 계획 생산 체적입니다 — 인접 레벨 사이의 장공 채굴장(longhole stope), 1:1 충전이 따르는 Cut & Fill 리프트의 컷, 또는 잔류 광주를 둔 Room & Pillar의 룸(헤딩과 벤치) — 을 백엔드가 레벨 갱도에서 생성한 광체 정렬 프리즘으로 보여 줍니다. 체적 · 톤수 · 품위 지표는 결정론적 계획 수량이며 자원 · 매장량 · 타당성 품위 · 지반공학적 광주 설계가 아닙니다.',
+  'The preparation time above is the only preparation of a cycle; the per-cut stope preparation of the schedule is not used in this mode.':
+    '위 준비 일수만 주기마다 한 번 적용합니다. 일정의 컷별 채광 준비 일수는 이 방식에서 쓰지 않습니다.',
   'The ramp excavation volume: a closed tube swept along the validated ramp centerline with a gravity-aligned floor, so the profile never banks. Nominal volume is the profile area times the 3-D centerline length; the closed-mesh signed volume is computed separately as a quality check.':
     '램프 굴착 체적입니다: 검증된 램프 중심선을 따라 바닥이 중력에 정렬된 닫힌 튜브를 스윕하므로 단면이 기울지 않습니다. 이론 체적은 단면적 × 3차원 중심선 길이이며, 닫힌 메시의 부호 체적은 품질 검사로 따로 계산합니다.',
   'The reset plan could not be read — nothing is applied until it is: {error}':
     '초기화 플랜을 읽지 못했습니다 — 읽기 전에는 아무것도 적용되지 않습니다: {error}',
   'The scheduled development over time': '시간에 따른 굴진 진행(4D)',
   'The static final layout': '최종 배치(정적)',
+  'The strike length limit is your declared assumption — not an unsupported span or a stability criterion. A panel longer than the limit fails production generation; nothing is split or raised.':
+    '주향 길이 상한은 사용자가 선언한 가정이며, 무지보 허용 경간이나 안정성 판정값이 아닙니다. 패널이 상한보다 길면 생산 생성이 실패하며, 자동으로 나누거나 상한을 올리지 않습니다.',
   'The timeline artifact is not in the scene.': '타임라인 산출물이 장면에 없습니다.',
   'These are inactive Layout-v2 alternatives; the active design uses the Legacy ramp.':
     '비활성 Layout v2 대안입니다. 활성 설계는 레거시 램프를 사용합니다.',
@@ -932,6 +960,7 @@ export const KO: Record<string, string> = {
   'World ready': '월드 준비됨',
   'Writes economics.json beside the scenario and reloads the analysis; no mine artifact is regenerated':
     '시나리오 옆에 economics.json을 쓰고 분석을 다시 읽습니다. 광산 산출물은 재생성되지 않습니다',
+  '{actual} m of the declared {limit} m': '{actual} m (선언 상한 {limit} m)',
   '{a} invalid / {b} samples': '무효 {a} / 샘플 {b}',
   '{a} m/kt · {b} m³/kt': '{a} m/kt · {b} m³/kt',
   '{a} of {r} accessible': '{r}개 중 {a}개 접근 가능',
@@ -939,6 +968,8 @@ export const KO: Record<string, string> = {
   '{a}/{b} nodes · {r} routes': '노드 {a}/{b} · 경로 {r}',
   '{a}/{b} paths': '경로 {a}/{b}',
   '{a}/{r} accessible': '{a}/{r} 접근 가능',
+  '{cemented} cemented (sill mat cure {days} days) · {plain} plain (backfill cure)':
+    '시멘트 {cemented}개(실매트 양생 {days}일) · 일반 {plain}개(충전 양생)',
   '{feasible} / {total} feasible': '{feasible} / {total} 실현 가능',
   '{feasible} feasible / {total} enumerated': '{total}개 열거 중 {feasible}개 실현 가능',
   '{id} did not bake — {reason}': '{id} 데모를 만들지 못했습니다 — {reason}',
@@ -948,10 +979,14 @@ export const KO: Record<string, string> = {
     '{method} 생산은 이 버전에서 구현되지 않았습니다. 레벨 접근 갱도와 기본 하반갱도는 그대로 설계됩니다.',
   '{method} · {tonnes} planned mined': '{method} · 계획 채광량 {tonnes}',
   '{m} · {n} hairpins': '{m} · 헤어핀 {n}개',
+  '{n} (one per cut)': '{n}개(컷마다 하나)',
+  '{n} ({cemented} cemented)': '{n}개(시멘트 {cemented}개)',
   '{n} capabilities': '용도 {n}개',
   '{n} capability': '용도 {n}개',
+  '{n} days': '{n}일',
   '{n} edge': '간선 {n}개',
   '{n} edges': '간선 {n}개',
+  '{n} for {cuts} cuts (up to {max} cuts per cycle)': '컷 {cuts}개에 {n}개(주기당 컷 최대 {max}개)',
   '{n} level': '레벨 {n}개',
   '{n} levels': '레벨 {n}개',
   '{n} levels serviceable': '설계 가능 레벨 {n}개',
@@ -969,6 +1004,8 @@ export const KO: Record<string, string> = {
   '{option} · {family} (active)': '{option} · {family} (활성)',
   '{option} · {family} (engineering rank #{rank})': '{option} · {family} (공학 순위 #{rank})',
   '{ramp}/m ramp · {access}/m access': '램프 {ramp}/m · 접근 갱도 {access}/m',
+  '{released} released · {filled} filled, curing · {open} open · {waiting} not started':
+    '해제 {released} · 충전 완료·양생 중 {filled} · 진행 중 {open} · 미착수 {waiting}',
   '{s} of {r} pass the screen': '{r}개 중 {s}개 선별 통과',
   '{s}/{r} screened': '{s}/{r} 선별 통과',
   '{tab} tools': '{tab} 도구',

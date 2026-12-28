@@ -166,6 +166,23 @@ export type StopingDirection = 'OVERHAND' | 'UNDERHAND'
  * started. Never "top-down" / "bottom-up" (those name a slice direction). */
 export type BlockOrder = 'SHALLOW_TO_DEEP' | 'DEEP_TO_SHALLOW'
 
+/** E1 (rule 232) — the Cut & Fill FILL CYCLE: which cuts are prepared,
+ * filled and cured as one operation. `PER_CUT_V1` (every cut is its own
+ * cycle) is the retained default and is expressed by the ABSENCE of
+ * `fillCycle`; `PANEL_LIFT_V2` (one panel × one lift is one cycle) is the
+ * explicit research mode. */
+export type FillCycleMode = 'PER_CUT_V1' | 'PANEL_LIFT_V2'
+
+/** The explicit PANEL_LIFT_V2 fill cycle. Both numbers are user input,
+ * required, finite and positive — the frontend never invents either (rule
+ * 124) and the backend never corrects them. `maxCycleStrikeM` is a declared
+ * assumption, never an unsupported span or a stability criterion. */
+export interface CutFillFillCycle {
+  mode: 'PANEL_LIFT_V2'
+  preparationDaysPerCycle: number
+  maxCycleStrikeM: number
+}
+
 /** Phase 21B Cut & Fill production parameters (synthetic planning
  * assumptions; equal partitions of the interval / strike / panel, never
  * fill design). The H2-CF sequencing fields are planning defaults the
@@ -180,6 +197,8 @@ export interface CutFillParameters {
   ribPillarWidthM: number
   maxConcurrentPanels: number
   sillMatCureDays: number
+  /** E1 (rule 232): present ONLY for PANEL_LIFT_V2; absent == PER_CUT_V1 */
+  fillCycle?: CutFillFillCycle
 }
 
 /** Phase 21C Room & Pillar production parameters (band-grid planning

@@ -21,9 +21,9 @@ recoverable or an economic grade. Revenue never uses the grade proxy.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import Field, SerializerFunctionWrapHandler, model_serializer
 
 from minegen.core.enums import EdgeType, MiningMethodType
 from minegen.core.models import ApiModel
@@ -130,6 +130,28 @@ class CutFillProductionDetail(ApiModel):
     #: backfill is NOT production: reported separately, never added to the
     #: production volume
     total_backfill_volume_m3: float
+    #: E1 (rule 232): the PANEL_LIFT_V2 fill cycle of the production artifact;
+    #: ``None`` — and OMITTED from serialization — under the retained
+    #: PER_CUT_V1 cycle, whose detail is byte-for-byte the pre-E1 one
+    fill_cycle_mode: Literal["PANEL_LIFT_V2"] | None = None
+    fill_cycle_count: int | None = None
+    cemented_fill_cycle_count: int | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_fill_cycles(self, handler: SerializerFunctionWrapHandler) -> Any:
+        out = handler(self)
+        if isinstance(out, dict):
+            for key in (
+                "fillCycleMode",
+                "fill_cycle_mode",
+                "fillCycleCount",
+                "fill_cycle_count",
+                "cementedFillCycleCount",
+                "cemented_fill_cycle_count",
+            ):
+                if key in out and out[key] is None:
+                    del out[key]
+        return out
 
 
 class RoomPillarProductionDetail(ApiModel):

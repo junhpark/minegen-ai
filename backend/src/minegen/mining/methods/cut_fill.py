@@ -37,24 +37,38 @@ fallback.
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from itertools import pairwise
 from typing import Any
 
 import numpy as np
 
 from minegen.core.enums import MiningMethodType, ObjectState, TaskType
-from minegen.core.models import CutFillParameters, Scenario
+from minegen.core.models import CutFillFillCycle, CutFillParameters, Scenario
 from minegen.design.cost_field import DesignCostEvaluator
 from minegen.levels.models import ProductionDevelopment
 from minegen.mining.methods.contracts import (
     ImplementationStatus,
     PanelAccessPattern,
     ProductionAccessPattern,
+    ProductionCycleSpec,
     ProductionScheduleContext,
     ProductionScheduleSpec,
     ProductionStateSpec,
     ProductionTaskSpec,
     ProductionUnitSpec,
+)
+from minegen.mining.methods.fill_cycle_contract import (
+    TASKS_PER_CUT,
+    TASKS_PER_CYCLE,
+    rows_of_models,
+    verify_panel_lift_tasks,
+)
+from minegen.mining.methods.fill_cycles import (
+    FillCyclePlan,
+    FillCyclePlanError,
+    build_fill_cycle_plan,
+    fill_cycle_plan_of,
 )
 from minegen.mining.methods.integrity import cut_fill_integrity
 from minegen.mining.methods.schedule_support import access_task_for, fixed_days_task, rate_task
@@ -79,7 +93,7 @@ from minegen.mining.models import (
     CutFillSequencing,
     LocalBounds,
 )
-from minegen.scheduling.models import ProductionTargetKind
+from minegen.scheduling.models import ProductionTargetKind, TimelineTask
 from minegen.world.orebody import TabularOrebody
 from minegen.world.synthetic_world import SyntheticWorld
 
@@ -490,7 +504,7 @@ def generate_cut_fill(
         block_order_ids=[block_id(lo, up) for up, lo in block_order_pairs],
         panel_start_order=panel_start_order,
     )
-    return CutFillPayload(
+    payload = CutFillPayload(
         status="SUCCESS" if first_failure is None else "FAILED",
         failure_reason=first_failure,
         source_revision=source_revision,
@@ -505,6 +519,32 @@ def generate_cut_fill(
         rib_pillars=rib_pillars,
         metrics=metrics,
     )
+    if params.fill_cycle is None or payload.status != "SUCCESS":
+        # PER_CUT_V1 (rule 196): the document is exactly the pre-E1 one
+        return payload
+    return _with_fill_cycle_plan(payload, params.fill_cycle, source_revision)
+
+
+def _with_fill_cycle_plan(
+    payload: CutFillPayload, fill_cycle: CutFillFillCycle, source_revision: str
+) -> CutFillPayload:
+    """E1 (rule 232): group the generated cuts into PANEL_LIFT_V2 fill cycles
+    and persist the plan beside them. The plan is built from the SERIALIZED
+    document — the very form the schedule, the analysis and MineExchange
+    re-derive it from — and changes no cut, backfill, panel, block, lift, rib
+    pillar or metric. A cycle the declared ``maxCycleStrikeM`` does not admit
+    FAILS the production artifact (panel, lift, actual and declared value in
+    the reason); it is never split, never raised and never PER_CUT_V1."""
+    document = payload.model_dump(mode="json", by_alias=True)
+    try:
+        plan = build_fill_cycle_plan(
+            document,
+            preparation_days_per_cycle=float(fill_cycle.preparation_days_per_cycle),
+            max_cycle_strike_m=float(fill_cycle.max_cycle_strike_m),
+        )
+    except FillCyclePlanError as err:
+        return _failed(source_revision, str(err))
+    return payload.model_copy(update={"fill_cycle_plan": plan.to_model()})
 
 
 class CutFillPlan:
@@ -588,6 +628,20 @@ class CutFillPlan:
             return "CUT_AND_FILL: SUCCESS payload carries no sequencing block"
         if str(sequencing["stopingDirection"]) != "OVERHAND":
             return _unsupported_direction(str(sequencing["stopingDirection"]))
+        # E1 (rule 232): the fill cycle the SCENARIO declares and the one the
+        # production ARTIFACT was generated under must be the same — a
+        # PANEL_LIFT_V2 input or result that survives on one side only is a
+        # typed failure, never a silent PER_CUT_V1 schedule
+        cycle_mismatch = fill_cycle_mismatch(scenario, production_payload)
+        if cycle_mismatch is not None:
+            return cycle_mismatch
+        if production_payload.get("fillCyclePlan") is not None:
+            try:
+                cycle_plan = fill_cycle_plan_of(production_payload)
+            except FillCyclePlanError as err:  # pragma: no cover - cut_fill_integrity above
+                return str(err)
+            assert cycle_plan is not None
+            return _panel_lift_schedule(production_payload, cycle_plan, ctx)
         max_concurrent = int(sequencing["maxConcurrentPanels"])
         sill_cure_days = float(sequencing["sillMatCureDays"])
         shallow_first = str(sequencing["blockOrder"]) == "SHALLOW_TO_DEEP"
@@ -750,3 +804,258 @@ class CutFillPlan:
                 math.fsum(float(c["tonnes"]) for c in production_payload["cuts"])
             ),
         )
+
+
+def fill_cycle_mismatch(scenario: Scenario, production_payload: dict[str, Any]) -> str | None:
+    """The scenario's declared fill cycle against the artifact's persisted
+    one (mode and both inputs, exactly); ``None`` when they agree."""
+    params = scenario.mining.method_parameters
+    declared = params.fill_cycle if isinstance(params, CutFillParameters) else None
+    block = production_payload.get("fillCyclePlan")
+    if declared is None and block is None:
+        return None
+    if declared is None:
+        return (
+            "FILL_CYCLE_CONFIG_MISMATCH: the production artifact carries a PANEL_LIFT_V2 "
+            "fill-cycle plan but the scenario declares none (PER_CUT_V1) — regenerate the "
+            "production"
+        )
+    if block is None:
+        return (
+            "FILL_CYCLE_RESULT_MISSING: the scenario declares the PANEL_LIFT_V2 fill cycle but "
+            "the production artifact carries no fill-cycle plan — regenerate the production; "
+            "the schedule never falls back to PER_CUT_V1"
+        )
+    persisted = (
+        block.get("mode"),
+        block.get("preparationDaysPerCycle"),
+        block.get("maxCycleStrikeM"),
+    )
+    wanted = (
+        declared.mode,
+        float(declared.preparation_days_per_cycle),
+        float(declared.max_cycle_strike_m),
+    )
+    if persisted != wanted:
+        return (
+            f"FILL_CYCLE_CONFIG_MISMATCH: the scenario declares fillCycle {wanted!r} but the "
+            f"production artifact was generated under {persisted!r} — regenerate the production"
+        )
+    return None
+
+
+def _panel_lift_schedule(
+    production_payload: dict[str, Any],
+    plan: FillCyclePlan,
+    ctx: ProductionScheduleContext,
+) -> ProductionScheduleSpec | str:
+    """E1 (rule 232) — the PANEL_LIFT_V2 schedule: 3·N + 2·G production tasks
+    for N cuts in G fill cycles (rule 82: explicit precedence, never a
+    resource solver).
+
+    * One PREP per cycle (``preparationDaysPerCycle`` — the per-cut
+      ``schedule.stopePreparationDays`` of PER_CUT_V1 is NOT added), anchored
+      on the cycle's first cut.
+    * The cuts of the cycle are stoped and mucked one after another in the
+      panel's snake order: STOPING after the PREP (first cut) or after the
+      previous cut's MUCKING; MUCKING after its own STOPING.
+    * Filling starts when EVERY cut of the cycle is mucked: the first
+      BACKFILL depends on every MUCKING of the cycle, the others follow
+      serially — one fill operation whose volume is allocated cut by cut,
+      never parallel fill capacity.
+    * One CURE per cycle after its last BACKFILL, anchored on the last cut:
+      ``sillMatCureDays`` for a cemented sill-mat cycle, otherwise
+      ``schedule.backfillCureDays``. The last cycle of a panel is filled and
+      cured too.
+    * External precedence of a PREP: the panel's own production access
+      crosscut; the previous cycle's CURE in the same panel (no chain across
+      panels); with ``P = maxConcurrentPanels`` the last CURE of the panel
+      ``P`` places earlier in the start order (the slot is held through the
+      cure — no early release); and the block-order gate of the same panel
+      index, expressed on cycle CUREs.
+
+    A cut keeps its own state machine: ACTIVE at its STOPING start, MINED at
+    its end, VOID when mucked, BACKFILLED when its own BACKFILL ends — which
+    may be before the cycle is released (``releaseDay`` = the CURE's end)."""
+    sch = ctx.schedule
+    sequencing = production_payload["sequencing"]
+    max_concurrent = int(sequencing["maxConcurrentPanels"])
+    sill_cure_days = float(sequencing["sillMatCureDays"])
+    shallow_first = str(sequencing["blockOrder"]) == "SHALLOW_TO_DEEP"
+    cut_by_id = {str(c["id"]): c for c in production_payload["cuts"]}
+    backfill_by_cut = {str(b["sourceCutId"]): b for b in production_payload["backfills"]}
+    panel_by_id = {str(p["id"]): p for p in production_payload["panels"]}
+    block_by_id = {str(b["id"]): b for b in production_payload["blocks"]}
+    panel_order = [str(pid) for pid in sequencing["panelStartOrder"]]
+    block_above = {
+        bid: nxt
+        for bid, b in block_by_id.items()
+        for nxt, other in block_by_id.items()
+        if str(other["lowerLevelId"]) == str(b["upperLevelId"])
+    }
+    block_below = {above: below for below, above in block_above.items()}
+    cycles_of_panel: dict[str, list[Any]] = {pid: [] for pid in panel_order}
+    for cycle in plan.cycles:
+        cycles_of_panel[cycle.panel_id].append(cycle)
+
+    def panel_id_of(block_id_: str, panel_index: int) -> str | None:
+        for pid in block_by_id[block_id_]["panelIds"]:
+            if int(panel_by_id[str(pid)]["panelIndex"]) == panel_index:
+                return str(pid)
+        return None
+
+    tasks: list[ProductionTaskSpec] = []
+    units: list[ProductionUnitSpec] = []
+    cycle_specs: list[ProductionCycleSpec] = []
+    kind: ProductionTargetKind = "CUT"
+    last_cure_of_panel: dict[str, str] = {}
+    for rank, pid in enumerate(panel_order):
+        panel = panel_by_id[pid]
+        block = block_by_id[str(panel["blockId"])]
+        panel_cycles = cycles_of_panel[pid]
+        if not panel_cycles:
+            return f"CUT_AND_FILL: panel {pid} carries no fill cycle"
+        access_task = access_task_for(panel, ctx.development_task_by_edge, "panel")
+        if access_task.startswith("!"):
+            return access_task[1:]
+        top_lift = panel_cycles[-1].lift_index_in_block
+        p_index = int(panel["panelIndex"])
+        previous_cure: str | None = None
+        for cycle in panel_cycles:
+            lift_in_block = cycle.lift_index_in_block
+            deps: set[str] = {access_task}
+            if previous_cure is not None:
+                deps.add(previous_cure)
+            elif rank >= max_concurrent:
+                deps.add(last_cure_of_panel[panel_order[rank - max_concurrent]])
+            if shallow_first and lift_in_block == top_lift:
+                above = block_above.get(str(block["id"]))
+                if above is not None and bool(block_by_id[above]["sillMatRequired"]):
+                    sill_panel = panel_id_of(above, p_index)
+                    if sill_panel is None:
+                        return f"CUT_AND_FILL: block {above} has no panel {p_index}"
+                    # the cemented sill-mat cycle of the block above: the cut-
+                    # level CURE set of PER_CUT_V1 collapses to this ONE cure
+                    deps.add(cycles_of_panel[sill_panel][0].cure_task_id)
+            if not shallow_first and lift_in_block == 0:
+                below = block_below.get(str(block["id"]))
+                if below is not None:
+                    below_panel = panel_id_of(below, p_index)
+                    if below_panel is None:
+                        return f"CUT_AND_FILL: block {below} has no panel {p_index}"
+                    deps.add(cycles_of_panel[below_panel][-1].cure_task_id)
+            chain: list[ProductionTaskSpec] = [
+                fixed_days_task(
+                    cycle.prep_task_id,
+                    TaskType.STOPE_PREPARATION,
+                    kind,
+                    cycle.cut_ids[0],
+                    float(plan.preparation_days_per_cycle),
+                    sorted(deps),
+                )
+            ]
+            before = cycle.prep_task_id
+            for cid in cycle.cut_ids:
+                tonnes = float(cut_by_id[cid]["tonnes"])
+                chain.append(
+                    rate_task(
+                        f"TASK:STOPING:{cid}",
+                        TaskType.STOPING,
+                        kind,
+                        cid,
+                        tonnes,
+                        "t",
+                        float(sch.stoping_tonnes_per_day),
+                        [before],
+                    )
+                )
+                chain.append(
+                    rate_task(
+                        f"TASK:MUCKING:{cid}",
+                        TaskType.MUCKING,
+                        kind,
+                        cid,
+                        tonnes,
+                        "t",
+                        float(sch.mucking_tonnes_per_day),
+                        [f"TASK:STOPING:{cid}"],
+                    )
+                )
+                before = f"TASK:MUCKING:{cid}"
+            fill_after = sorted(f"TASK:MUCKING:{cid}" for cid in cycle.cut_ids)
+            for cid in cycle.cut_ids:
+                chain.append(
+                    rate_task(
+                        f"TASK:BACKFILL:{cid}",
+                        TaskType.BACKFILL,
+                        kind,
+                        cid,
+                        float(backfill_by_cut[cid]["volumeM3"]),
+                        "m3",
+                        float(sch.backfill_m3_per_day),
+                        fill_after,
+                    )
+                )
+                fill_after = [f"TASK:BACKFILL:{cid}"]
+            chain.append(
+                fixed_days_task(
+                    cycle.cure_task_id,
+                    TaskType.CURE_BACKFILL,
+                    kind,
+                    cycle.cut_ids[-1],
+                    sill_cure_days if cycle.cemented else float(sch.backfill_cure_days),
+                    fill_after,
+                )
+            )
+            for task in chain:
+                if not (task.duration_days > 0.0 and math.isfinite(task.duration_days)):
+                    return f"non-positive duration for {task.id}"
+            tasks.extend(chain)
+            for cid in cycle.cut_ids:
+                units.append(
+                    ProductionUnitSpec(
+                        unit_id=cid,
+                        transitions=[
+                            ProductionStateSpec(f"TASK:STOPING:{cid}", "start", ObjectState.ACTIVE),
+                            ProductionStateSpec(f"TASK:STOPING:{cid}", "end", ObjectState.MINED),
+                            ProductionStateSpec(f"TASK:MUCKING:{cid}", "end", ObjectState.VOID),
+                            ProductionStateSpec(
+                                f"TASK:BACKFILL:{cid}", "end", ObjectState.BACKFILLED
+                            ),
+                        ],
+                    )
+                )
+            cycle_specs.append(
+                ProductionCycleSpec(
+                    cycle_id=cycle.id,
+                    block_id=cycle.block_id,
+                    panel_id=cycle.panel_id,
+                    lift_index_in_block=lift_in_block,
+                    cemented=cycle.cemented,
+                    unit_ids=cycle.cut_ids,
+                    prep_task_id=cycle.prep_task_id,
+                    cure_task_id=cycle.cure_task_id,
+                )
+            )
+            previous_cure = cycle.cure_task_id
+        assert previous_cure is not None
+        last_cure_of_panel[pid] = previous_cure
+
+    def verify(solved: Mapping[str, TimelineTask]) -> str | None:
+        # the method's CONTRACT over the solved graph — stated declaratively
+        # from the plan and the artifact in ``fill_cycle_contract``, never
+        # from the ``tasks`` list built above
+        return verify_panel_lift_tasks(
+            production_payload, plan, rows_of_models(solved), schedule=sch
+        )
+
+    return ProductionScheduleSpec(
+        target_kind=kind,
+        tasks=tasks,
+        units=units,
+        tasks_per_unit=TASKS_PER_CUT,
+        scheduled_tonnes=float(math.fsum(float(c["tonnes"]) for c in production_payload["cuts"])),
+        tasks_per_cycle=TASKS_PER_CYCLE,
+        cycles=tuple(cycle_specs),
+        verify_tasks=verify,
+    )

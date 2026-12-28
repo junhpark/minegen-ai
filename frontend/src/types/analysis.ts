@@ -58,6 +58,10 @@ export interface CutFillProductionDetail {
   liftCount: number
   backfillCount: number
   totalBackfillVolumeM3: number
+  /** E1 (rule 232): present ONLY under the PANEL_LIFT_V2 fill cycle */
+  fillCycleMode?: 'PANEL_LIFT_V2'
+  fillCycleCount?: number
+  cementedFillCycleCount?: number
 }
 
 export interface RoomPillarProductionDetail {

@@ -2093,6 +2093,19 @@ original `ci.yml` was retired after same-revision equivalence was proven.
   (`targetKind = ROOM_EXTRACTION`, states ACTIVE / MINED / VOID), pillars
   never scheduled. `TimelinePayload.production {method, targetKind, units}`
   and `production*` metrics exist only for non-Longhole methods.
+- **Cut & Fill fill cycles (E1, rule 232).** The chain above is the fill
+  cycle `PER_CUT_V1` — the default, expressed by the absence of
+  `methodParameters.fillCycle`. The explicit `PANEL_LIFT_V2` cycle groups the
+  cuts of one panel × one lift (`mining/methods/fill_cycles.py`, persisted as
+  `stopes.json.fillCyclePlan`) into one preparation, serial stoping /
+  mucking, one fill operation and one cure: 3·N + 2·G tasks, the PREP
+  anchored on the first cut and the CURE on the last,
+  `production.fillCycles[].releaseDay = CURE.endDay`. The aggregate contract
+  of the builder is `tasks_per_unit × units + tasks_per_cycle × cycles`
+  (unchanged for every schedule without cycles), and a schedule with cycles
+  must also hold the method's task contract
+  (`mining/methods/fill_cycle_contract.py`), which the artifact reader, the
+  analysis and MineExchange re-apply to the stored pair.
 - **Longhole regression gate.** `tests/fixtures/phase21bc/longhole_baseline.json`
   (LEGACY default 34 stopes / LEGACY welded 105 edges, 275 tasks / LAYOUT
   small 15 stopes, 49 edges, 124 tasks / WARPED typed boundary) captured on

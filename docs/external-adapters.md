@@ -177,6 +177,18 @@ omission the bundle records (its own reason); an INACTIVE method's group
 bundle and is never listed (`adapters/common.py::production_group_states`)
 — a Longhole bundle yields `STOPES` only, never `CUT_FILL` / `ROOM_PILLAR`.
 
+Cut & Fill fill cycles (E1, rule 232). A bundle that declares the
+`cutFillFillCycles` extension (a `PANEL_LIFT_V2` scenario) carries, beside
+its tasks, WHO owns each preparation / cure task and WHEN the cured fill is
+released. The AnyLogic package keeps that: `data/fill_cycles.csv` (`cycleId,
+blockId, panelId, liftIndexInBlock, cemented, cutEntityIds, prepTaskId,
+cureTaskId, releaseDay`; every task and cut reference is checked against
+`tasks.csv` / `production_units.csv`), `details.fillCycleMode /
+fillCycleCount` in the adapter manifest and a README entry — all written
+ONLY for such a bundle, so every other package is byte-for-byte what it was.
+The Unity / Unreal packages copy `operations/timeline.json` verbatim and so
+carry the cycles unchanged; the Ventsim seed does not read the timeline.
+
 Example: no shaft in the mine → `SHAFTS = ARTIFACT_ABSENT`. A shaft in the
 bundle but an adapter version without a vertical-airway mapping →
 `SHAFTS = UNSUPPORTED_BY_ADAPTER`. A 1.2-shaped bundle (no

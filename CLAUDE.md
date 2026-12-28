@@ -2181,7 +2181,11 @@ code, the code and the rule win and the map is corrected.
      with the typed UNSUPPORTED_STOPING_DIRECTION failure — never a silent
      fallback to OVERHAND, and "top-down / bottom-up" vocabulary appears
      nowhere in code or UI. The schedule is EXPLICIT PRECEDENCE (rule 82,
-     never a resource solver): PREP → STOPING → MUCKING → BACKFILL → CURE
+     never a resource solver). What follows — one preparation, one fill
+     and one cure PER CUT — is the fill cycle `PER_CUT_V1`: the retained
+     default, expressed by the ABSENCE of `methodParameters.fillCycle`
+     and unchanged by E1; the explicit `PANEL_LIFT_V2` cycle and its own
+     task contract are rule 232. PREP → STOPING → MUCKING → BACKFILL → CURE
      per cut, cuts serial INSIDE a panel (previous CURE → next PREP, lifts
      bottom → top, snake), every PREP after the panel's own production
      access crosscut on the lower level (hence, through the development DAG,
@@ -3450,3 +3454,157 @@ code, the code and the rule win and the map is corrected.
          is a page error in every production-bundle test (a net for the loud
          case of an empty stand-in, not a proof). Browser-wide offline mode is
          not used as the criterion: it would cut the API as well.
+232. Cut & Fill fill cycles: the cut is not the fill cycle (E1 — Park:
+     "채굴 구간과 충전 주기 분리"). A cut is a strike-wise slice of one
+     lift of one panel with one backfill record; under rule 196 every cut
+     is also its own preparation / fill / cure operation, so `cutLengthM`
+     alone decides how often a panel is prepared and how long it waits.
+     E1 keeps that cycle and adds one in which the partition of the
+     geometry no longer decides it. Nothing here changes a cut, a
+     backfill, a panel, a rib pillar, a tonne, a grade proxy, the
+     development schedule, the two block orders, the cure classes or the
+     panel-concurrency bound.
+     (a) TWO CYCLES, ONE DEFAULT, ONE REPRESENTATION EACH. `PER_CUT_V1`
+         (rule 196) is the default of every new and every existing mine
+         and is expressed ONLY by the absence of
+         `mining.methodParameters.fillCycle` — a V1 scenario,
+         `stopes.json`, `timeline.json`, scene, analysis, MineExchange
+         bundle and adapter package carry no fill-cycle key at all
+         (`fillCycle: {mode: "PER_CUT_V1"}` is a 422: there is no second
+         spelling of the default). `PANEL_LIFT_V2` is declared explicitly:
+         `fillCycle {mode: "PANEL_LIFT_V2", preparationDaysPerCycle,
+         maxCycleStrikeM}`, both numbers REQUIRED, finite and positive
+         (`core/models.py::CutFillFillCycle`). An unknown mode, a missing,
+         zero, negative or non-finite number, an extra key, or the block
+         under another method is a 422; nothing is defaulted, clamped or
+         corrected, and no rule selects a cycle automatically. V2 is a
+         RESEARCH scheduling scenario: it never becomes the default, and
+         the plain cure is never removed, without site data.
+     (b) ONE DEFINITION OF A CYCLE. `mining/methods/fill_cycles.py::
+         build_fill_cycle_plan` is a pure function of the persisted
+         production document and the two declared inputs: cuts are grouped
+         by `blockId + panelId + liftIndexInBlock` (never the global lift
+         index, which would merge panels) — one lift of one panel, never
+         several lifts. Per cycle: one production access, one fill class
+         (a cycle with cemented and plain backfills is refused), the same
+         v / w range on every cut, cuts contiguous along strike in the
+         panel's snake order, exactly the panel's mined span (so never
+         into a rib pillar or another panel, never a cut left out), one
+         backfill per cut; a (panel, lift) without a cut is an empty cycle
+         and refused (`FILL_CYCLE_PLAN_INVALID`). Tolerance: the method's
+         existing 1e-6 m. `cycleId = CYCLE:{lower}-{upper}:P{ii}:LF{ll}`
+         names the block, the panel and the lift — never a cut — so it
+         survives a re-partition; `prepTaskId` / `cureTaskId` are
+         `TASK:PREP:{cycleId}` / `TASK:CURE:{cycleId}`. Production
+         generation persists the plan as the optional
+         `stopes.json.fillCyclePlan` (`cutFillModelVersion` stays 2: the
+         block is additive, and a bump would turn every stored V1 artifact
+         LEGACY). A cycle whose actual `max(uMax) − min(uMin)` exceeds
+         `maxCycleStrikeM` (beyond the tolerance) FAILS production with
+         `FILL_CYCLE_STRIKE_LIMIT_EXCEEDED` naming the cycle, the panel,
+         the lift, the actual length, thickness, height, volume and the
+         declared value — never split, never raised, never PER_CUT_V1.
+         `maxCycleStrikeM` is a declared scenario assumption: not an
+         unsupported span, not a stability criterion.
+     (c) THE V2 TASK GRAPH — 3·N + 2·G production tasks for N cuts in G
+         cycles (V1 stays 5·N). PREP ×G (`preparationDaysPerCycle`; the
+         per-cut `schedule.stopePreparationDays` is the V1 value and is
+         NOT added), anchored on the cycle's FIRST cut. STOPING ×N (first
+         after the PREP, then after the previous cut's MUCKING) and
+         MUCKING ×N (after its own STOPING) at the schedule rates.
+         BACKFILL ×N: the first after EVERY MUCKING of the cycle, the rest
+         serially — one fill operation allocated cut by cut, never
+         parallel fill capacity. CURE ×G after the last BACKFILL, anchored
+         on the LAST cut: `sillMatCureDays` for a cemented cycle,
+         `schedule.backfillCureDays` otherwise; the last cycle is filled
+         and cured too. No zero-day placeholder exists for the cuts that
+         carry no PREP / CURE. External precedence of a PREP: the panel's
+         own production access crosscut; the previous cycle's CURE in the
+         same panel (no chain across panels); with
+         `P = maxConcurrentPanels` the last CURE of the panel P places
+         earlier in the start order (the slot is held through the cure);
+         SHALLOW_TO_DEEP — the lower block's top lift waits for the
+         cemented sill-mat cycle of the same panel index in the block
+         above (the V1 set of cut cures collapses to that ONE cure);
+         DEEP_TO_SHALLOW — a block's bottom lift waits for the last CURE
+         of the same panel index in the block below. UNDERHAND keeps
+         `UNSUPPORTED_STOPING_DIRECTION` in generation and schedule. A cut
+         keeps its state machine (ACTIVE at its STOPING start, MINED at
+         its end, VOID when mucked, BACKFILLED when its OWN fill ends);
+         the cycle is RELEASED at `releaseDay = CURE.endDay` — a cut may
+         be BACKFILLED while its cycle is not released.
+     (d) THE CONTRACT IS STATED ONCE AND CHECKED WHERE A SCHEDULE IS MADE,
+         RE-READ, ANALYSED AND EXPORTED. `mining/methods/
+         fill_cycle_contract.py` derives, declaratively from the plan and
+         the artifact (never from the generator's task list), the exact
+         task set, each task's anchor cut, owning cycle, dependency set
+         and basis, and checks a SOLVED list against it including
+         `start = latest predecessor end` and `end = start + duration`.
+         It runs in the timeline builder (`ProductionScheduleSpec.
+         verify_tasks`, mandatory for a schedule with `cycles`; beside the
+         builder's own method-independent `_cycle_ownership_failure`; the
+         aggregate contract is `tasks_per_unit × units + tasks_per_cycle ×
+         cycles`, i.e. unchanged for Longhole, Room & Pillar and V1), in
+         the artifact reader (`_timeline_fill_cycle_check` against the
+         `stopes.json` of the same snapshot → `ARTIFACT_MALFORMED`; a
+         PER_CUT_V1 pair is recognized without parsing and costs nothing),
+         in `analysis/integrity.verify_timeline` (also for the in-memory
+         what-if reschedule, against the scaled rates) and in MineExchange.
+         A dropped access dependency, an early fill or cure, a plain cure
+         on a cemented cycle, a mis-anchored PREP / CURE, a link into
+         another cycle, one task dropped and another duplicated so that
+         3·N + 2·G still adds up, a persisted plan that is not the plan
+         of its cuts, or a fill-cycle input or result present on one side
+         only (`FILL_CYCLE_CONFIG_MISMATCH`, `FILL_CYCLE_RESULT_MISSING`)
+         is a typed refusal — a V2 result is never read as V1 and never
+         dropped to let something succeed.
+     (e) WHERE IT IS CARRIED (V2 only, omitted otherwise). `timeline.json`:
+         `production.fillCycleMode`, `production.fillCycles[] {cycleId,
+         blockId, panelId, liftIndexInBlock, cemented, cutIds, prepTaskId,
+         cureTaskId, releaseDay}`, `metrics.fillCycleCount`; `targetKind`
+         stays CUT and `TimelineTask` gains no field. Analysis:
+         `production.detail.fillCycleMode / fillCycleCount /
+         cementedFillCycleCount`; costs and series are unchanged code
+         (STOPING → mining cost and tonnes, MUCKING → processing cost and
+         revenue, BACKFILL → fill cost and volume, one of each per cut).
+         MineExchange: `mineExchangeVersion` stays 1.3.1 — a bump would
+         change the bytes of every bundle — and a V2 bundle DECLARES the
+         separately versioned `manifest.extensions.cutFillFillCycles`
+         (1.0.0) and carries its additive fields (`parameters.fillCycle`,
+         `production/cut_fill.json#fillCyclePlan`,
+         `operations/timeline.json#fillCycleMode / fillCycles /
+         metrics.fillCycleCount`); no new file, kind, semantic type or
+         omission group. The AnyLogic package writes `data/fill_cycles.csv`
+         for such a bundle; the engine packages copy the timeline bytes.
+     (f) FRONTEND. `MiningMethodCard` offers "Fill per cut (existing)" /
+         "Fill per panel and lift (research)" (ko: 구간별 충전(기존) /
+         패널·리프트별 충전(연구용)); the two V2 numbers are user input
+         only — a first selection leaves both EMPTY (no client default,
+         rule 124) and Apply stays disabled, with the reason shown, until
+         both are finite and positive; the scope and the caveats are shown
+         only under V2, and the per-cut preparation is stated as not used
+         there. Applying is the scenario PUT of rule 40 behind the existing
+         reset-plan dialog. The production card states the cycle, the cycle
+         count, the longest actual cycle against the declared limit and the
+         cure classes from the persisted plan; the 4D card counts released /
+         filled-and-curing / open / not-started cycles on the current day
+         (`timeline/fillCycles.ts` — backend contracts only).
+     (g) WHAT IT DOES NOT SAY. Whether crews and equipment can travel the
+         snake order, egress during filling, the stability of the opened
+         length, fill strength or binder, shared fill-plant, loader or crew
+         capacity (several panels filling at once assume that supply) and
+         the time of drilling, blasting, ventilation and support as
+         separate items (they stay inside the effective stoping rate) are
+         NOT modelled; the 5-day preparation and the 7 / 28-day cures are
+         planning defaults. Neither cycle is ranked or recommended.
+         Measured on the reference mine (3,360 cuts, two panels at once):
+         PER_CUT_V1 ends on day 32,833.14; PANEL_LIFT_V2 (5 days per
+         cycle, declared limit 60 m) has 840 cycles and ends on day
+         14,248.14. The 18,585.00-day difference is preparation (6,300)
+         and cure (7,665 plain + 4,620 cemented) on the critical path;
+         development, stoping, mucking and backfill days are identical,
+         and re-cutting the same panels at 7.5 / 15 / 30 m leaves the V2
+         end day unchanged. The critical-path decomposition and the
+         one-factor experiments are in `docs/findings/e1-cut-fill-cycles.md`
+         (`scripts/e1_compare_cut_fill_cycles.py`, whose recheck reads only
+         task lists and dependencies).

@@ -174,11 +174,17 @@ def _production_detail(payload: ProductionPayload) -> ProductionDetail:
     if metrics is None:
         raise AnalysisSourceInconsistentError("stopes.json is SUCCESS but carries no metrics")
     if isinstance(payload, CutFillPayload):
+        plan = payload.fill_cycle_plan
         return CutFillProductionDetail(
             cut_count=len(payload.cuts),
             lift_count=len(payload.lifts),
             backfill_count=len(payload.backfills),
             total_backfill_volume_m3=math.fsum(b.volume_m3 for b in payload.backfills),
+            # E1 (rule 232): present ONLY under PANEL_LIFT_V2 — the cycle the
+            # schedule, the time series and the cashflow timing were built on
+            fill_cycle_mode=None if plan is None else plan.mode,
+            fill_cycle_count=None if plan is None else plan.cycle_count,
+            cemented_fill_cycle_count=None if plan is None else plan.cemented_cycle_count,
         )
     if isinstance(payload, RoomPillarPayload):
         assert isinstance(metrics, RoomPillarMetrics)
@@ -289,7 +295,15 @@ def _schedule(
         raise AnalysisSourceInconsistentError(
             "timeline.json is SUCCESS but stopes.json is absent or not SUCCESS"
         )
-    per_unit = verify_timeline(inputs.scenario.mining.method, timeline, network, payload)
+    per_unit = verify_timeline(
+        inputs.scenario.mining.method,
+        timeline,
+        network,
+        payload,
+        production_raw=inputs.production.raw if inputs.production is not None else None,
+        timeline_raw=inputs.timeline.raw,
+        schedule=inputs.scenario.schedule,
+    )
     tasks = timeline.tasks
     dev_tasks = [t for t in tasks if t.target_kind == "DEVELOPMENT"]
     stoping_starts = [t.start_day for t in tasks if t.task_type is TaskType.STOPING]
