@@ -242,8 +242,11 @@ checked on the baked demos:
 3. **Analysis** → the canvas disappears, KPI tiles (Planning NPV, Planning
    IRR with its typed reason when not defined, mine life, first production),
    Economics charts, the Sensitivity tornado + what-if form labelled
-   WHAT-IF OVERRIDE — NOT SCENARIO VALUE, the Schedule tab series; "Show 3D
-   context" splits the view.
+   WHAT-IF OVERRIDE — NOT SCENARIO VALUE, the Schedule tab series and its
+   "Production capacity" comparison (the baseline schedule against the same
+   schedule under declared limits on simultaneous preparation, stoping,
+   mucking and backfill — read-only, rule 234); "Show 3D context" splits the
+   view.
 4. **Shafts** (Longhole demo) → the shaft barrel, collar / sump caps and
    station drives render as a mesh; after "Clone to edit" the declaration is
    edited in **Setup › Access** (Ramp only / Ramp + Shaft, "Suggest collar"

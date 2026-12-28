@@ -78,6 +78,13 @@ MODULE_MARKERS: dict[str, tuple[str, ...]] = {
     # line on the small mine (three rows + the one-factor experiments, a
     # not-applicable limit and a failing row: about two minutes)
     "test_e1_compare_cli": ("e2e",),
+    # E2 (rule 234): four real method chains (Longhole, Cut & Fill V1 / V2,
+    # Room & Pillar) under the capacity endpoints
+    "test_capacity_api": ("e2e",),
+    # E2: the capacity comparison script run for real through its command line
+    # on the small mine (four rows × thirteen cases, a reference-held rerun
+    # and a failing row: about a minute)
+    "test_e2_compare_cli": ("e2e",),
     # Hardening H1 §4.5: the guided-workflow shell in a real headless browser
     # over a live backend + Vite dev server (one BASELINE chain: minutes)
     "test_shell_e2e": ("e2e", "slow"),

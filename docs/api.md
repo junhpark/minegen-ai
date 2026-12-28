@@ -34,7 +34,8 @@ meters (`docs/coordinate-system.md`). Schemas live in
                                                      PUT, result import / delete) is 409
                                                      DEMO_READ_ONLY before the route body runs,
                                                      with the read-only POSTs (export/*,
-                                                     analysis/what-if, design/cost/evaluate,
+                                                     analysis/what-if, analysis/capacity,
+                                                     design/cost/evaluate,
                                                      design/shafts/suggest-collar) passing. Demos
                                                      are not listed by GET /scenarios; "Clone to
                                                      edit" is an ordinary POST /scenarios of the
@@ -225,6 +226,19 @@ meters (`docs/coordinate-system.md`). Schemas live in
                                                      what-if outcome under the same contract as
                                                      the grid. A projection: nothing persisted,
                                                      no job, no artifact touched.
+    GET  /api/v1/scenarios/{id}/analysis/capacity    E2 (rule 234): what a capacity limit would be
+                                                     applied to — method, fill-cycle mode, the
+                                                     existing rates, how many preparation /
+                                                     stoping / mucking / backfill tasks the
+                                                     verified baseline runs at once, and the range
+                                                     a limit may take. READ-ONLY (see below)
+    POST /api/v1/scenarios/{id}/analysis/capacity    body {policy: "FIFO_NONPREEMPTIVE_V1",
+                                                     limits: {preparation, stoping, mucking,
+                                                     backfill}} — every field required, strict
+                                                     integers 1 … 1,000,000 (422 otherwise). The
+                                                     baseline schedule compared with the SAME
+                                                     schedule under those limits. A projection:
+                                                     nothing persisted, never a timeline (see below)
     GET  /api/v1/scenarios/{id}/analysis/economics-config
                                                      the user-authored planning-economics
                                                      assumptions (`economics.json` beside
@@ -724,6 +738,65 @@ A `status: "FAILED"` production (for example
 `FILL_CYCLE_STRIKE_LIMIT_EXCEEDED`) is still served with its reason, and a
 mine before generation still answers `STOPES_NOT_GENERATED` /
 `TIMELINE_NOT_GENERATED`.
+
+### Production capacity comparison (E2, rule 234)
+
+`GET` and `POST /api/v1/scenarios/{id}/analysis/capacity` read the SAME bound
+snapshot as `GET …/analysis` (scenario, network, production, timeline,
+economics — one revision; `409 READ_SNAPSHOT_CHANGED` if a file moves while
+it is computed) and write nothing. They are read-only projections for the
+demo guard.
+
+The request has no default and no "unlimited" value:
+
+```json
+{
+  "policy": "FIFO_NONPREEMPTIVE_V1",
+  "limits": { "preparation": 2, "stoping": 2, "mucking": 2, "backfill": 1 }
+}
+```
+
+| input | answer |
+| --- | --- |
+| a limit that is not an integer from 1 to 1,000,000 — a boolean, a string, a fraction (`1.0` included), zero, a negative number, `null` | 422 |
+| a missing limit, an extra key anywhere, a missing or another `policy` | 422 |
+| unknown scenario | 404 `SCENARIO_NOT_FOUND` |
+| the world, the network, the production or the timeline is not generated or is FAILED | 200, `status: "NOT_AVAILABLE"`, `reason: "SOURCE_NOT_AVAILABLE: requires …"` — no figure |
+| a stored source that fails the analysis' verification (rules 197, 233), is not the earliest start of its own dependencies, or whose state transitions do not follow its task boundaries | 409 `ANALYSIS_SOURCE_INCONSISTENT` / `ARTIFACT_MALFORMED` |
+| a result that fails its own independent check | 200, `status: "NOT_AVAILABLE"`, `reason: "CAPACITY_RESULT_INVALID: …"`, with `verification.problems` |
+
+One unit of a group is an independent crew or equipment set that performs one
+task at the task's existing rate. Preparation, stoping, mucking and backfill
+tasks each hold one unit of their own group for their duration; the cure and
+every development task hold nothing. The backfills of one `PANEL_LIFT_V2` fill
+cycle hold one backfill unit from the first to the last, without another cycle
+in between. Tasks are served in `(readyDay, taskId)` order, where `readyDay`
+is the latest CONSTRAINED end of the task's predecessors.
+
+`CapacityPayload` (camelCase), `status: "AVAILABLE"`:
+
+| field | meaning |
+| --- | --- |
+| `label` | always `CAPACITY COMPARISON — NOT THE BASELINE SCHEDULE` |
+| `policy`, `limits`, `sources` | the request as applied; the revisions it was computed from |
+| `method`, `fillCycleMode`, `unitKind`, `rates` | the mine it was applied to (`fillCycleMode` is `PER_CUT_V1` / `PANEL_LIFT_V2` for Cut & Fill, else `null`) |
+| `quantities` | stoped / mucked tonnes and backfill m³ — the same under both schedules |
+| `baseline`, `constrained` | `milestones` (`firstStopingStart`, `firstMuckingEnd`, `lastMuckingEnd`, `lastBackfillEnd`, `lastCureEnd`, `endDay`, `daysAfterLastMucking`), `backlog`, `muckedTonnesPerYear` (total × 365 ÷ the whole schedule's days) and `economics` (the analysis' `EconomicsSummary`, `null` without configured economics) |
+| `delta` | constrained − baseline for every figure above |
+| `groups[]` | per group: `limit`, `applicable`, `taskCount`, `unitRate` + `rateUnit`, `baselineMaxConcurrent`, `constrainedMaxConcurrent`, `constrainedMaxRate`, `busySlotDays`, `slotsUsed`, `waitedTaskCount`, `directWaitDaysTotal`, `directWaitDaysMax`, `longestWaitTaskId`, `occupancy` (busy unit-days ÷ (limit × `occupancyPeriodDays`)) |
+| `backlog` | `maxUnfilledObjects` (objects on `[MUCKING end, BACKFILL end)`), `maxUnfilledVolumeM3` (added at the MUCKING end, drawn down over the BACKFILL), `maxWaitBeforeFillDays`, `residualVolumeM3` (0), `maxUnfilledCycles` (PANEL_LIFT_V2 only) — `null` for a method without backfill |
+| `bindingPath` | the chain that ends the constrained schedule: `targetTaskId`, `taskCount`, `daysByCategory` (sums to `endDay`), `unitLinks` (steps that followed the task holding their unit) |
+| `yearly[]` | stoped / mucked tonnes and backfilled m³ per 365-day year, both schedules, the last partial year flagged |
+| `economics` | `availability`, the configured discount rate and bucket, `quantityCostsIdentical`, `expectedFixedCostDelta` (added days × the fixed cost per day) |
+| `verification` | `holds`, the checks made, the problems found |
+| `notApplicable` | why a figure is `null` (e.g. Room & Pillar schedules no BACKFILL) |
+| `notModelled` | what the comparison leaves out, shown with every result |
+
+The response carries no task list, no state transition and no release day; it
+is not a schedule artifact and no other endpoint returns it. `GET
+…/design/timeline`, the scene, the analysis, the time series, the what-if and
+both exports are the baseline's, before and after. Limits at or above
+`baselineMaxConcurrent` return the baseline unchanged.
 
 ## Reading a persisted artifact (AC-01F)
 

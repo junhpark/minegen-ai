@@ -3677,3 +3677,137 @@ code, the code and the rule win and the map is corrected.
          file; 1 = FAILED; 3 = NOT_APPLICABLE (nothing failed, the comparison
          was not made — never a pass). `run.json` records the verdict, the
          exit code and every reason.
+234. Production capacity comparison (E2): a READ-ONLY comparison of the
+     verified baseline schedule with the SAME schedule under declared
+     per-operation concurrency limits. The first question it answers: with
+     the same orebody and the same rates, when only so many preparation,
+     stoping, mucking and backfill tasks may run at once, how do the last
+     mucking day and the schedule end move per method — and where does
+     unfinished work pile up?
+     (a) THE BASELINE AND ITS CONTRACTS ARE UNTOUCHED. Rule 82's
+         `solve_earliest_start` and rule 232's task contract stay exactly as
+         they are (a `==` is never relaxed to `>=`): the baseline is the
+         precedence-only earliest-start schedule, and the intended waits of
+         E2 live in a SEPARATE result. The comparison writes no file —
+         `timeline.json`, `stopes.json`, `scenario.json`, `economics.json`,
+         the network, the orebody, a demo — and is never a `TimelinePayload`:
+         `analysis/capacity/models.CapacityPayload` carries a summary only
+         (no task list, no state transition, no release day), is cached under
+         no key another view reads and never reaches the 4D view,
+         MineExchange or the AnyLogic package (rules 197, 221: the analysis
+         and its time series keep reading the baseline). Only
+         `services/analysis_service.py` and `api/analysis.py` import the
+         package; its calculation imports no FastAPI, no file I/O and no
+         world / geometry / layout code.
+     (b) ONE POLICY, `FIFO_NONPREEMPTIVE_V1` (`analysis/capacity/queue.py`).
+         Four independent operation groups over the whole schedule:
+         STOPE_PREPARATION → preparation, STOPING → stoping, MUCKING →
+         mucking, BACKFILL → backfill; CURE_BACKFILL and every development
+         task hold nothing (development windows never move); a production
+         task type without a registered rule is refused. `readyDay = max(the
+         CONSTRAINED end of every predecessor, default 0)` — a task enters
+         the queue only when all its predecessors are solved, never by a
+         one-off sort of baseline starts; the queue is `(readyDay, taskId)`
+         ascending with ids compared as raw strings; the unit is the
+         smallest `(availableDay, unitIndex)` of the group (every unit is
+         available on day 0; units are created only when used, so nothing is
+         allocated in proportion to a limit); `startDay = max(readyDay,
+         availableDay)`, `endDay = startDay + durationDays`; windows are
+         half-open and an end is processed before a start; nothing is
+         interrupted, split, pre-empted or rounded. The BACKFILLs of one
+         PANEL_LIFT_V2 fill cycle (rule 232) hold ONE unit continuously: the
+         cycle queues under its first BACKFILL, waits for the predecessors of
+         all its members, runs them back to back in the plan's cut order and
+         returns the unit when the LAST fill ends — never at the end of the
+         cure. Original durations, dependencies, identifiers, quantities and
+         the method's own gates (rules 193, 196: panel slots, vertical gates,
+         both Longhole accesses, the Room & Pillar serial order) are kept as
+         they are. One unit is an independent crew or equipment set that
+         performs one task at the task's existing rate — not a machine count;
+         two units assume twice the supply. A FIFO queue is NOT monotone in
+         its limits (more units can end a schedule later): no result is
+         presented as an optimum or a recommendation. The payload and the UI
+         say operation group, unit and limit — the vocabulary rule 198 forbids
+         (resource, reserve, …) appears in neither.
+     (c) WHAT IS APPLIED TO WHAT. The sources go through the analysis' own
+         verification (rules 197, 233) and two more checks before a limit is
+         applied: the stored tasks are the earliest start of their own
+         dependencies (`verify.baseline_problem`), and every persisted state
+         transition and release day follows from a task boundary under ONE
+         binding (`detail.STATE_BOUNDARY`) — state boundaries and
+         `releaseDay = CURE.endDay` of a constrained result are RE-DERIVED
+         from its windows, never copied from the baseline. A source that
+         fails is the analysis' 409; a missing source is `NOT_AVAILABLE`
+         with its reason; a PANEL_LIFT_V2 key that is missing or conflicting
+         is never read as PER_CUT_V1.
+     (d) THE REQUEST. `POST /api/v1/scenarios/{id}/analysis/capacity`
+         `{policy: "FIFO_NONPREEMPTIVE_V1", limits: {preparation, stoping,
+         mucking, backfill}}` — every field required, every limit a strict
+         integer from 1 to 1,000,000 (`CAPACITY_LIMIT_MAX`, the SAME range
+         the UI states; a boolean, a string, a fraction, zero, a negative
+         number, a missing or extra key, null and another policy are 422).
+         There is no default and no "unlimited" value: the baseline side of
+         the response IS the schedule without a limit, and limits at or
+         above the baseline's own concurrency return it unchanged. Room &
+         Pillar schedules no BACKFILL: the backfill limit is still required
+         and is reported as applying to nothing. `GET` on the same path
+         describes what a limit would be applied to (method, fill-cycle
+         mode, existing rates, baseline concurrency, the limit range). Both
+         use `AnalysisService._bound_inputs` / `_verify_unmoved` (one bound
+         snapshot; a file that moves while it is computed is
+         `READ_SNAPSHOT_CHANGED`). The POST is a read-only projection for
+         the demo guard, like the what-if.
+     (e) THE RESPONSE: `baseline`, `constrained` and `delta` (always
+         constrained − baseline) — the first STOPING start, the first / last
+         MUCKING end, the last BACKFILL and CURE end, the schedule end and
+         the days after the last mucking (`null` with a reason where the
+         method has no such task); per group the limit, the baseline and the
+         constrained concurrency, the highest summed rate, busy unit-days,
+         tasks that waited, direct waiting days (sum and longest — a sum
+         over tasks that wait in parallel, never the delay) and the
+         occupancy = busy unit-days ÷ (limit × days from the first
+         production preparation to the constrained end), which is the share
+         of the declared limit in use and never a machine utilization; the
+         binding path through original dependencies and unit predecessors
+         (ties prefer the original dependency, then the id) whose durations
+         add up to the end day; the unfilled backlog — objects on `[MUCKING
+         end, BACKFILL end)`, m³ added at the MUCKING end and drawn down over
+         the BACKFILL, unfinished fill cycles under PANEL_LIFT_V2 — a
+         PLANNED estimate with no threshold that stops mining; the
+         quantities per 365-day year (the discounting year stays 365.25
+         days, rule 201) and mucked tonnes per year over the whole schedule.
+         Totals never move. ECONOMICS (rules 201, 202): the existing ledger
+         (`analysis/builder.economics_ledger`) prices the same verified
+         tasks and quantities at the two sets of days through a narrow
+         `windows` argument — quantity-driven costs, development, capital
+         and revenue are identical, the fixed-cost difference is the added
+         days × the daily rate, the undiscounted net difference is its
+         negative, and the NPV is rebuilt from the buckets; no cost of added
+         crews or equipment is modelled and an NPV difference is the effect
+         of the changed days only. Without configured economics the schedule
+         is compared and every amount is `null`.
+     (f) IT CHECKS ITSELF, AND IS CHECKED. Every result passes
+         `analysis/capacity/verify.verify_assignment` (coverage, durations,
+         predecessors, nothing earlier than the baseline, development
+         unmoved, every window from its dependencies and its unit
+         predecessor, block continuity, no overlap on a unit, an event sweep
+         against every limit) and the Cut & Fill panel bound before it is
+         returned; a result that fails is `NOT_AVAILABLE`
+         (`CAPACITY_RESULT_INVALID`), never shown. `scripts/
+         e2_compare_capacity.py` reproduces L / C1 / C2 / R on the reference
+         orebody with its OWN recheck — stored documents and result rows
+         only, including a second, time-event implementation of the policy
+         and the reference table of the directive — and exits 0 only when
+         every case of every requested row holds (1 FAILED, 2 usage); the
+         reference figures are test data and never a default of the product.
+     (g) FRONTEND (rule 17). Analysis → Schedule → "Production capacity" /
+         ‘생산능력 비교’: the method, the rates and the baseline concurrency
+         are shown before anything is run; the four inputs start EMPTY and
+         the one way to fill them without typing is the explicit example; a
+         value that is not a limit is explained beside its input and nothing
+         invalid is sent; a second run is blocked while one is computed; an
+         answer is shown only for the mine, the schedule and the economics
+         it was computed for (a late answer is dropped) and is marked stale
+         as soon as an input differs from what it was computed with. The
+         comparison lives in one in-memory store, is never persisted and
+         performs no engineering calculation.

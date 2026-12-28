@@ -1,0 +1,950 @@
+{
+  "baseline": {
+    "status": "AVAILABLE",
+    "reason": null,
+    "label": "BASELINE SCHEDULE — PRECEDENCE ONLY, NO LIMIT APPLIED",
+    "policies": ["FIFO_NONPREEMPTIVE_V1"],
+    "limitMin": 1,
+    "limitMax": 1000000,
+    "sources": {
+      "scenarioRevision": "scenario-rev",
+      "networkRevision": "net-rev",
+      "productionRevision": "prod-rev",
+      "timelineRevision": "tl-rev",
+      "economicsRevision": "eco-rev"
+    },
+    "method": "LONGHOLE_OPEN_STOPING",
+    "fillCycleMode": null,
+    "unitKind": "STOPE",
+    "rates": {
+      "preparationDays": 5.0,
+      "preparationBasis": "PER_UNIT",
+      "stopingTonnesPerDay": 1000.0,
+      "muckingTonnesPerDay": 1500.0,
+      "backfillM3PerDay": 500.0,
+      "maxConcurrentPanels": null
+    },
+    "taskCount": 15,
+    "productionTaskCount": 10,
+    "quantities": {
+      "stopedTonnes": 4000.0,
+      "muckedTonnes": 4000.0,
+      "backfillM3": 1600.0
+    },
+    "milestones": {
+      "firstStopingStart": 50.0,
+      "firstMuckingEnd": 70.0,
+      "lastMuckingEnd": 75.0,
+      "lastBackfillEnd": 85.0,
+      "lastCureEnd": 95.0,
+      "endDay": 95.0,
+      "daysAfterLastMucking": 20.0
+    },
+    "backlog": {
+      "objectCount": 2,
+      "maxUnfilledObjects": 1,
+      "maxUnfilledObjectsDay": 70.0,
+      "maxWaitBeforeFillDays": 0.0,
+      "maxWaitBeforeFillObjectId": "STOPE:A",
+      "maxUnfilledVolumeM3": 1200.0,
+      "maxUnfilledVolumeDay": 75.0,
+      "totalVolumeM3": 1600.0,
+      "residualVolumeM3": 0.0,
+      "maxUnfilledCycles": null,
+      "maxUnfilledCyclesDay": null
+    },
+    "muckedTonnesPerYear": 15368.421052631578,
+    "groups": [
+      {
+        "group": "preparation",
+        "applicable": true,
+        "taskCount": 2,
+        "unitRate": null,
+        "rateUnit": null,
+        "baselineMaxConcurrent": 2
+      },
+      {
+        "group": "stoping",
+        "applicable": true,
+        "taskCount": 2,
+        "unitRate": 1000.0,
+        "rateUnit": "t/day",
+        "baselineMaxConcurrent": 2
+      },
+      {
+        "group": "mucking",
+        "applicable": true,
+        "taskCount": 2,
+        "unitRate": 1500.0,
+        "rateUnit": "t/day",
+        "baselineMaxConcurrent": 2
+      },
+      {
+        "group": "backfill",
+        "applicable": true,
+        "taskCount": 2,
+        "unitRate": 500.0,
+        "rateUnit": "m3/day",
+        "baselineMaxConcurrent": 1
+      }
+    ],
+    "notApplicable": {
+      "backlog.maxUnfilledCycles": "fill cycles exist under PANEL_LIFT_V2 only"
+    },
+    "notModelled": [
+      "Equipment routes, travel, shifts, breakdowns and availability.",
+      "Equipment shared or switched between operations: the four limits are independent.",
+      "A fill plant's flow split between places, or several units sharing one rate.",
+      "A threshold that stops mining when unfilled volume grows; the number of open places, spatial interference and stability are not limits here.",
+      "The cost of added crews, rented or new equipment: an NPV difference is the effect of the changed days only, never an investment recommendation."
+    ]
+  },
+  "binding": {
+    "status": "AVAILABLE",
+    "reason": null,
+    "label": "CAPACITY COMPARISON — NOT THE BASELINE SCHEDULE",
+    "policy": "FIFO_NONPREEMPTIVE_V1",
+    "limits": {
+      "preparation": 1,
+      "stoping": 1,
+      "mucking": 1,
+      "backfill": 1
+    },
+    "sources": {
+      "scenarioRevision": "scenario-rev",
+      "networkRevision": "net-rev",
+      "productionRevision": "prod-rev",
+      "timelineRevision": "tl-rev",
+      "economicsRevision": "eco-rev"
+    },
+    "method": "LONGHOLE_OPEN_STOPING",
+    "fillCycleMode": null,
+    "unitKind": "STOPE",
+    "rates": {
+      "preparationDays": 5.0,
+      "preparationBasis": "PER_UNIT",
+      "stopingTonnesPerDay": 1000.0,
+      "muckingTonnesPerDay": 1500.0,
+      "backfillM3PerDay": 500.0,
+      "maxConcurrentPanels": null
+    },
+    "taskCount": 15,
+    "productionTaskCount": 10,
+    "quantities": {
+      "stopedTonnes": 4000.0,
+      "muckedTonnes": 4000.0,
+      "backfillM3": 1600.0
+    },
+    "baseline": {
+      "milestones": {
+        "firstStopingStart": 50.0,
+        "firstMuckingEnd": 70.0,
+        "lastMuckingEnd": 75.0,
+        "lastBackfillEnd": 85.0,
+        "lastCureEnd": 95.0,
+        "endDay": 95.0,
+        "daysAfterLastMucking": 20.0
+      },
+      "backlog": {
+        "objectCount": 2,
+        "maxUnfilledObjects": 1,
+        "maxUnfilledObjectsDay": 70.0,
+        "maxWaitBeforeFillDays": 0.0,
+        "maxWaitBeforeFillObjectId": "STOPE:A",
+        "maxUnfilledVolumeM3": 1200.0,
+        "maxUnfilledVolumeDay": 75.0,
+        "totalVolumeM3": 1600.0,
+        "residualVolumeM3": 0.0,
+        "maxUnfilledCycles": null,
+        "maxUnfilledCyclesDay": null
+      },
+      "muckedTonnesPerYear": 15368.421052631578,
+      "economics": {
+        "developmentCost": 2030.0,
+        "productionMiningCost": 8000.0,
+        "processingCost": 4000.0,
+        "backfillCost": 0.0,
+        "fixedOperatingCost": 950.0,
+        "initialCapitalCost": 500.0,
+        "totalCost": 15480.0,
+        "totalRevenue": 20000.0,
+        "undiscountedNetCashflow": 4520.0,
+        "npv": 4342.690238687484
+      }
+    },
+    "constrained": {
+      "milestones": {
+        "firstStopingStart": 50.0,
+        "firstMuckingEnd": 70.0,
+        "lastMuckingEnd": 85.0,
+        "lastBackfillEnd": 95.0,
+        "lastCureEnd": 105.0,
+        "endDay": 105.0,
+        "daysAfterLastMucking": 20.0
+      },
+      "backlog": {
+        "objectCount": 2,
+        "maxUnfilledObjects": 1,
+        "maxUnfilledObjectsDay": 70.0,
+        "maxWaitBeforeFillDays": 0.0,
+        "maxWaitBeforeFillObjectId": "STOPE:A",
+        "maxUnfilledVolumeM3": 1200.0,
+        "maxUnfilledVolumeDay": 85.0,
+        "totalVolumeM3": 1600.0,
+        "residualVolumeM3": 0.0,
+        "maxUnfilledCycles": null,
+        "maxUnfilledCyclesDay": null
+      },
+      "muckedTonnesPerYear": 13904.761904761905,
+      "economics": {
+        "developmentCost": 2030.0,
+        "productionMiningCost": 8000.0,
+        "processingCost": 4000.0,
+        "backfillCost": 0.0,
+        "fixedOperatingCost": 1050.0,
+        "initialCapitalCost": 500.0,
+        "totalCost": 15580.0,
+        "totalRevenue": 20000.0,
+        "undiscountedNetCashflow": 4420.0,
+        "npv": 4276.220004435834
+      }
+    },
+    "delta": {
+      "firstStopingStart": 0.0,
+      "firstMuckingEnd": 0.0,
+      "lastMuckingEnd": 10.0,
+      "lastBackfillEnd": 10.0,
+      "lastCureEnd": 10.0,
+      "endDay": 10.0,
+      "daysAfterLastMucking": 0.0,
+      "maxUnfilledObjects": 0,
+      "maxUnfilledVolumeM3": 0.0,
+      "muckedTonnesPerYear": -1463.6591478696737,
+      "fixedOperatingCost": 100.0,
+      "undiscountedNetCashflow": -100.0,
+      "npv": -66.47023425165025
+    },
+    "groups": [
+      {
+        "group": "preparation",
+        "limit": 1,
+        "applicable": true,
+        "taskCount": 2,
+        "unitRate": null,
+        "rateUnit": null,
+        "baselineMaxConcurrent": 2,
+        "constrainedMaxConcurrent": 1,
+        "constrainedMaxRate": null,
+        "busySlotDays": 10.0,
+        "slotsUsed": 1,
+        "waitedTaskCount": 1,
+        "directWaitDaysTotal": 5.0,
+        "directWaitDaysMax": 5.0,
+        "longestWaitTaskId": "TASK:PREP:STOPE:B",
+        "occupancy": 0.16666666666666666,
+        "occupancyPeriodDays": 60.0
+      },
+      {
+        "group": "stoping",
+        "limit": 1,
+        "applicable": true,
+        "taskCount": 2,
+        "unitRate": 1000.0,
+        "rateUnit": "t/day",
+        "baselineMaxConcurrent": 2,
+        "constrainedMaxConcurrent": 1,
+        "constrainedMaxRate": 1.0,
+        "busySlotDays": 25.0,
+        "slotsUsed": 1,
+        "waitedTaskCount": 1,
+        "directWaitDaysTotal": 5.0,
+        "directWaitDaysMax": 5.0,
+        "longestWaitTaskId": "TASK:STOPING:STOPE:B",
+        "occupancy": 0.4166666666666667,
+        "occupancyPeriodDays": 60.0
+      },
+      {
+        "group": "mucking",
+        "limit": 1,
+        "applicable": true,
+        "taskCount": 2,
+        "unitRate": 1500.0,
+        "rateUnit": "t/day",
+        "baselineMaxConcurrent": 2,
+        "constrainedMaxConcurrent": 1,
+        "constrainedMaxRate": 1.0,
+        "busySlotDays": 20.0,
+        "slotsUsed": 1,
+        "waitedTaskCount": 0,
+        "directWaitDaysTotal": 0.0,
+        "directWaitDaysMax": 0.0,
+        "longestWaitTaskId": null,
+        "occupancy": 0.3333333333333333,
+        "occupancyPeriodDays": 60.0
+      },
+      {
+        "group": "backfill",
+        "limit": 1,
+        "applicable": true,
+        "taskCount": 2,
+        "unitRate": 500.0,
+        "rateUnit": "m3/day",
+        "baselineMaxConcurrent": 1,
+        "constrainedMaxConcurrent": 1,
+        "constrainedMaxRate": 1.0,
+        "busySlotDays": 15.0,
+        "slotsUsed": 1,
+        "waitedTaskCount": 0,
+        "directWaitDaysTotal": 0.0,
+        "directWaitDaysMax": 0.0,
+        "longestWaitTaskId": null,
+        "occupancy": 0.25,
+        "occupancyPeriodDays": 60.0
+      }
+    ],
+    "bindingPath": {
+      "targetTaskId": "TASK:CURE:STOPE:B",
+      "endDay": 105.0,
+      "taskCount": 10,
+      "daysByCategory": {
+        "development": 45.0,
+        "preparation": 5.0,
+        "stoping": 25.0,
+        "mucking": 10.0,
+        "backfill": 10.0,
+        "cure": 10.0
+      },
+      "unitLinks": {
+        "preparation": 0,
+        "stoping": 1,
+        "mucking": 0,
+        "backfill": 0
+      },
+      "reconciles": true
+    },
+    "yearly": [
+      {
+        "year": 1,
+        "startDay": 0.0,
+        "baseline": {
+          "stopedTonnes": 4000.0,
+          "muckedTonnes": 4000.0,
+          "backfilledM3": 1600.0
+        },
+        "baselinePartial": true,
+        "constrained": {
+          "stopedTonnes": 4000.0,
+          "muckedTonnes": 4000.0,
+          "backfilledM3": 1600.0
+        },
+        "constrainedPartial": true
+      }
+    ],
+    "economics": {
+      "availability": "AVAILABLE",
+      "reason": null,
+      "currencyCode": "USD",
+      "annualDiscountRate": 0.1,
+      "cashflowBucketDays": 30.0,
+      "fixedOperatingCostPerDay": 10.0,
+      "quantityCostsIdentical": true,
+      "expectedFixedCostDelta": 100.0
+    },
+    "verification": {
+      "holds": true,
+      "checks": [
+        "the baseline is the earliest start of its own dependencies",
+        "the baseline's state boundaries follow from its task boundaries",
+        "every task is assigned once, with its own duration",
+        "no task starts before a predecessor ends or earlier than in the baseline",
+        "no development task moved",
+        "every window follows from its predecessors and its slot predecessor",
+        "no slot holds two tasks at once and no group exceeds its limit",
+        "a fill cycle's backfills hold one slot continuously"
+      ],
+      "problems": []
+    },
+    "notApplicable": {
+      "backlog.maxUnfilledCycles": "fill cycles exist under PANEL_LIFT_V2 only"
+    },
+    "notModelled": [
+      "Equipment routes, travel, shifts, breakdowns and availability.",
+      "Equipment shared or switched between operations: the four limits are independent.",
+      "A fill plant's flow split between places, or several units sharing one rate.",
+      "A threshold that stops mining when unfilled volume grows; the number of open places, spatial interference and stability are not limits here.",
+      "The cost of added crews, rented or new equipment: an NPV difference is the effect of the changed days only, never an investment recommendation."
+    ]
+  },
+  "example": {
+    "status": "AVAILABLE",
+    "reason": null,
+    "label": "CAPACITY COMPARISON — NOT THE BASELINE SCHEDULE",
+    "policy": "FIFO_NONPREEMPTIVE_V1",
+    "limits": {
+      "preparation": 2,
+      "stoping": 2,
+      "mucking": 2,
+      "backfill": 1
+    },
+    "sources": {
+      "scenarioRevision": "scenario-rev",
+      "networkRevision": "net-rev",
+      "productionRevision": "prod-rev",
+      "timelineRevision": "tl-rev",
+      "economicsRevision": "eco-rev"
+    },
+    "method": "LONGHOLE_OPEN_STOPING",
+    "fillCycleMode": null,
+    "unitKind": "STOPE",
+    "rates": {
+      "preparationDays": 5.0,
+      "preparationBasis": "PER_UNIT",
+      "stopingTonnesPerDay": 1000.0,
+      "muckingTonnesPerDay": 1500.0,
+      "backfillM3PerDay": 500.0,
+      "maxConcurrentPanels": null
+    },
+    "taskCount": 15,
+    "productionTaskCount": 10,
+    "quantities": {
+      "stopedTonnes": 4000.0,
+      "muckedTonnes": 4000.0,
+      "backfillM3": 1600.0
+    },
+    "baseline": {
+      "milestones": {
+        "firstStopingStart": 50.0,
+        "firstMuckingEnd": 70.0,
+        "lastMuckingEnd": 75.0,
+        "lastBackfillEnd": 85.0,
+        "lastCureEnd": 95.0,
+        "endDay": 95.0,
+        "daysAfterLastMucking": 20.0
+      },
+      "backlog": {
+        "objectCount": 2,
+        "maxUnfilledObjects": 1,
+        "maxUnfilledObjectsDay": 70.0,
+        "maxWaitBeforeFillDays": 0.0,
+        "maxWaitBeforeFillObjectId": "STOPE:A",
+        "maxUnfilledVolumeM3": 1200.0,
+        "maxUnfilledVolumeDay": 75.0,
+        "totalVolumeM3": 1600.0,
+        "residualVolumeM3": 0.0,
+        "maxUnfilledCycles": null,
+        "maxUnfilledCyclesDay": null
+      },
+      "muckedTonnesPerYear": 15368.421052631578,
+      "economics": {
+        "developmentCost": 2030.0,
+        "productionMiningCost": 8000.0,
+        "processingCost": 4000.0,
+        "backfillCost": 0.0,
+        "fixedOperatingCost": 950.0,
+        "initialCapitalCost": 500.0,
+        "totalCost": 15480.0,
+        "totalRevenue": 20000.0,
+        "undiscountedNetCashflow": 4520.0,
+        "npv": 4342.690238687484
+      }
+    },
+    "constrained": {
+      "milestones": {
+        "firstStopingStart": 50.0,
+        "firstMuckingEnd": 70.0,
+        "lastMuckingEnd": 75.0,
+        "lastBackfillEnd": 85.0,
+        "lastCureEnd": 95.0,
+        "endDay": 95.0,
+        "daysAfterLastMucking": 20.0
+      },
+      "backlog": {
+        "objectCount": 2,
+        "maxUnfilledObjects": 1,
+        "maxUnfilledObjectsDay": 70.0,
+        "maxWaitBeforeFillDays": 0.0,
+        "maxWaitBeforeFillObjectId": "STOPE:A",
+        "maxUnfilledVolumeM3": 1200.0,
+        "maxUnfilledVolumeDay": 75.0,
+        "totalVolumeM3": 1600.0,
+        "residualVolumeM3": 0.0,
+        "maxUnfilledCycles": null,
+        "maxUnfilledCyclesDay": null
+      },
+      "muckedTonnesPerYear": 15368.421052631578,
+      "economics": {
+        "developmentCost": 2030.0,
+        "productionMiningCost": 8000.0,
+        "processingCost": 4000.0,
+        "backfillCost": 0.0,
+        "fixedOperatingCost": 950.0,
+        "initialCapitalCost": 500.0,
+        "totalCost": 15480.0,
+        "totalRevenue": 20000.0,
+        "undiscountedNetCashflow": 4520.0,
+        "npv": 4342.690238687484
+      }
+    },
+    "delta": {
+      "firstStopingStart": 0.0,
+      "firstMuckingEnd": 0.0,
+      "lastMuckingEnd": 0.0,
+      "lastBackfillEnd": 0.0,
+      "lastCureEnd": 0.0,
+      "endDay": 0.0,
+      "daysAfterLastMucking": 0.0,
+      "maxUnfilledObjects": 0,
+      "maxUnfilledVolumeM3": 0.0,
+      "muckedTonnesPerYear": 0.0,
+      "fixedOperatingCost": 0.0,
+      "undiscountedNetCashflow": 0.0,
+      "npv": 0.0
+    },
+    "groups": [
+      {
+        "group": "preparation",
+        "limit": 2,
+        "applicable": true,
+        "taskCount": 2,
+        "unitRate": null,
+        "rateUnit": null,
+        "baselineMaxConcurrent": 2,
+        "constrainedMaxConcurrent": 2,
+        "constrainedMaxRate": null,
+        "busySlotDays": 10.0,
+        "slotsUsed": 2,
+        "waitedTaskCount": 0,
+        "directWaitDaysTotal": 0.0,
+        "directWaitDaysMax": 0.0,
+        "longestWaitTaskId": null,
+        "occupancy": 0.1,
+        "occupancyPeriodDays": 50.0
+      },
+      {
+        "group": "stoping",
+        "limit": 2,
+        "applicable": true,
+        "taskCount": 2,
+        "unitRate": 1000.0,
+        "rateUnit": "t/day",
+        "baselineMaxConcurrent": 2,
+        "constrainedMaxConcurrent": 2,
+        "constrainedMaxRate": 2.0,
+        "busySlotDays": 25.0,
+        "slotsUsed": 2,
+        "waitedTaskCount": 0,
+        "directWaitDaysTotal": 0.0,
+        "directWaitDaysMax": 0.0,
+        "longestWaitTaskId": null,
+        "occupancy": 0.25,
+        "occupancyPeriodDays": 50.0
+      },
+      {
+        "group": "mucking",
+        "limit": 2,
+        "applicable": true,
+        "taskCount": 2,
+        "unitRate": 1500.0,
+        "rateUnit": "t/day",
+        "baselineMaxConcurrent": 2,
+        "constrainedMaxConcurrent": 2,
+        "constrainedMaxRate": 2.0,
+        "busySlotDays": 20.0,
+        "slotsUsed": 2,
+        "waitedTaskCount": 0,
+        "directWaitDaysTotal": 0.0,
+        "directWaitDaysMax": 0.0,
+        "longestWaitTaskId": null,
+        "occupancy": 0.2,
+        "occupancyPeriodDays": 50.0
+      },
+      {
+        "group": "backfill",
+        "limit": 1,
+        "applicable": true,
+        "taskCount": 2,
+        "unitRate": 500.0,
+        "rateUnit": "m3/day",
+        "baselineMaxConcurrent": 1,
+        "constrainedMaxConcurrent": 1,
+        "constrainedMaxRate": 1.0,
+        "busySlotDays": 15.0,
+        "slotsUsed": 1,
+        "waitedTaskCount": 0,
+        "directWaitDaysTotal": 0.0,
+        "directWaitDaysMax": 0.0,
+        "longestWaitTaskId": null,
+        "occupancy": 0.3,
+        "occupancyPeriodDays": 50.0
+      }
+    ],
+    "bindingPath": {
+      "targetTaskId": "TASK:CURE:STOPE:B",
+      "endDay": 95.0,
+      "taskCount": 9,
+      "daysByCategory": {
+        "development": 45.0,
+        "preparation": 5.0,
+        "stoping": 15.0,
+        "mucking": 10.0,
+        "backfill": 10.0,
+        "cure": 10.0
+      },
+      "unitLinks": {
+        "preparation": 0,
+        "stoping": 0,
+        "mucking": 0,
+        "backfill": 0
+      },
+      "reconciles": true
+    },
+    "yearly": [
+      {
+        "year": 1,
+        "startDay": 0.0,
+        "baseline": {
+          "stopedTonnes": 4000.0,
+          "muckedTonnes": 4000.0,
+          "backfilledM3": 1600.0
+        },
+        "baselinePartial": true,
+        "constrained": {
+          "stopedTonnes": 4000.0,
+          "muckedTonnes": 4000.0,
+          "backfilledM3": 1600.0
+        },
+        "constrainedPartial": true
+      }
+    ],
+    "economics": {
+      "availability": "AVAILABLE",
+      "reason": null,
+      "currencyCode": "USD",
+      "annualDiscountRate": 0.1,
+      "cashflowBucketDays": 30.0,
+      "fixedOperatingCostPerDay": 10.0,
+      "quantityCostsIdentical": true,
+      "expectedFixedCostDelta": 0.0
+    },
+    "verification": {
+      "holds": true,
+      "checks": [
+        "the baseline is the earliest start of its own dependencies",
+        "the baseline's state boundaries follow from its task boundaries",
+        "every task is assigned once, with its own duration",
+        "no task starts before a predecessor ends or earlier than in the baseline",
+        "no development task moved",
+        "every window follows from its predecessors and its slot predecessor",
+        "no slot holds two tasks at once and no group exceeds its limit",
+        "a fill cycle's backfills hold one slot continuously"
+      ],
+      "problems": []
+    },
+    "notApplicable": {
+      "backlog.maxUnfilledCycles": "fill cycles exist under PANEL_LIFT_V2 only"
+    },
+    "notModelled": [
+      "Equipment routes, travel, shifts, breakdowns and availability.",
+      "Equipment shared or switched between operations: the four limits are independent.",
+      "A fill plant's flow split between places, or several units sharing one rate.",
+      "A threshold that stops mining when unfilled volume grows; the number of open places, spatial interference and stability are not limits here.",
+      "The cost of added crews, rented or new equipment: an NPV difference is the effect of the changed days only, never an investment recommendation."
+    ]
+  },
+  "withoutEconomics": {
+    "status": "AVAILABLE",
+    "reason": null,
+    "label": "CAPACITY COMPARISON — NOT THE BASELINE SCHEDULE",
+    "policy": "FIFO_NONPREEMPTIVE_V1",
+    "limits": {
+      "preparation": 1,
+      "stoping": 1,
+      "mucking": 1,
+      "backfill": 1
+    },
+    "sources": {
+      "scenarioRevision": "scenario-rev",
+      "networkRevision": "net-rev",
+      "productionRevision": "prod-rev",
+      "timelineRevision": "tl-rev",
+      "economicsRevision": null
+    },
+    "method": "LONGHOLE_OPEN_STOPING",
+    "fillCycleMode": null,
+    "unitKind": "STOPE",
+    "rates": {
+      "preparationDays": 5.0,
+      "preparationBasis": "PER_UNIT",
+      "stopingTonnesPerDay": 1000.0,
+      "muckingTonnesPerDay": 1500.0,
+      "backfillM3PerDay": 500.0,
+      "maxConcurrentPanels": null
+    },
+    "taskCount": 15,
+    "productionTaskCount": 10,
+    "quantities": {
+      "stopedTonnes": 4000.0,
+      "muckedTonnes": 4000.0,
+      "backfillM3": 1600.0
+    },
+    "baseline": {
+      "milestones": {
+        "firstStopingStart": 50.0,
+        "firstMuckingEnd": 70.0,
+        "lastMuckingEnd": 75.0,
+        "lastBackfillEnd": 85.0,
+        "lastCureEnd": 95.0,
+        "endDay": 95.0,
+        "daysAfterLastMucking": 20.0
+      },
+      "backlog": {
+        "objectCount": 2,
+        "maxUnfilledObjects": 1,
+        "maxUnfilledObjectsDay": 70.0,
+        "maxWaitBeforeFillDays": 0.0,
+        "maxWaitBeforeFillObjectId": "STOPE:A",
+        "maxUnfilledVolumeM3": 1200.0,
+        "maxUnfilledVolumeDay": 75.0,
+        "totalVolumeM3": 1600.0,
+        "residualVolumeM3": 0.0,
+        "maxUnfilledCycles": null,
+        "maxUnfilledCyclesDay": null
+      },
+      "muckedTonnesPerYear": 15368.421052631578,
+      "economics": null
+    },
+    "constrained": {
+      "milestones": {
+        "firstStopingStart": 50.0,
+        "firstMuckingEnd": 70.0,
+        "lastMuckingEnd": 85.0,
+        "lastBackfillEnd": 95.0,
+        "lastCureEnd": 105.0,
+        "endDay": 105.0,
+        "daysAfterLastMucking": 20.0
+      },
+      "backlog": {
+        "objectCount": 2,
+        "maxUnfilledObjects": 1,
+        "maxUnfilledObjectsDay": 70.0,
+        "maxWaitBeforeFillDays": 0.0,
+        "maxWaitBeforeFillObjectId": "STOPE:A",
+        "maxUnfilledVolumeM3": 1200.0,
+        "maxUnfilledVolumeDay": 85.0,
+        "totalVolumeM3": 1600.0,
+        "residualVolumeM3": 0.0,
+        "maxUnfilledCycles": null,
+        "maxUnfilledCyclesDay": null
+      },
+      "muckedTonnesPerYear": 13904.761904761905,
+      "economics": null
+    },
+    "delta": {
+      "firstStopingStart": 0.0,
+      "firstMuckingEnd": 0.0,
+      "lastMuckingEnd": 10.0,
+      "lastBackfillEnd": 10.0,
+      "lastCureEnd": 10.0,
+      "endDay": 10.0,
+      "daysAfterLastMucking": 0.0,
+      "maxUnfilledObjects": 0,
+      "maxUnfilledVolumeM3": 0.0,
+      "muckedTonnesPerYear": -1463.6591478696737,
+      "fixedOperatingCost": null,
+      "undiscountedNetCashflow": null,
+      "npv": null
+    },
+    "groups": [
+      {
+        "group": "preparation",
+        "limit": 1,
+        "applicable": true,
+        "taskCount": 2,
+        "unitRate": null,
+        "rateUnit": null,
+        "baselineMaxConcurrent": 2,
+        "constrainedMaxConcurrent": 1,
+        "constrainedMaxRate": null,
+        "busySlotDays": 10.0,
+        "slotsUsed": 1,
+        "waitedTaskCount": 1,
+        "directWaitDaysTotal": 5.0,
+        "directWaitDaysMax": 5.0,
+        "longestWaitTaskId": "TASK:PREP:STOPE:B",
+        "occupancy": 0.16666666666666666,
+        "occupancyPeriodDays": 60.0
+      },
+      {
+        "group": "stoping",
+        "limit": 1,
+        "applicable": true,
+        "taskCount": 2,
+        "unitRate": 1000.0,
+        "rateUnit": "t/day",
+        "baselineMaxConcurrent": 2,
+        "constrainedMaxConcurrent": 1,
+        "constrainedMaxRate": 1.0,
+        "busySlotDays": 25.0,
+        "slotsUsed": 1,
+        "waitedTaskCount": 1,
+        "directWaitDaysTotal": 5.0,
+        "directWaitDaysMax": 5.0,
+        "longestWaitTaskId": "TASK:STOPING:STOPE:B",
+        "occupancy": 0.4166666666666667,
+        "occupancyPeriodDays": 60.0
+      },
+      {
+        "group": "mucking",
+        "limit": 1,
+        "applicable": true,
+        "taskCount": 2,
+        "unitRate": 1500.0,
+        "rateUnit": "t/day",
+        "baselineMaxConcurrent": 2,
+        "constrainedMaxConcurrent": 1,
+        "constrainedMaxRate": 1.0,
+        "busySlotDays": 20.0,
+        "slotsUsed": 1,
+        "waitedTaskCount": 0,
+        "directWaitDaysTotal": 0.0,
+        "directWaitDaysMax": 0.0,
+        "longestWaitTaskId": null,
+        "occupancy": 0.3333333333333333,
+        "occupancyPeriodDays": 60.0
+      },
+      {
+        "group": "backfill",
+        "limit": 1,
+        "applicable": true,
+        "taskCount": 2,
+        "unitRate": 500.0,
+        "rateUnit": "m3/day",
+        "baselineMaxConcurrent": 1,
+        "constrainedMaxConcurrent": 1,
+        "constrainedMaxRate": 1.0,
+        "busySlotDays": 15.0,
+        "slotsUsed": 1,
+        "waitedTaskCount": 0,
+        "directWaitDaysTotal": 0.0,
+        "directWaitDaysMax": 0.0,
+        "longestWaitTaskId": null,
+        "occupancy": 0.25,
+        "occupancyPeriodDays": 60.0
+      }
+    ],
+    "bindingPath": {
+      "targetTaskId": "TASK:CURE:STOPE:B",
+      "endDay": 105.0,
+      "taskCount": 10,
+      "daysByCategory": {
+        "development": 45.0,
+        "preparation": 5.0,
+        "stoping": 25.0,
+        "mucking": 10.0,
+        "backfill": 10.0,
+        "cure": 10.0
+      },
+      "unitLinks": {
+        "preparation": 0,
+        "stoping": 1,
+        "mucking": 0,
+        "backfill": 0
+      },
+      "reconciles": true
+    },
+    "yearly": [
+      {
+        "year": 1,
+        "startDay": 0.0,
+        "baseline": {
+          "stopedTonnes": 4000.0,
+          "muckedTonnes": 4000.0,
+          "backfilledM3": 1600.0
+        },
+        "baselinePartial": true,
+        "constrained": {
+          "stopedTonnes": 4000.0,
+          "muckedTonnes": 4000.0,
+          "backfilledM3": 1600.0
+        },
+        "constrainedPartial": true
+      }
+    ],
+    "economics": {
+      "availability": "NOT_CONFIGURED",
+      "reason": "Planning economics is not configured.",
+      "currencyCode": null,
+      "annualDiscountRate": null,
+      "cashflowBucketDays": null,
+      "fixedOperatingCostPerDay": null,
+      "quantityCostsIdentical": null,
+      "expectedFixedCostDelta": null
+    },
+    "verification": {
+      "holds": true,
+      "checks": [
+        "the baseline is the earliest start of its own dependencies",
+        "the baseline's state boundaries follow from its task boundaries",
+        "every task is assigned once, with its own duration",
+        "no task starts before a predecessor ends or earlier than in the baseline",
+        "no development task moved",
+        "every window follows from its predecessors and its slot predecessor",
+        "no slot holds two tasks at once and no group exceeds its limit",
+        "a fill cycle's backfills hold one slot continuously"
+      ],
+      "problems": []
+    },
+    "notApplicable": {
+      "backlog.maxUnfilledCycles": "fill cycles exist under PANEL_LIFT_V2 only"
+    },
+    "notModelled": [
+      "Equipment routes, travel, shifts, breakdowns and availability.",
+      "Equipment shared or switched between operations: the four limits are independent.",
+      "A fill plant's flow split between places, or several units sharing one rate.",
+      "A threshold that stops mining when unfilled volume grows; the number of open places, spatial interference and stability are not limits here.",
+      "The cost of added crews, rented or new equipment: an NPV difference is the effect of the changed days only, never an investment recommendation."
+    ]
+  },
+  "notAvailable": {
+    "status": "NOT_AVAILABLE",
+    "reason": "SOURCE_NOT_AVAILABLE: requires schedule (timeline.json not generated)",
+    "label": "CAPACITY COMPARISON — NOT THE BASELINE SCHEDULE",
+    "policy": "FIFO_NONPREEMPTIVE_V1",
+    "limits": {
+      "preparation": 1,
+      "stoping": 1,
+      "mucking": 1,
+      "backfill": 1
+    },
+    "sources": {
+      "scenarioRevision": "scenario-rev",
+      "networkRevision": "net-rev",
+      "productionRevision": "prod-rev",
+      "timelineRevision": null,
+      "economicsRevision": "eco-rev"
+    },
+    "method": null,
+    "fillCycleMode": null,
+    "unitKind": null,
+    "rates": null,
+    "taskCount": null,
+    "productionTaskCount": null,
+    "quantities": null,
+    "baseline": null,
+    "constrained": null,
+    "delta": null,
+    "groups": [],
+    "bindingPath": null,
+    "yearly": [],
+    "economics": null,
+    "verification": null,
+    "notApplicable": {},
+    "notModelled": [
+      "Equipment routes, travel, shifts, breakdowns and availability.",
+      "Equipment shared or switched between operations: the four limits are independent.",
+      "A fill plant's flow split between places, or several units sharing one rate.",
+      "A threshold that stops mining when unfilled volume grows; the number of open places, spatial interference and stability are not limits here.",
+      "The cost of added crews, rented or new equipment: an NPV difference is the effect of the changed days only, never an investment recommendation."
+    ]
+  }
+}

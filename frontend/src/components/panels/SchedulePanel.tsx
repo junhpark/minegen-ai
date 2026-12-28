@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Bar, BarChart, CartesianGrid, Line, LineChart, Tooltip, XAxis, YAxis } from 'recharts'
 import { Metrics } from '@/components/ui/MetricRow'
 import { chartRows, seriesHasValues } from '@/timeline/timeseriesView'
@@ -13,7 +14,9 @@ const TASK_ROWS_SHOWN = 300
  * the backend time series (excavated development rock, planned mined tonnes,
  * backfill per bucket) and the task table as persisted. A synthetic
  * precedence-only planning baseline (rule 82), never a production forecast;
- * nothing is re-summed on the client.
+ * nothing is re-summed on the client. `capacity` is the E2 (rule 234)
+ * production capacity comparison, mounted under the baseline figures it is
+ * compared with — a container the Analysis panel supplies.
  */
 export function ScheduleBody({
   analysis,
@@ -21,12 +24,14 @@ export function ScheduleBody({
   series,
   seriesError,
   seriesLoading,
+  capacity,
 }: {
   analysis: MineAnalysisPayload
   timeline: TimelinePayload | null
   series: TimeseriesPayload | null
   seriesError: string | null
   seriesLoading: boolean
+  capacity?: ReactNode
 }) {
   const sched = analysis.schedule
   if (sched.availability !== 'AVAILABLE') {
@@ -60,6 +65,7 @@ export function ScheduleBody({
           )}
         </p>
       </section>
+      {capacity ?? null}
       <section className="border-b border-rock-700 px-4 py-3" data-testid="schedule-series">
         <h3 className="plate mb-1.5 text-[12px] text-chalk">
           {tr('Quantities over time (backend series)')}

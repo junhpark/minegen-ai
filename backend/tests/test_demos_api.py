@@ -374,6 +374,7 @@ def test_read_only_posts_pass_the_guard(baked: Stack) -> None:
     assert READ_ONLY_POST_PREFIXES == (
         "/export/",
         "/analysis/what-if",
+        "/analysis/capacity",
         "/design/cost/evaluate",
         "/design/shafts/suggest-collar",
     )
@@ -384,6 +385,20 @@ def test_read_only_posts_pass_the_guard(baked: Stack) -> None:
     r = c.post(f"/api/v1/scenarios/{sid}/analysis/what-if", json={"grossRevenuePerMinedTonne": 1.1})
     assert r.status_code == 200, r.text
     assert r.json()["label"] == "WHAT-IF OVERRIDE — NOT SCENARIO VALUE"
+    # E2 (rule 234): the capacity comparison is a projection too — it answers
+    # on a demo (this one has no schedule, so the answer is NOT_AVAILABLE,
+    # never DEMO_READ_ONLY) and the guard still refuses the economics PUT
+    limits = {"preparation": 2, "stoping": 2, "mucking": 2, "backfill": 1}
+    r = c.post(
+        f"/api/v1/scenarios/{sid}/analysis/capacity",
+        json={"policy": "FIFO_NONPREEMPTIVE_V1", "limits": limits},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["label"] == "CAPACITY COMPARISON — NOT THE BASELINE SCHEDULE"
+    assert r.json()["status"] == "NOT_AVAILABLE"
+    assert c.get(f"/api/v1/scenarios/{sid}/analysis/capacity").status_code == 200
+    assert not is_read_only_post("PUT", "/analysis/capacity")
+    assert not is_read_only_post("POST", "/analysis/economics-config")
     # the export is served from the demo (a world + layout + levels bundle)
     r = c.post(f"/api/v1/scenarios/{sid}/export/mine-exchange")
     assert r.status_code == 200, r.text

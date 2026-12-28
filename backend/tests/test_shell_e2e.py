@@ -1586,3 +1586,371 @@ def test_cut_fill_fill_cycle_is_chosen_generated_shown_and_reverted(
         for p in sorted(demos_dir.rglob("*"))
         if p.is_file()
     } == demos_before
+
+
+# --------------------------------------------------------------------------- #
+# E2 (rule 234) — Analysis → Schedule → Production capacity
+# --------------------------------------------------------------------------- #
+
+CAPACITY = '[data-testid="capacity"]'
+CAPACITY_RESULT = '[data-testid="capacity-result"]'
+CAPACITY_NOT_RUN = '[data-testid="capacity-not-run"]'
+CAPACITY_GROUPS = ("preparation", "stoping", "mucking", "backfill")
+CAPACITY_URL = "**/analysis/capacity"
+
+
+def _capacity_input(group: str) -> str:
+    return f"#capacity-limit-{group}"
+
+
+def _capacity_inputs(page: Any) -> tuple[str, ...]:
+    return tuple(page.input_value(_capacity_input(g)) for g in CAPACITY_GROUPS)
+
+
+def _capacity_button(page: Any, text: str) -> Any:
+    return page.locator(f"{CAPACITY} button", has_text=text)
+
+
+def _capacity_row(page: Any, key: str) -> list[str]:
+    cells: list[str] = page.locator(
+        f'{CAPACITY_RESULT} [data-compare="{key}"] td'
+    ).all_inner_texts()
+    return [c.strip() for c in cells]
+
+
+def _open_capacity(page: Any) -> None:
+    _click_stage(page, "ANALYSIS")
+    page.wait_for_selector('[data-testid="analysis-center"]')
+    page.wait_for_selector('[data-testid="analysis-kpis"]', timeout=JOB_TIMEOUT_MS)
+    tab = page.locator('[data-testid="analysis-center"] [role="tab"]', has_text="Schedule")
+    if tab.get_attribute("aria-selected") != "true":
+        tab.click()
+    page.wait_for_selector(f"{CAPACITY} {_capacity_input('backfill')}", timeout=JOB_TIMEOUT_MS)
+
+
+def _switch_saved(page: Any, name: str, sid: str, stage: str, glyph: str) -> None:
+    """Open another saved mine INSIDE the running application (no reload), so
+    a request that is still in flight stays alive. Called from the Analysis
+    workspace: the application leaves it when another mine is opened, which
+    is the sign that the switch has happened."""
+    page.click('header button:has-text("File")')
+    page.click('[role="menu"] [role="menuitem"]:has-text("Open…")')
+    with page.expect_response(
+        lambda r: f"/scenarios/{sid}/scene" in r.url and r.status == 200, timeout=JOB_TIMEOUT_MS
+    ):
+        page.locator('[role="menu"] ul [role="menuitem"]', has_text=name).first.click()
+    page.wait_for_selector('[data-testid="analysis-center"]', state="detached")
+    _wait_glyph(page, stage, glyph)
+
+
+def _tree(root: Path) -> dict[str, tuple[int, int, str]]:
+    import hashlib
+
+    return {
+        str(p.relative_to(root)): (
+            p.stat().st_size,
+            p.stat().st_mtime_ns,
+            hashlib.sha256(p.read_bytes()).hexdigest(),
+        )
+        for p in sorted(root.rglob("*"))
+        if p.is_file()
+    }
+
+
+class _HeldCapacity:
+    """The comparison request under the test's control: while armed, a POST
+    to the capacity endpoint is parked until ``release``."""
+
+    def __init__(self, page: Any) -> None:
+        self.armed = False
+        self.requests = 0
+        self._parked: list[Any] = []
+        page.route(CAPACITY_URL, self._handle)
+
+    def _handle(self, route: Any) -> None:
+        if route.request.method == "POST":
+            self.requests += 1
+            if self.armed:
+                self._parked.append(route)
+                return
+        route.continue_()
+
+    def wait_parked(self, page: Any) -> None:
+        deadline = time.monotonic() + 60.0
+        while not self._parked:
+            assert time.monotonic() < deadline, "the comparison request was never sent"
+            page.wait_for_timeout(100)
+
+    def release(self, page: Any) -> None:
+        """Let the parked request through and wait for its answer to arrive."""
+        self.armed = False
+        parked, self._parked = self._parked, []
+        for route in parked:
+            with page.expect_response(
+                lambda r: r.url.endswith("/analysis/capacity") and r.request.method == "POST"
+            ):
+                route.continue_()
+
+
+def test_production_capacity_is_compared_in_the_browser_and_changes_nothing(
+    chromium: Any, stack: dict[str, Any]
+) -> None:
+    """E2 (rule 234) / directive §5.4 — the user path in a real browser over
+    the real API, on a small Longhole mine built in a temporary store: the
+    Schedule tab shows the method, the rates and the baseline concurrency with
+    four EMPTY inputs and no result; a value that is not a limit is explained
+    beside its input; the example is loaded only on request; the comparison
+    shows baseline, with limits and difference as the backend returned them;
+    editing an input marks the figures stale until the comparison is run
+    again; a second run is blocked while one is computed; an answer that
+    arrives after Clear, or after another mine was opened, is not shown; the
+    read-only demo is compared through the same path; Korean shows the
+    reviewed terms. Every stored file of the mine and of the demo is byte- and
+    stat-identical afterwards, and the timeline the 4D view reads is the same."""
+    from tests import analysis_support as fx
+    from tests.conftest import small_scenario
+
+    data_dir = stack["data_dir"]
+    name, other_name = "E2 capacity mine", "E2 other mine"
+    sids: dict[str, str] = {}
+    for mine in (name, other_name):
+        document = small_scenario(with_fault=True).model_dump(
+            mode="json", by_alias=True, exclude={"id", "schema_version"}
+        )
+        document["name"] = mine
+        status, created = _api_call(stack, "POST", "/scenarios", document)
+        assert status == 201, created
+        sid = sids[mine] = str(created["id"])
+        assert _api_call(stack, "POST", f"/scenarios/{sid}/world/generate")[0] == 200
+        _to_levels(stack, sid)
+        for step in ("design/production", "network/generate", "design/timeline"):
+            status, out = _api_call(stack, "POST", f"/scenarios/{sid}/{step}")
+            assert status == 200 and out["status"] == "SUCCESS", (step, out)
+        status, _ = _api_call(
+            stack, "PUT", f"/scenarios/{sid}/analysis/economics-config", fx.config_doc()
+        )
+        assert status == 200
+    sid = sids[name]
+    scenario_dir = data_dir / "scenarios" / sid
+    assert scenario_dir.is_dir(), sorted(p.name for p in data_dir.iterdir())
+    before = _tree(scenario_dir)
+    demos_before = _tree(data_dir / "demos")
+    timeline_before = _api_call(stack, "GET", f"/scenarios/{sid}/design/timeline")[1]
+    analysis_before = _api_call(stack, "GET", f"/scenarios/{sid}/analysis")[1]
+    described = _api_call(stack, "GET", f"/scenarios/{sid}/analysis/capacity")[1]
+    assert [r["baselineMaxConcurrent"] for r in described["groups"]] == [2, 5, 5, 5]
+
+    context = chromium.new_context(viewport={"width": 1600, "height": 1100})
+    guard = _ExternalGuard(context, (stack["web"], stack["api"]))
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    held = _HeldCapacity(page)
+    try:
+        _open_saved(page, stack["web"], name, "SCHEDULE", "DONE")
+        _open_capacity(page)
+        # -- 1: the mine, its rates and its baseline concurrency; nothing run ---- #
+        section = page.locator(CAPACITY).inner_text()
+        assert "PRODUCTION CAPACITY" in section.upper()
+        assert "the baseline schedule, the 4D view and the exports are not changed" in section
+        assert "1,000 t/d" in section and "1,500 t/d" in section and "500 m³/d" in section
+        shown = [
+            page.locator(f'{CAPACITY} [data-baseline-concurrent="{g}"]').inner_text()
+            for g in CAPACITY_GROUPS
+        ]
+        assert shown == ["2", "5", "5", "5"]
+        assert _capacity_inputs(page) == ("", "", "", "")
+        assert page.locator(CAPACITY_RESULT).count() == 0
+        assert "No comparison has been run." in page.locator(CAPACITY_NOT_RUN).inner_text()
+        compare = _capacity_button(page, "Compare (not saved)")
+        assert compare.is_disabled()
+        assert held.requests == 0
+        # -- 2: a value that is not a limit is explained beside its input -------- #
+        for group, text, reason in (
+            ("stoping", "0", "Must be from 1 to 1,000,000."),
+            ("mucking", "1.5", "Whole numbers only"),
+            ("backfill", "-1", "Whole numbers only"),
+        ):
+            page.fill(_capacity_input(group), text)
+            problem = page.locator(f'{CAPACITY} [data-limit-problem="{group}"]')
+            assert reason in problem.inner_text(), (group, problem.inner_text())
+            assert compare.is_disabled()
+        assert held.requests == 0  # nothing invalid was ever sent
+        # the example is loaded on request only, and loading it runs nothing
+        _capacity_button(page, "Load example (2 / 2 / 2 / 1)").click()
+        assert _capacity_inputs(page) == ("2", "2", "2", "1")
+        assert page.locator(f"{CAPACITY} [data-limit-problem]").count() == 0
+        assert page.locator(CAPACITY_RESULT).count() == 0 and held.requests == 0
+        # -- 3: the comparison, as the backend returned it ---------------------- #
+        with page.expect_response(
+            lambda r: r.url.endswith("/analysis/capacity") and r.request.method == "POST"
+        ) as answered:
+            compare.click()
+        answer = answered.value.json()
+        assert answered.value.request.post_data_json == {
+            "policy": "FIFO_NONPREEMPTIVE_V1",
+            "limits": {"preparation": 2, "stoping": 2, "mucking": 2, "backfill": 1},
+        }
+        page.wait_for_selector(f'{CAPACITY_RESULT}[data-freshness="CURRENT"]')
+        result = page.locator(CAPACITY_RESULT).inner_text()
+        assert "CAPACITY COMPARISON — NOT THE BASELINE SCHEDULE" in result
+        assert "Computed with: Preparation 2 · Stoping 2 · Mucking 2 · Backfill 1" in result
+        base, moved, delta = answer["baseline"], answer["constrained"], answer["delta"]
+        assert delta["endDay"] > 0.0 and answer["verification"]["holds"] is True
+
+        def day(value: float) -> str:
+            return f"{value:,.1f}".rstrip("0").rstrip(".") + " d"
+
+        assert _capacity_row(page, "endDay") == [
+            "Schedule ends",
+            day(base["milestones"]["endDay"]),
+            day(moved["milestones"]["endDay"]),
+            "+" + day(delta["endDay"]),
+        ]
+        assert _capacity_row(page, "lastMuckingEnd")[1:3] == [
+            day(base["milestones"]["lastMuckingEnd"]),
+            day(moved["milestones"]["lastMuckingEnd"]),
+        ]
+        assert _capacity_row(page, "maxUnfilledObjects")[:3] == [
+            "Most unfilled stopes at once",
+            str(base["backlog"]["maxUnfilledObjects"]),
+            str(moved["backlog"]["maxUnfilledObjects"]),
+        ]
+        npv = _capacity_row(page, "npv")
+        assert npv[0] == "Planning NPV" and npv[1] == f"USD {base['economics']['npv']:,.0f}"
+        assert npv[2] == f"USD {moved['economics']['npv']:,.0f}"
+        fill = next(r for r in answer["groups"] if r["group"] == "backfill")
+        fill_row = page.locator(f'{CAPACITY_RESULT} [data-group="backfill"]').inner_text()
+        assert fill["longestWaitTaskId"] in fill_row and "5 → 1" in fill_row
+        assert "Independent re-check of the result" in result
+        assert "the baseline schedule" in section  # the notice is still on screen
+        # -- 4: backfill 1 → 2: stale until run again --------------------------- #
+        page.fill(_capacity_input("backfill"), "2")
+        page.wait_for_selector(f'{CAPACITY_RESULT}[data-freshness="STALE"]')
+        stale = page.locator('[data-testid="capacity-stale"]').inner_text()
+        assert "The inputs were changed after this comparison." in stale
+        assert "Backfill 1" in page.locator('[data-testid="capacity-result-limits"]').inner_text()
+        with page.expect_response(
+            lambda r: r.url.endswith("/analysis/capacity") and r.request.method == "POST"
+        ) as answered:
+            compare.click()
+        second = answered.value.json()
+        page.wait_for_selector(f'{CAPACITY_RESULT}[data-freshness="CURRENT"]')
+        page.wait_for_function(
+            "(sel) => document.querySelector(sel)?.textContent?.includes('Backfill 2')",
+            arg='[data-testid="capacity-result-limits"]',
+        )
+        assert second["limits"]["backfill"] == 2
+        assert _capacity_row(page, "endDay")[2] == day(
+            second["constrained"]["milestones"]["endDay"]
+        )
+        assert second["constrained"]["milestones"]["endDay"] != moved["milestones"]["endDay"]
+        sent = held.requests
+        # -- a second run is blocked while one is computed; Clear drops the answer #
+        held.armed = True
+        page.fill(_capacity_input("backfill"), "1")
+        compare.click()
+        held.wait_parked(page)
+        busy = _capacity_button(page, "Comparing…")
+        assert busy.is_disabled()
+        assert all(page.is_disabled(_capacity_input(g)) for g in CAPACITY_GROUPS)
+        busy.click(force=True)
+        page.wait_for_timeout(SETTLE_MS)
+        assert held.requests == sent + 1  # the blocked click sent nothing
+        _capacity_button(page, "Clear comparison").click()
+        assert _capacity_inputs(page) == ("", "", "", "")
+        held.release(page)
+        page.wait_for_timeout(SETTLE_MS)
+        assert page.locator(CAPACITY_RESULT).count() == 0  # the late answer is not shown
+        assert "No comparison has been run." in page.locator(CAPACITY_NOT_RUN).inner_text()
+        # -- an answer for a mine that is no longer on screen is not shown ------- #
+        _capacity_button(page, "Load example (2 / 2 / 2 / 1)").click()
+        held.armed = True
+        _capacity_button(page, "Compare (not saved)").click()
+        held.wait_parked(page)
+        _switch_saved(page, other_name, sids[other_name], "SCHEDULE", "DONE")
+        _open_capacity(page)
+        assert _capacity_inputs(page) == ("", "", "", "")  # another mine: nothing carried over
+        held.release(page)
+        page.wait_for_timeout(SETTLE_MS)
+        assert page.locator(CAPACITY_RESULT).count() == 0
+        assert "No comparison has been run." in page.locator(CAPACITY_NOT_RUN).inner_text()
+        # the comparison survives a look at another Analysis tab …
+        _capacity_button(page, "Load example (2 / 2 / 2 / 1)").click()
+        _capacity_button(page, "Compare (not saved)").click()
+        page.wait_for_selector(f'{CAPACITY_RESULT}[data-freshness="CURRENT"]')
+        page.click('[data-testid="analysis-center"] [role="tab"]:has-text("Overview")')
+        page.wait_for_selector(CAPACITY, state="detached")
+        page.click('[data-testid="analysis-center"] [role="tab"]:has-text("Schedule")')
+        page.wait_for_selector(f'{CAPACITY_RESULT}[data-freshness="CURRENT"]')
+        assert _capacity_inputs(page) == ("2", "2", "2", "1")
+        # -- Korean: the reviewed terms, the same contract ---------------------- #
+        _open_saved(page, stack["web"], name, "SCHEDULE", "DONE")
+        _open_capacity(page)
+        page.click('[data-testid="locale-switch"] [data-locale="ko"]')
+        page.wait_for_function(
+            "(sel) => document.querySelector(sel)?.textContent?.includes('생산능력 비교')",
+            arg=CAPACITY,
+        )
+        korean = page.locator(CAPACITY).inner_text()
+        for term in (
+            "준비",
+            "채광",
+            "적재",
+            "충전",
+            "기준 일정의 동시 작업 수",
+            "저장하지 않습니다",
+        ):
+            assert term in korean, term
+        page.locator(f"{CAPACITY} button", has_text="예시 불러오기 (2 / 2 / 2 / 1)").click()
+        page.locator(f"{CAPACITY} button", has_text="비교(저장 안 됨)").click()
+        page.wait_for_selector(f'{CAPACITY_RESULT}[data-freshness="CURRENT"]')
+        assert _capacity_row(page, "endDay") == [
+            "전체 종료",
+            day(base["milestones"]["endDay"]),
+            day(moved["milestones"]["endDay"]),
+            "+" + day(delta["endDay"]),
+        ]
+        assert (
+            "적용 한도: 준비 2 · 채광 2 · 적재 2 · 충전 1"
+            in page.locator(CAPACITY_RESULT).inner_text()
+        )
+        page.click('[data-testid="locale-switch"] [data-locale="en"]')
+        page.wait_for_selector('[data-testid="ribbon-tabs"] [data-step="SETUP"]:has-text("Setup")')
+        # -- the 4D view still plays the baseline schedule ---------------------- #
+        _click_stage(page, "SCHEDULE")
+        page.click('[data-testid="view-switcher"] button:has-text("4D")')
+        page.wait_for_selector('[data-testid="timeline-day"]', timeout=JOB_TIMEOUT_MS)
+        last_day = float(page.get_attribute('[data-testid="timeline-day"]', "max") or "nan")
+        assert last_day == pytest.approx(timeline_before["endDay"], abs=1e-6)
+        # -- the read-only demo is compared through the same path --------------- #
+        page.click('header button:has-text("File")')
+        page.click('[role="menu"] [role="menuitem"]:has-text("Demos")')
+        page.wait_for_selector('[data-testid="demo-list"] button:not([disabled])')
+        page.click('[data-testid="demo-list"] button:not([disabled])')
+        page.wait_for_selector('[data-testid="demo-badge"]')
+        _wait_glyph(page, "SCHEDULE", "DONE")
+        _open_capacity(page)
+        assert _capacity_inputs(page) == ("", "", "", "")
+        _capacity_button(page, "Load example (2 / 2 / 2 / 1)").click()
+        with page.expect_response(
+            lambda r: r.url.endswith("/analysis/capacity") and r.request.method == "POST"
+        ) as answered:
+            _capacity_button(page, "Compare (not saved)").click()
+        assert answered.value.status == 200 and answered.value.json()["status"] == "AVAILABLE"
+        page.wait_for_selector(f'{CAPACITY_RESULT}[data-freshness="CURRENT"]')
+        assert page.locator('[data-testid="demo-badge"]').count() == 1  # still a read-only demo
+        assert errors == []
+        assert guard.problems() == []
+    finally:
+        context.close()
+    # nothing was written: the mine, the other mine's files and the demo
+    assert _tree(scenario_dir) == before
+    assert _tree(data_dir / "demos") == demos_before
+    assert _api_call(stack, "GET", f"/scenarios/{sid}/design/timeline")[1] == timeline_before
+    assert _api_call(stack, "GET", f"/scenarios/{sid}/analysis")[1] == analysis_before
+    # the guard still refuses a write to the demo
+    status, refused = _api_call(
+        stack, "PUT", f"/scenarios/{DEMO_ID}/analysis/economics-config", fx.config_doc()
+    )
+    assert status == 409 and refused["detail"]["code"] == "DEMO_READ_ONLY"

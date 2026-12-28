@@ -90,6 +90,14 @@ here. Per-phase decision records below keep their original wording.
                        irr (typed Planning IRR, mid-bucket bisection),
                        sensitivity (nine-parameter what-if grid; schedule
                        what-ifs rerun MineTimelineBuilder in memory).
+                       capacity/ (E2, rule 234): the production capacity
+                       comparison — queue (FIFO_NONPREEMPTIVE_V1 over the
+                       verified task list), verify (the independent check of
+                       a result and the earliest-start check of the
+                       baseline), projection, statistics, detail, models,
+                       builder. A READ-ONLY comparison: never a timeline,
+                       never persisted, imported only by the analysis
+                       service and its router.
                        layout_comparison (Phase 22C, rules 204–206): the
                        Comparable Layout Development Cost over the PERSISTED
                        layout-v2 candidate quantities — pure builder, shared
@@ -2106,6 +2114,30 @@ original `ci.yml` was retired after same-revision equivalence was proven.
   must also hold the method's task contract
   (`mining/methods/fill_cycle_contract.py`), which the artifact reader, the
   analysis and MineExchange re-apply to the stored pair.
+- **Production capacity comparison (E2, rule 234).** The schedules above are
+  precedence-only (rule 82): nothing in them is a crew or a machine. The
+  comparison answers a separate, READ-ONLY question — the same verified
+  schedule when only a declared number of preparation, stoping, mucking and
+  backfill tasks may run at once — without touching the solver, the task
+  contracts or a stored file. `analysis/capacity/` restates the verified
+  task list (`projection`), queues it under `FIFO_NONPREEMPTIVE_V1`
+  (`queue`: ready day from the CONSTRAINED end of the predecessors, order
+  `(readyDay, taskId)`, the unit with the smallest `(availableDay, index)`,
+  half-open windows, a PANEL_LIFT_V2 cycle's backfills on one unit back to
+  back), holds the result against an independent check (`verify`), and
+  reports both schedules the same way (`statistics`: milestones, the use of
+  each limit, the unfilled backlog, the binding path, quantities per year;
+  `detail`: per-task rows and re-derived state boundaries for the
+  reproduction script). Economics is the existing ledger priced at two sets
+  of days (`analysis/builder.economics_ledger(..., windows=)`). The result
+  type is `CapacityPayload` — a summary, never a `TimelinePayload`; `GET` /
+  `POST …/analysis/capacity` go through `AnalysisService._bound_inputs` /
+  `_verify_unmoved`; the frontend keeps the inputs and the last answer in
+  one in-memory store (`stores/capacityStore.ts`, state machine in
+  `panels/capacityRun.ts`) and shows them under Analysis → Schedule. The
+  4D view, the scene, MineExchange and the AnyLogic package never see a
+  constrained day. `scripts/e2_compare_capacity.py` +
+  `docs/findings/e2-production-capacity.md` hold the reference comparison.
 - **Longhole regression gate.** `tests/fixtures/phase21bc/longhole_baseline.json`
   (LEGACY default 34 stopes / LEGACY welded 105 edges, 275 tasks / LAYOUT
   small 15 stopes, 49 edges, 124 tasks / WARPED typed boundary) captured on

@@ -25,6 +25,16 @@ from __future__ import annotations
 from typing import Any
 
 from minegen.analysis.builder import AnalysisInputs, SourceRead, build_analysis
+from minegen.analysis.capacity.builder import (
+    CapacityEvaluation,
+    build_capacity_baseline,
+    evaluate_capacity,
+)
+from minegen.analysis.capacity.models import (
+    CapacityBaselinePayload,
+    CapacityPayload,
+    CapacityRequest,
+)
 from minegen.analysis.economics import (
     EconomicsConfig,
     EconomicsConfigResponse,
@@ -280,6 +290,30 @@ class AnalysisService:
         outcome = evaluate_what_if(inputs, factors)
         self._verify_unmoved(scenario_id, snapshot, economics, "what-if", SENSITIVITY_ARTIFACTS)
         return outcome
+
+    def capacity_baseline(self, scenario_id: str) -> CapacityBaselinePayload:
+        """E2 (rule 234): what a capacity limit would be applied to — the
+        verified baseline schedule's method, rates and concurrency. READ-ONLY,
+        the bound-snapshot protocol of :meth:`analyze`."""
+        inputs, snapshot, economics = self._bound_inputs(scenario_id)
+        payload = build_capacity_baseline(inputs)
+        self._verify_unmoved(scenario_id, snapshot, economics, "capacity baseline")
+        return payload
+
+    def capacity(self, scenario_id: str, request: CapacityRequest) -> CapacityPayload:
+        """E2 (rule 234): the production capacity comparison — the verified
+        baseline schedule under declared per-operation concurrency limits.
+        READ-ONLY, same bound-snapshot protocol as :meth:`analyze`: nothing is
+        persisted, nothing invalidated, and the baseline is untouched."""
+        return self.capacity_evaluation(scenario_id, request).payload
+
+    def capacity_evaluation(self, scenario_id: str, request: CapacityRequest) -> CapacityEvaluation:
+        """:meth:`capacity` with the per-task result it was computed from (the
+        reproduction script reads it; the API returns the summary only)."""
+        inputs, snapshot, economics = self._bound_inputs(scenario_id)
+        evaluation = evaluate_capacity(inputs, request)
+        self._verify_unmoved(scenario_id, snapshot, economics, "capacity comparison")
+        return evaluation
 
     def analyze(self, scenario_id: str) -> MineAnalysisPayload:
         # the bound document read and the artifact observation are ONE
