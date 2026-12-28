@@ -3547,7 +3547,8 @@ code, the code and the rule win and the map is corrected.
          cycles`, i.e. unchanged for Longhole, Room & Pillar and V1), in
          the artifact reader (`_timeline_fill_cycle_check` against the
          `stopes.json` of the same snapshot → `ARTIFACT_MALFORMED`; a
-         PER_CUT_V1 pair is recognized without parsing and costs nothing),
+         PER_CUT_V1 pair of a per-cut scenario is recognized without parsing
+         and costs nothing; rule 233 (a) adds the scenario to that pair),
          in `analysis/integrity.verify_timeline` (also for the in-memory
          what-if reschedule, against the scaled rates) and in MineExchange.
          A dropped access dependency, an early fill or cure, a plain cure
@@ -3608,3 +3609,71 @@ code, the code and the rule win and the map is corrected.
          one-factor experiments are in `docs/findings/e1-cut-fill-cycles.md`
          (`scripts/e1_compare_cut_fill_cycles.py`, whose recheck reads only
          task lists and dependencies).
+233. A stored result is read against what it was generated FOR and against
+     its own contents (PR #65 independent review, B1–B3). Rule 232's process
+     model, defaults and unit costs are unchanged; nothing here writes,
+     repairs or regenerates a file — the refusals name the cause and the user
+     regenerates.
+     (a) SCENARIO ↔ PRODUCTION ↔ TIMELINE ARE ONE OBSERVATION. A snapshot of
+         the artifact reader that observes `stopes.json` also captures the
+         BYTES of `scenario.json` under the SAME lock hold
+         (`ArtifactSnapshot.scenario_data`); a caller that already holds the
+         typed scenario binds the snapshot to its revision
+         (`ScenarioStore.get_bound` + `expect_scenario_revision`). No check
+         opens a file a second time, and `sourceRevision` is still never a
+         freshness token. A SUCCESS Cut & Fill production must be the
+         production of the fill cycle its scenario DECLARES — mode,
+         preparation days and strike-length limit, exactly
+         (`fill_cycles.fill_cycle_declaration_mismatch`, the ONE comparison;
+         `cut_fill.fill_cycle_mismatch` is its typed entry): a plan generated
+         under another declaration (`FILL_CYCLE_CONFIG_MISMATCH`), a
+         PANEL_LIFT_V2 scenario beside a production without a plan
+         (`FILL_CYCLE_RESULT_MISSING` — even when the timeline carries no
+         fill-cycle key either: the pair check alone read that as a per-cut
+         mine) and a per-cut scenario beside a plan are `ARTIFACT_MALFORMED`
+         for `stopes.json`, and for the `timeline.json` scheduled from it
+         (scenario ↔ production first, then production ↔ timeline). That is
+         the answer of EVERY read: `GET …/design/production`, `…/design/
+         timeline`, the analysis, the time series, the what-if (a source that
+         cannot be read is a 409, never a 200 with a FAILED body), both
+         exports, every builder's upstream read (`POST …/design/timeline`
+         never builds a schedule — FAILED or per-cut — on it) and the scene
+         in its own format (`SCENE_ARTIFACT_INVALID`, each artifact listed).
+         The analysis repeats the comparison on the documents it holds
+         (`analysis/integrity.verify_fill_cycle_declaration`). Unchanged, on
+         purpose: a FAILED production is served with its failure reason, a
+         mine before generation answers its not-generated code, a legacy
+         artifact is LEGACY before any of this, another method's payload is
+         the service's `PRODUCTION_METHOD_MISMATCH`, and a per-cut mine
+         parses nothing extra.
+     (b) THE SUMMARY OF A TIMELINE IS THE SUMMARY OF ITS TASKS — every
+         method. `scheduling/integrity.timeline_summary_failure` re-derives,
+         from the task list alone, `startDay` 0, `endDay` = `metrics.endDay`
+         = `max(tasks[].endDay)` (never the last MUCKING or CURE as a
+         stand-in), `metrics.taskCount`, `developmentTaskCount`, the
+         production count under the method's own omission rule
+         (`stopeTaskCount` and no `productionTaskCount` for Longhole;
+         `productionTaskCount` and `stopeTaskCount` 0 otherwise) and
+         `firstStopingDay`, within the ONE day tolerance of the schedule
+         contracts (abs 1e-9, rel 1e-12 — `fill_cycle_contract` re-exports
+         it). It is a read check of `timeline.json` (every route that reads
+         the timeline answers 409 `ARTIFACT_MALFORMED` BEFORE a figure is
+         computed; the production artifact is still served) and part of
+         `analysis/integrity.verify_timeline`. A stored `endDay` ten days
+         after the latest task end used to be priced as ten more fixed
+         operating days. Under PANEL_LIFT_V2 `metrics.fillCycleCount` is
+         REQUIRED and an integer: declared = recorded cycles = the plan's
+         cycles. No key is added to a per-cut, Longhole or Room & Pillar
+         timeline.
+     (c) THE COMPARISON SCRIPT NEVER SUCCEEDS ON NOTHING.
+         `scripts/e1_compare_cut_fill_cycles.py` judges every input before it
+         generates anything (exit 2). A row or experiment is NOT_APPLICABLE
+         only when the PERSISTED production result is a FAILED Cut & Fill
+         production carrying the typed `FILL_CYCLE_STRIKE_LIMIT_EXCEEDED` —
+         never because of which row failed or what an exception said; every
+         other failure is a failure. Exit 0 (PASS) requires every requested
+         row generated and independently rechecked, at least one verified
+         schedule, every requested experiment run and holding, and no changed
+         file; 1 = FAILED; 3 = NOT_APPLICABLE (nothing failed, the comparison
+         was not made — never a pass). `run.json` records the verdict, the
+         exit code and every reason.

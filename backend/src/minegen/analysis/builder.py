@@ -22,6 +22,7 @@ from minegen.analysis.integrity import (
     ProductionUnit,
     network_cross_check,
     production_units,
+    verify_fill_cycle_declaration,
     verify_network,
     verify_production,
     verify_timeline,
@@ -238,6 +239,8 @@ def _production(
         )
     method = inputs.scenario.mining.method
     verify_production(method, payload, inputs.production.raw)
+    # PR #65 review B1: the production of THIS scenario's declared fill cycle
+    verify_fill_cycle_declaration(inputs.scenario, payload, inputs.production.raw)
     units = production_units(payload)
     section = ProductionSection(
         availability="AVAILABLE",

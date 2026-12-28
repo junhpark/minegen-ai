@@ -51,10 +51,12 @@ from minegen.mining.methods.fill_cycles import (
     fill_cycle_plan_of,
 )
 from minegen.mining.methods.integrity import cut_fill_integrity
+from minegen.scheduling.integrity import DAY_ABS_TOLERANCE, DAY_REL_TOLERANCE, same_day
 from minegen.scheduling.models import TimelineTask
 
 __all__ = [
     "DAY_ABS_TOLERANCE",
+    "DAY_REL_TOLERANCE",
     "TASKS_PER_CUT",
     "TASKS_PER_CYCLE",
     "ExpectedTask",
@@ -71,11 +73,11 @@ __all__ = [
 TASKS_PER_CUT: Final = 3
 #: PREP + CURE — the tasks every cycle owns
 TASKS_PER_CYCLE: Final = 2
-#: agreement of a solved day with its recomputed value (days). The solver
-#: assigns ``start = max(dependency end)`` and ``end = start + duration``
-#: exactly; the tolerance only absorbs a JSON round trip of the last bit.
-DAY_ABS_TOLERANCE: Final = 1e-9
-DAY_REL_TOLERANCE: Final = 1e-12
+#: agreement of a solved day with its recomputed value (days) is the ONE day
+#: tolerance of ``scheduling/integrity.py`` (``DAY_ABS_TOLERANCE`` 1e-9,
+#: ``DAY_REL_TOLERANCE`` 1e-12, re-exported here). The solver assigns
+#: ``start = max(dependency end)`` and ``end = start + duration`` exactly; the
+#: tolerance only absorbs a JSON round trip of the last bit.
 #: agreement of a task basis with its geometric / configured authority
 BASIS_REL_TOLERANCE: Final = 1e-9
 
@@ -358,7 +360,7 @@ def _near(a: float, b: float, *, rel: float, abs_tol: float) -> bool:
 
 
 def _same_day(a: float, b: float) -> bool:
-    return _near(a, b, rel=DAY_REL_TOLERANCE, abs_tol=DAY_ABS_TOLERANCE)
+    return same_day(a, b)
 
 
 def _same_basis(a: float, b: float) -> bool:
@@ -600,9 +602,17 @@ def _verify_timeline(
     if not isinstance(cycles_block, Sequence) or len(cycles_block) != len(plan.cycles):
         size = len(cycles_block) if isinstance(cycles_block, Sequence) else "no"
         return f"{tag}: {size} fill cycles recorded, the plan has {len(plan.cycles)}"
-    if declared_count is not None and declared_count != len(plan.cycles):
+    # the declared count is REQUIRED under PANEL_LIFT_V2 and is an integer:
+    # declared == recorded cycles == the plan's cycles (PR #65 review B2 — a
+    # missing count used to pass)
+    if (
+        isinstance(declared_count, bool)
+        or not isinstance(declared_count, int)
+        or declared_count != len(plan.cycles)
+    ):
         return (
-            f"{tag}: metrics.fillCycleCount {declared_count!r} is not the plan's {len(plan.cycles)}"
+            f"{tag}: metrics.fillCycleCount {declared_count!r} is not the integer count of "
+            f"the plan's {len(plan.cycles)} fill cycles (required under {PANEL_LIFT_V2})"
         )
     for found, cycle in zip(cycles_block, plan.cycles, strict=True):
         want: dict[str, Any] = {

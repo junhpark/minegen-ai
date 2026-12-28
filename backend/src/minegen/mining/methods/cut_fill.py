@@ -68,6 +68,7 @@ from minegen.mining.methods.fill_cycles import (
     FillCyclePlan,
     FillCyclePlanError,
     build_fill_cycle_plan,
+    fill_cycle_declaration_mismatch,
     fill_cycle_plan_of,
 )
 from minegen.mining.methods.integrity import cut_fill_integrity
@@ -808,40 +809,16 @@ class CutFillPlan:
 
 def fill_cycle_mismatch(scenario: Scenario, production_payload: dict[str, Any]) -> str | None:
     """The scenario's declared fill cycle against the artifact's persisted
-    one (mode and both inputs, exactly); ``None`` when they agree."""
+    one (mode and both inputs, exactly); ``None`` when they agree. The typed
+    entry of ``fill_cycles.fill_cycle_declaration_mismatch`` — the ONE
+    comparison the schedule, the artifact reader, the analysis and
+    MineExchange share."""
     params = scenario.mining.method_parameters
     declared = params.fill_cycle if isinstance(params, CutFillParameters) else None
-    block = production_payload.get("fillCyclePlan")
-    if declared is None and block is None:
-        return None
-    if declared is None:
-        return (
-            "FILL_CYCLE_CONFIG_MISMATCH: the production artifact carries a PANEL_LIFT_V2 "
-            "fill-cycle plan but the scenario declares none (PER_CUT_V1) — regenerate the "
-            "production"
-        )
-    if block is None:
-        return (
-            "FILL_CYCLE_RESULT_MISSING: the scenario declares the PANEL_LIFT_V2 fill cycle but "
-            "the production artifact carries no fill-cycle plan — regenerate the production; "
-            "the schedule never falls back to PER_CUT_V1"
-        )
-    persisted = (
-        block.get("mode"),
-        block.get("preparationDaysPerCycle"),
-        block.get("maxCycleStrikeM"),
+    return fill_cycle_declaration_mismatch(
+        None if declared is None else declared.model_dump(mode="json", by_alias=True),
+        production_payload,
     )
-    wanted = (
-        declared.mode,
-        float(declared.preparation_days_per_cycle),
-        float(declared.max_cycle_strike_m),
-    )
-    if persisted != wanted:
-        return (
-            f"FILL_CYCLE_CONFIG_MISMATCH: the scenario declares fillCycle {wanted!r} but the "
-            f"production artifact was generated under {persisted!r} — regenerate the production"
-        )
-    return None
 
 
 def _panel_lift_schedule(

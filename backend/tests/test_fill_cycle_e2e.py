@@ -20,14 +20,32 @@ T8-4  the user path: a declared limit that the panels exceed FAILS production
 T5    a corrupted STORED timeline is refused by every read — timeline, scene,
       analysis, time series, what-if, MineExchange, AnyLogic — and serving
       resumes when the file is restored
+
+PR #65 review (the stored files of a scenario are judged as ONE observation):
+
+B1    scenario ↔ production ↔ timeline: a plan generated under another
+      declared limit, a PANEL_LIFT_V2 scenario whose production AND timeline
+      lost every fill-cycle key, and a per-cut scenario beside a PANEL_LIFT_V2
+      plan are refused by EVERY read (production included) with the typed 409
+      — the scene in its own error format — and nothing is repaired; a FAILED
+      production, a mine before generation and a normal per-cut mine read as
+      before
+B2    the end day and the counts are re-derived from the tasks: a stored
+      ``endDay`` its tasks do not carry, a wrong count and a missing / non-
+      integer ``fillCycleCount`` are refused by the timeline and everything
+      that depends on it, before anything is priced; the production alone is
+      still served
 """
 
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import json
-from collections.abc import Iterator
+import os
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -43,8 +61,13 @@ from minegen.exchange.models import (
     ExchangeProductionCutFill,
     ExchangeTimeline,
 )
+from minegen.mining.methods.fill_cycle_contract import verify_fill_cycle_timeline
+from minegen.scheduling.integrity import timeline_summary_failure
+from minegen.services.artifact_reader import STATE_MALFORMED, STATE_VALID, ArtifactReader
 from tests import adapter_support as ad
-from tests.test_analysis_api import _full_stack
+from tests import analysis_support as fx
+from tests.fill_cycle_support import attach_plan
+from tests.test_analysis_api import _full_stack, _put_config
 from tests.test_exchange_bundle import TabularStack, assert_integrity, export
 from tests.test_exchange_mining_method import _post
 from tests.test_layout_v2_api import _generate_layout, _winner
@@ -444,32 +467,75 @@ def test_t5_a_corrupted_stored_timeline_is_refused_by_every_read(
 
 
 def test_t5_a_stored_production_that_lost_its_plan_is_refused(v2: TabularStack) -> None:
-    """The fill-cycle RESULT lost on the production side: the timeline next to
-    it still carries its cycles, so the pair is refused — never read as V1."""
+    """The fill-cycle RESULT lost on the production side while the scenario
+    still declares PANEL_LIFT_V2 and the timeline still carries its cycles.
+
+    Since the PR #65 review (B1) this defect is stopped at an EARLIER
+    boundary than the pair check that used to report it: the production
+    artifact itself is no longer the production of this scenario
+    (``FILL_CYCLE_RESULT_MISSING``), so the production read is refused too and
+    every dependent read names that cause. The pair check it used to reach is
+    still in force (asserted on the same two documents below); nothing is
+    repaired, no per-cut schedule is ever built from it, and regenerating the
+    production is the recovery."""
     c, base = v2.client, _api(v2)
     path = v2.derived / STOPES_ARTIFACT
-    good = path.read_bytes()
+    timeline_path = v2.derived / TIMELINE_ARTIFACT
+    good, good_timeline = path.read_bytes(), timeline_path.read_bytes()
     doc = json.loads(good)
     del doc["fillCyclePlan"]
+    broken = json.dumps(doc).encode()
     try:
-        path.write_text(json.dumps(doc), encoding="utf-8")
-        for r in (
-            c.get(f"{base}/design/timeline"),
-            c.get(f"{base}/analysis"),
-            c.post(f"{base}/export/mine-exchange"),
-        ):
-            assert r.status_code == 409, r.text[:200]
-            assert "declares none (PER_CUT_V1)" in r.json()["detail"]["message"]
-        # and a regeneration of the schedule refuses the input that lost its result
-        regenerated = c.post(f"{base}/design/timeline")
-        assert regenerated.status_code == 200
-        body = regenerated.json()
-        assert body["status"] == "FAILED"
-        assert body["failureReason"].startswith("FILL_CYCLE_RESULT_MISSING")
-    finally:
-        path.write_bytes(good)
+        path.write_bytes(broken)
+        # -- the earlier boundary: the production read itself ------------------- #
+        r = c.get(f"{base}/design/production")
+        assert r.status_code == 409, r.text[:200]
+        detail = r.json()["detail"]
+        assert detail["code"] == "ARTIFACT_MALFORMED"
+        assert STOPES_ARTIFACT in detail["message"]
+        assert "FILL_CYCLE_RESULT_MISSING" in detail["message"]
+        assert "never falls back to PER_CUT_V1" in detail["message"]
+        # -- every dependent read names the same cause -------------------------- #
+        for name, r in _dependent_reads(v2).items():
+            assert r.status_code == 409, (name, r.status_code, r.text[:200])
+            detail = r.json()["detail"]
+            assert detail["code"] == "ARTIFACT_MALFORMED", (name, detail)
+            assert "FILL_CYCLE_RESULT_MISSING" in detail["message"], name
+        scene = c.get(f"{base}/scene")
+        assert scene.status_code == 409
+        assert scene.json()["detail"]["code"] == "SCENE_ARTIFACT_INVALID"
+        assert [(a["artifact"], a["state"]) for a in scene.json()["detail"]["artifacts"]] == [
+            (STOPES_ARTIFACT, "MALFORMED"),
+            (TIMELINE_ARTIFACT, "MALFORMED"),
+        ]
+        # -- the pair check the old assertion pinned is still in force ---------- #
+        pair = verify_fill_cycle_timeline(doc, json.loads(good_timeline))
+        assert pair is not None and "declares none (PER_CUT_V1)" in pair
+        # -- no schedule is built on it: not a FAILED one, not a per-cut one ---- #
+        rebuilt = c.post(f"{base}/design/timeline")
+        assert rebuilt.status_code == 409, rebuilt.text[:200]
+        assert "FILL_CYCLE_RESULT_MISSING" in rebuilt.json()["detail"]["message"]
+        # nothing was repaired or rewritten by any of those reads
+        assert path.read_bytes() == broken
+        assert timeline_path.read_bytes() == good_timeline
+        # -- the recovery: regenerate the production, then the schedule --------- #
+        regenerated = _post(c, f"{base}/design/production")
+        assert regenerated["status"] == "SUCCESS"
+        assert regenerated["fillCyclePlan"]["cycleCount"] == 84
+        stale = c.get(f"{base}/design/timeline")  # rule 86: the old schedule is gone
+        assert stale.status_code == 409
+        assert stale.json()["detail"]["code"] == "TIMELINE_NOT_GENERATED"
         again = _post(c, f"{base}/design/timeline")
         assert again["status"] == "SUCCESS" and again["metrics"]["fillCycleCount"] == 84
+        assert c.get(f"{base}/design/production").status_code == 200
+        for name, r in _dependent_reads(v2).items():
+            assert r.status_code == 200, (name, r.status_code, r.text[:200])
+        assert c.get(f"{base}/scene").status_code == 200
+    finally:
+        if b'"fillCyclePlan"' not in path.read_bytes():
+            # the test stopped before the recovery: leave the shared stack whole
+            path.write_bytes(good)
+            _post(c, f"{base}/design/timeline")
 
 
 # --------------------------------------------------------------------------- #
@@ -531,6 +597,12 @@ def test_t8_an_inadmissible_limit_fails_then_the_fix_then_back_to_v1(
         assert "panel PANEL:" in reason and "lift 0 of block BLOCK:" in reason
         assert "50.000000 m of strike" in reason
         assert failed["cuts"] == [] and "fillCyclePlan" not in failed
+        # the FAILED production is still what the user is shown — a
+        # PANEL_LIFT_V2 scenario beside a production without a plan is only
+        # refused when that production claims SUCCESS (PR #65 review B1)
+        shown = _get(c, f"{base}/design/production")
+        assert shown["status"] == "FAILED" and shown["failureReason"] == reason
+        assert c.get(f"{base}/scene").status_code == 200
         # nothing downstream is built on a FAILED production — no V1 schedule
         _post(c, f"{base}/network/generate")
         timeline = _post(c, f"{base}/design/timeline")
@@ -594,3 +666,330 @@ def test_the_api_refuses_malformed_fill_cycle_inputs(v1: TabularStack) -> None:
     assert c.put(base, json=longhole).status_code == 422
     assert _hashes(v1) == before
     assert c.get(f"{base}/design/timeline").status_code == 200
+
+
+# --------------------------------------------------------------------------- #
+# PR #65 review — B1 (scenario ↔ production ↔ timeline) and B2 (the summary)
+# --------------------------------------------------------------------------- #
+
+
+def _dependent_reads(stack: TabularStack) -> dict[str, Any]:
+    """Every route that reads the timeline or builds on it (the scene is
+    asserted apart — it keeps its own error format)."""
+    c, base = stack.client, _api(stack)
+    return {
+        "timeline": c.get(f"{base}/design/timeline"),
+        "analysis": c.get(f"{base}/analysis"),
+        "timeseries": c.get(f"{base}/analysis/timeseries"),
+        "what-if": c.post(f"{base}/analysis/what-if", json={"miningRate": 1.1}),
+        "mine-exchange": c.post(f"{base}/export/mine-exchange"),
+        "anylogic": c.post(f"{base}/export/anylogic"),
+    }
+
+
+@contextmanager
+def _stored(
+    stack: TabularStack,
+    *,
+    production: Callable[[dict[str, Any]], None] | None = None,
+    timeline: Callable[[dict[str, Any]], None] | None = None,
+) -> Iterator[dict[str, bytes]]:
+    """Rewrite the stored production / timeline of ``stack`` for the block and
+    put the ORIGINAL BYTES back afterwards. Yields the bytes written."""
+    paths = {name: stack.derived / name for name in (STOPES_ARTIFACT, TIMELINE_ARTIFACT)}
+    saved = {name: path.read_bytes() for name, path in paths.items()}
+    stats = {name: path.stat() for name, path in paths.items()}
+    written: dict[str, bytes] = {}
+    try:
+        for name, mutate in ((STOPES_ARTIFACT, production), (TIMELINE_ARTIFACT, timeline)):
+            if mutate is None:
+                continue
+            document = json.loads(saved[name])
+            mutate(document)
+            written[name] = json.dumps(document).encode()
+            paths[name].write_bytes(written[name])
+        yield written
+    finally:
+        # the bytes AND the stat identity (the file revision) of the originals
+        for name, data in saved.items():
+            paths[name].write_bytes(data)
+            os.utime(paths[name], ns=(stats[name].st_atime_ns, stats[name].st_mtime_ns))
+
+
+def _refused(response: Any, *fragments: str, where: str = "") -> str:
+    assert response.status_code == 409, (where, response.status_code, response.text[:300])
+    detail = response.json()["detail"]
+    assert detail["code"] == "ARTIFACT_MALFORMED", (where, detail)
+    message = str(detail["message"])
+    for fragment in fragments:
+        assert fragment in message, (where, fragment, message)
+    return message
+
+
+def _all_served(stack: TabularStack) -> None:
+    c, base = stack.client, _api(stack)
+    assert c.get(f"{base}/design/production").status_code == 200
+    reads = _dependent_reads(stack)
+    for name, r in reads.items():
+        assert r.status_code == 200, (name, r.status_code, r.text[:200])
+    assert reads["what-if"].json()["status"] in ("AVAILABLE", "NOT_AVAILABLE")
+    assert c.get(f"{base}/scene").status_code == 200
+
+
+def _scene_refusal(stack: TabularStack) -> list[tuple[str, str, str]]:
+    scene = stack.client.get(f"{_api(stack)}/scene")
+    assert scene.status_code == 409, scene.text[:200]
+    detail = scene.json()["detail"]
+    assert detail["code"] == "SCENE_ARTIFACT_INVALID", detail
+    return [(a["artifact"], a["state"], a["message"]) for a in detail["artifacts"]]
+
+
+def _b1_other_limit(production: dict[str, Any]) -> None:
+    production["fillCyclePlan"]["maxCycleStrikeM"] = 51.0
+
+
+def _b1_other_preparation(production: dict[str, Any]) -> None:
+    production["fillCyclePlan"]["preparationDaysPerCycle"] = 6.0
+
+
+@pytest.mark.parametrize(
+    ("mutate", "persisted"),
+    [
+        (_b1_other_limit, "('PANEL_LIFT_V2', 5.0, 51.0)"),
+        (_b1_other_preparation, "('PANEL_LIFT_V2', 6.0, 50.0)"),
+    ],
+)
+def test_b1_a_plan_generated_under_another_declaration_is_refused_by_every_read(
+    v2: TabularStack, mutate: Any, persisted: str
+) -> None:
+    """Review B1, reproduction 1: the scenario declares 5 days / 50 m, the
+    stored plan says otherwise. The production, the timeline, the scene, the
+    analysis, the time series, the what-if and both exports used to answer
+    200 (the what-if with a FAILED body); every one is now the typed 409."""
+    c, base = v2.client, _api(v2)
+    before = _hashes(v2)
+    with _stored(v2, production=mutate) as written:
+        message = _refused(
+            c.get(f"{base}/design/production"),
+            STOPES_ARTIFACT,
+            "FILL_CYCLE_CONFIG_MISMATCH",
+            "the scenario declares fillCycle ('PANEL_LIFT_V2', 5.0, 50.0)",
+            persisted,
+        )
+        assert "regenerate the production" in message
+        for name, r in _dependent_reads(v2).items():
+            _refused(r, "FILL_CYCLE_CONFIG_MISMATCH", persisted, where=name)
+        listed = _scene_refusal(v2)
+        assert [(a, state) for a, state, _ in listed] == [
+            (STOPES_ARTIFACT, "MALFORMED"),
+            (TIMELINE_ARTIFACT, "MALFORMED"),
+        ]
+        assert all("FILL_CYCLE_CONFIG_MISMATCH" in m for _, _, m in listed)
+        # a schedule is never (re)built on it either
+        _refused(c.post(f"{base}/design/timeline"), "FILL_CYCLE_CONFIG_MISMATCH")
+        # nothing was repaired: the stored bytes are still the ones written
+        assert (v2.derived / STOPES_ARTIFACT).read_bytes() == written[STOPES_ARTIFACT]
+    assert _hashes(v2) == before
+    _all_served(v2)
+
+
+def _b1_strip_plan(production: dict[str, Any]) -> None:
+    del production["fillCyclePlan"]
+
+
+def _b1_strip_cycles(timeline: dict[str, Any]) -> None:
+    del timeline["production"]["fillCycles"]
+    del timeline["production"]["fillCycleMode"]
+    del timeline["metrics"]["fillCycleCount"]
+
+
+def test_b1_a_v2_scenario_whose_results_lost_every_fill_cycle_key_is_not_a_per_cut_mine(
+    v2: TabularStack,
+) -> None:
+    """Review B1, reproduction 2: the production lost its plan AND the
+    timeline lost its cycles, mode and count. Nothing on disk names a fill
+    cycle any more except the scenario — and the pair check, which compares
+    the two artifacts with each other, has nothing to object to. The scenario
+    boundary does: the mine declares PANEL_LIFT_V2."""
+    c, base = v2.client, _api(v2)
+    before = _hashes(v2)
+    with _stored(v2, production=_b1_strip_plan, timeline=_b1_strip_cycles) as written:
+        production = json.loads(written[STOPES_ARTIFACT])
+        timeline = json.loads(written[TIMELINE_ARTIFACT])
+        assert not any(_mentions_fill_cycle(data) for data in written.values())
+        # the pair alone is blind to it (why the scenario must be consulted) …
+        assert verify_fill_cycle_timeline(production, timeline) is None
+        assert timeline_summary_failure(timeline) is None
+        # … and it is still the 3·336 + 2·84 schedule of the fill cycle
+        assert timeline["metrics"]["productionTaskCount"] == 1176
+        _refused(
+            c.get(f"{base}/design/production"),
+            STOPES_ARTIFACT,
+            "FILL_CYCLE_RESULT_MISSING",
+            "the scenario declares the PANEL_LIFT_V2 fill cycle",
+        )
+        for name, r in _dependent_reads(v2).items():
+            _refused(r, "FILL_CYCLE_RESULT_MISSING", where=name)
+        assert [(a, state) for a, state, _ in _scene_refusal(v2)] == [
+            (STOPES_ARTIFACT, "MALFORMED"),
+            (TIMELINE_ARTIFACT, "MALFORMED"),
+        ]
+        for name, path in ((n, v2.derived / n) for n in written):
+            assert path.read_bytes() == written[name], name
+    assert _hashes(v2) == before
+    _all_served(v2)
+
+
+def _b1_attach_plan(production: dict[str, Any]) -> None:
+    attach_plan(production, FILL)
+
+
+def test_b1_a_per_cut_scenario_beside_a_panel_lift_plan_is_refused(v1: TabularStack) -> None:
+    """The reverse direction: the scenario declares no fill cycle (PER_CUT_V1)
+    and the stored production carries a — perfectly well-formed — plan of its
+    own cuts."""
+    c, base = v1.client, _api(v1)
+    before = _hashes(v1)
+    with _stored(v1, production=_b1_attach_plan):
+        _refused(
+            c.get(f"{base}/design/production"),
+            STOPES_ARTIFACT,
+            "FILL_CYCLE_CONFIG_MISMATCH",
+            "the scenario declares none (PER_CUT_V1)",
+        )
+        for name, r in _dependent_reads(v1).items():
+            _refused(r, "FILL_CYCLE_CONFIG_MISMATCH", where=name)
+        assert [(a, state) for a, state, _ in _scene_refusal(v1)] == [
+            (STOPES_ARTIFACT, "MALFORMED"),
+            (TIMELINE_ARTIFACT, "MALFORMED"),
+        ]
+    assert _hashes(v1) == before
+    _all_served(v1)
+
+
+def test_b1_the_scenario_and_the_production_are_one_observation(
+    v1: TabularStack, v2: TabularStack
+) -> None:
+    """The reader judges the production against the scenario document it
+    observed under the SAME lock hold (``ArtifactSnapshot.scenario_data``) —
+    never a second look at the file: the same production bytes are VALID
+    beside the scenario they were captured with and MALFORMED beside another
+    one, without touching the file system in between."""
+    reader = ArtifactReader(v2.store)
+    snapshot = reader.snapshot(v2.sid, (STOPES_ARTIFACT, TIMELINE_ARTIFACT))
+    assert snapshot.scenario_data == v2.store.scenario_path(v2.sid).read_bytes()
+    assert reader.read(snapshot, STOPES_ARTIFACT).state == STATE_VALID
+    assert reader.read(snapshot, TIMELINE_ARTIFACT).state == STATE_VALID
+    per_cut = v1.store.scenario_path(v1.sid).read_bytes()
+    other = dataclasses.replace(snapshot, scenario_data=per_cut)
+    for name in (STOPES_ARTIFACT, TIMELINE_ARTIFACT):
+        read = reader.read(other, name)
+        assert read.state == STATE_MALFORMED, name
+        assert "the scenario declares none (PER_CUT_V1)" in str(read.error), name
+    # a snapshot that does not observe the production does not read the scenario
+    assert reader.snapshot(v2.sid, ()).scenario_data is None
+    # … and a scenario document that cannot be read is the scenario's own
+    # refusal, never a reason to refuse (or to pass) the production here
+    unreadable = dataclasses.replace(snapshot, scenario_data=None)
+    assert reader.read(unreadable, STOPES_ARTIFACT).state == STATE_VALID
+
+
+def test_b1_reads_that_must_stay_as_they_were(v1: TabularStack, tmp_path: Path) -> None:
+    """A normal per-cut mine is served and names no fill cycle; a mine before
+    generation answers its own not-generated codes (a PANEL_LIFT_V2 scenario
+    included — a declaration without ANY production is not a mismatch)."""
+    _all_served(v1)
+    assert not _mentions_fill_cycle((v1.derived / STOPES_ARTIFACT).read_bytes())
+    stack = _full_stack(
+        tmp_path / "e1-before", "CUT_AND_FILL", {"kind": "CUT_AND_FILL", "fillCycle": FILL}
+    )
+    try:
+        c, base = stack.client, _api(stack)
+        # a scenario PUT clears the world and every derived file (rule 40)
+        _put_fill_cycle(stack, {**FILL, "preparationDaysPerCycle": 4.0})
+        r = c.get(f"{base}/design/production")
+        assert (r.status_code, r.json()["detail"]["code"]) == (409, "WORLD_NOT_GENERATED")
+        _post(c, f"{base}/world/generate")
+        for route, code in (
+            ("design/production", "STOPES_NOT_GENERATED"),
+            ("design/timeline", "TIMELINE_NOT_GENERATED"),
+        ):
+            r = c.get(f"{base}/{route}")
+            assert (r.status_code, r.json()["detail"]["code"]) == (409, code), route
+    finally:
+        stack.close()
+
+
+# -- B2 ----------------------------------------------------------------------- #
+
+
+def _b2(path: str, change: Callable[[Any], Any]) -> Callable[[dict[str, Any]], None]:
+    def mutate(timeline: dict[str, Any]) -> None:
+        node = timeline
+        *parents, leaf = path.split(".")
+        for key in parents:
+            node = node[key]
+        node[leaf] = change(node[leaf])
+
+    return mutate
+
+
+def _b2_drop_count(timeline: dict[str, Any]) -> None:
+    del timeline["metrics"]["fillCycleCount"]
+
+
+B2_CASES = [
+    (_b2("endDay", lambda day: day + 10.0), "is not the latest task end"),
+    (_b2("metrics.endDay", lambda day: day + 10.0), "metrics.endDay"),
+    (_b2("startDay", lambda _: 1.0), "startDay 1.0 is not day 0"),
+    (_b2("metrics.taskCount", lambda n: n + 1), "metrics.taskCount"),
+    (_b2("metrics.productionTaskCount", lambda n: n - 1), "metrics.productionTaskCount"),
+    (_b2("metrics.firstStopingDay", lambda day: day + 1.0), "metrics.firstStopingDay"),
+    (_b2_drop_count, "metrics.fillCycleCount None is not the integer count"),
+    (_b2("metrics.fillCycleCount", lambda n: n + 1), "metrics.fillCycleCount 85"),
+    (_b2("metrics.fillCycleCount", float), "metrics.fillCycleCount 84.0 is not the integer"),
+]
+
+
+@pytest.mark.parametrize(("mutate", "fragment"), B2_CASES)
+def test_b2_a_summary_the_tasks_do_not_carry_is_refused_before_anything_is_read_from_it(
+    v2: TabularStack, mutate: Any, fragment: str
+) -> None:
+    """Review B2: the timeline and everything built on it answer the typed
+    409 — nothing is computed from the stored summary. The production
+    artifact, which is not wrong, is still served."""
+    c, base = v2.client, _api(v2)
+    with _stored(v2, timeline=mutate) as written:
+        assert c.get(f"{base}/design/production").status_code == 200
+        for name, r in _dependent_reads(v2).items():
+            _refused(r, TIMELINE_ARTIFACT, fragment, where=name)
+        listed = _scene_refusal(v2)
+        assert [(a, state) for a, state, _ in listed] == [(TIMELINE_ARTIFACT, "MALFORMED")]
+        assert fragment in listed[0][2]
+        assert (v2.derived / TIMELINE_ARTIFACT).read_bytes() == written[TIMELINE_ARTIFACT]
+    _all_served(v2)
+
+
+def test_b2_ten_days_on_the_stored_end_day_no_longer_buy_fixed_cost(tmp_path: Path) -> None:
+    """The review's measurement, as a regression: with a fixed operating cost
+    of 20 000 per day, a stored ``endDay`` moved by 10 days (tasks and
+    quantities untouched) used to be served with 200 000 more fixed cost and
+    another NPV. It is refused; the restored file prices exactly as before."""
+    stack = _full_stack(
+        tmp_path / "e1-b2", "CUT_AND_FILL", {"kind": "CUT_AND_FILL", "fillCycle": FILL}
+    )
+    try:
+        _put_config(stack, dict(fx.config_doc(), fixedOperatingCostPerDay=20000.0))
+        c, base = stack.client, _api(stack)
+        clean = _get(c, f"{base}/analysis")
+        end_day = clean["schedule"]["endDay"]
+        latest = max(t["endDay"] for t in stack.artifact(TIMELINE_ARTIFACT)["tasks"])
+        assert end_day == latest
+        summary = clean["economics"]["summary"]
+        assert summary["fixedOperatingCost"] == pytest.approx(20000.0 * end_day, rel=1e-12)
+        with _stored(stack, timeline=_b2("endDay", lambda day: day + 10.0)):
+            for name, r in _dependent_reads(stack).items():
+                _refused(r, TIMELINE_ARTIFACT, "is not the latest task end", where=name)
+        assert _get(c, f"{base}/analysis")["economics"]["summary"] == summary
+    finally:
+        stack.close()

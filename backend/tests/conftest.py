@@ -74,6 +74,10 @@ MODULE_MARKERS: dict[str, tuple[str, ...]] = {
     # files (two module-scoped stacks plus one per-test stack with three
     # regenerations)
     "test_fill_cycle_e2e": ("e2e",),
+    # PR #65 review B3: the comparison script run for real through its command
+    # line on the small mine (three rows + the one-factor experiments, a
+    # not-applicable limit and a failing row: about two minutes)
+    "test_e1_compare_cli": ("e2e",),
     # Hardening H1 §4.5: the guided-workflow shell in a real headless browser
     # over a live backend + Vite dev server (one BASELINE chain: minutes)
     "test_shell_e2e": ("e2e", "slow"),

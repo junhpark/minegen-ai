@@ -703,11 +703,27 @@ scenario `PUT`: every derived file is invalidated (rule 40).
 | `GET …/analysis` | `production.detail.fillCycleMode / fillCycleCount / cementedFillCycleCount` |
 | `POST …/export/mine-exchange`, `…/export/anylogic` | `manifest.extensions.cutFillFillCycles` and the fields it lists (`docs/mine-exchange.md`); `data/fill_cycles.csv` (`docs/external-adapters.md`) |
 
-A stored `timeline.json` that does not hold the fill-cycle contract against
-the `stopes.json` beside it (a task dropped, re-anchored, re-linked or
-re-timed; a plan present on one side only) is not a usable document: **409
-`ARTIFACT_MALFORMED`** on the timeline, analysis, time-series, what-if and
-export reads, and one entry of **409 `SCENE_ARTIFACT_INVALID`** on the scene.
+What a READ refuses (rule 233; nothing is repaired — the message says what to
+regenerate). The scenario document, `stopes.json` and `timeline.json` are
+judged as ONE observation, taken under one lock hold:
+
+| stored state | `GET …/design/production` | `GET …/design/timeline` · analysis · time series · what-if · both exports | `GET …/scene` |
+|---|---|---|---|
+| the production was generated under another declared fill cycle (mode, preparation days or strike limit differ from the scenario's): `FILL_CYCLE_CONFIG_MISMATCH` | **409 `ARTIFACT_MALFORMED`** (`stopes.json`) | **409 `ARTIFACT_MALFORMED`** | **409 `SCENE_ARTIFACT_INVALID`**: `stopes.json`, `timeline.json` |
+| the scenario declares `PANEL_LIFT_V2` and the production carries no plan — even when the timeline names no fill cycle either: `FILL_CYCLE_RESULT_MISSING` | 409 | 409 | 409: both |
+| the scenario declares none (`PER_CUT_V1`) and the production carries a plan: `FILL_CYCLE_CONFIG_MISMATCH` | 409 | 409 | 409: both |
+| the timeline does not hold the fill-cycle contract against the production beside it (a task dropped, re-anchored, re-linked or re-timed; cycles on one side only; `metrics.fillCycleCount` missing, not an integer or not the plan's count; `releaseDay` ≠ the CURE end) | 200 | 409 | 409: `timeline.json` |
+| **every method** — the timeline's summary is not the summary of its own tasks: `startDay` ≠ 0, `endDay` or `metrics.endDay` ≠ the latest task end, a task count or `firstStopingDay` its tasks do not carry | 200 | 409, before any figure is computed from it | 409: `timeline.json` |
+
+`POST …/design/timeline` never builds a schedule — a FAILED one or a per-cut
+one — on a production of the first three rows (409, the same message);
+regenerating the production, then the schedule, is the recovery. The what-if
+answers 409 for a source that cannot be read; its 200 with `status: "FAILED"`
+is reserved for a reschedule that was computed and failed.
+A `status: "FAILED"` production (for example
+`FILL_CYCLE_STRIKE_LIMIT_EXCEEDED`) is still served with its reason, and a
+mine before generation still answers `STOPES_NOT_GENERATED` /
+`TIMELINE_NOT_GENERATED`.
 
 ## Reading a persisted artifact (AC-01F)
 
