@@ -331,8 +331,8 @@ does not call the application's queue or its verifier:
 - limits at the baseline's concurrency change no task window;
 - the same request twice is the same response; no stored file changed.
 
-Result of the run above: 4 rows × 13 cases = 52 cases, every check holds,
-verdict PASS, exit 0.
+Result of the run above: 4 rows × 13 cases = 52 cases, 1,058 checks, every
+one holds, verdict PASS, exit 0.
 
 | acceptance test | where |
 | --- | --- |
@@ -350,15 +350,18 @@ verdict PASS, exit 0.
 
 | row | tasks | generation s | POST 2/2/2/1 median of 3 (s) | response bytes | peak Python allocations (MB) | cases | checks per case |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| L | 1,489 | 84.1 | 0.125 | 9,636 | 18.7 | 13 | 19–21 |
-| C1 | 17,113 | 62.1 | 1.199 | 34,731 | 140.0 | 13 | 19–20 |
-| C2 | 12,073 | 66.3 | 1.597 | 19,218 | 134.6 | 13 | 19–20 |
-| R | 19,021 | 44.7 | 1.726 | 37,817 | 182.9 | 13 | 19–20 |
+| L | 1,489 | 78.9 | 0.110 | 9,629 | 18.4 | 13 | 20–22 |
+| C1 | 17,113 | 66.6 | 1.147 | 34,724 | 140.0 | 13 | 20–21 |
+| C2 | 12,073 | 68.1 | 1.899 | 19,211 | 134.6 | 13 | 20–21 |
+| R | 19,021 | 43.5 | 1.645 | 37,807 | 182.9 | 13 | 20–21 |
 
-Generation is the existing mine generation, once per row. The whole run took
-503 s here (4 CPUs). No performance target has been approved, so none is a
-pass criterion. The queue itself is `O(n log n)` in the number of tasks; a
-limit above the task count allocates nothing (units are created when used).
+One run on commit `bb2de55` (clean tree, 4 CPUs): 516 s in all. Generation is
+the existing mine generation, once per row. The seconds and megabytes differ
+from run to run (the run before it took 503 s); the task counts, response
+sizes and check counts do not. No performance target has been approved, so
+none is a pass criterion. The queue itself is `O(n log n)` in the number of
+tasks; a limit above the task count allocates nothing (units are created when
+used).
 
 ## Not modelled
 

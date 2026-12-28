@@ -648,6 +648,16 @@ function CompareRow({
   )
 }
 
+/** Nine columns in a panel that can be 800 px wide: every cell keeps a gap to
+ * its neighbour (a right-aligned figure must never touch the left-aligned
+ * text beside it), a wrapped header sits on the line of its column and the
+ * operation's name stays on one line. */
+const GROUP_FIRST = 'whitespace-nowrap pr-1.5 text-left'
+const GROUP_NUM = 'px-1.5 text-right'
+const GROUP_LAST = 'pl-1.5 text-left'
+/** `break-keep`: a Korean header wraps between words, never inside one. */
+const GROUP_HEAD = 'break-keep pb-0.5 align-bottom font-normal'
+
 function GroupTable({ payload }: { payload: CapacityPayload }) {
   return (
     <div className="mt-3" data-testid="capacity-groups">
@@ -656,15 +666,17 @@ function GroupTable({ payload }: { payload: CapacityPayload }) {
         <table className="readout w-full border-collapse text-[10px]">
           <thead>
             <tr className="text-mute">
-              <th className="text-left font-normal">{tr('Operation')}</th>
-              <th className="text-right font-normal">{tr('Limit')}</th>
-              <th className="text-right font-normal">{tr('At once: baseline → with limits')}</th>
-              <th className="text-right font-normal">{tr('Highest rate at once')}</th>
-              <th className="text-right font-normal">{tr('Busy unit-days')}</th>
-              <th className="text-right font-normal">{tr('Occupancy of the limit')}</th>
-              <th className="text-right font-normal">{tr('Tasks that waited')}</th>
-              <th className="text-right font-normal">{tr('Waiting days: sum / longest')}</th>
-              <th className="text-left font-normal">{tr('Longest-waiting task')}</th>
+              <th className={`${GROUP_FIRST} ${GROUP_HEAD}`}>{tr('Operation')}</th>
+              <th className={`${GROUP_NUM} ${GROUP_HEAD}`}>{tr('Limit')}</th>
+              <th className={`${GROUP_NUM} ${GROUP_HEAD}`}>
+                {tr('At once: baseline → with limits')}
+              </th>
+              <th className={`${GROUP_NUM} ${GROUP_HEAD}`}>{tr('Highest rate at once')}</th>
+              <th className={`${GROUP_NUM} ${GROUP_HEAD}`}>{tr('Busy unit-days')}</th>
+              <th className={`${GROUP_NUM} ${GROUP_HEAD}`}>{tr('Occupancy of the limit')}</th>
+              <th className={`${GROUP_NUM} ${GROUP_HEAD}`}>{tr('Tasks that waited')}</th>
+              <th className={`${GROUP_NUM} ${GROUP_HEAD}`}>{tr('Waiting days: sum / longest')}</th>
+              <th className={`${GROUP_LAST} ${GROUP_HEAD}`}>{tr('Longest-waiting task')}</th>
             </tr>
           </thead>
           <tbody>
@@ -674,28 +686,30 @@ function GroupTable({ payload }: { payload: CapacityPayload }) {
                 className="border-t border-rock-800 text-chalk-dim"
                 data-group={r.group}
               >
-                <td className="py-0.5">{tr(GROUP_LABEL[r.group])}</td>
-                <td className="text-right">{fmt0(r.limit)}</td>
+                <td className={`${GROUP_FIRST} py-0.5`}>{tr(GROUP_LABEL[r.group])}</td>
+                <td className={GROUP_NUM}>{fmt0(r.limit)}</td>
                 {r.applicable ? (
                   <>
-                    <td className="text-right">
+                    <td className={`${GROUP_NUM} whitespace-nowrap`}>
                       {fmt0(r.baselineMaxConcurrent)} → {fmt0(r.constrainedMaxConcurrent)}
                     </td>
-                    <td className="text-right">{rateText(r.constrainedMaxRate, r.rateUnit)}</td>
-                    <td className="text-right">{fmt1(r.busySlotDays)}</td>
-                    <td className="text-right">
+                    <td className={`${GROUP_NUM} whitespace-nowrap`}>
+                      {rateText(r.constrainedMaxRate, r.rateUnit)}
+                    </td>
+                    <td className={GROUP_NUM}>{fmt1(r.busySlotDays)}</td>
+                    <td className={`${GROUP_NUM} whitespace-nowrap`}>
                       {r.occupancy === null ? '—' : `${fmt2(r.occupancy * 100)} %`}
                     </td>
-                    <td className="text-right">
+                    <td className={`${GROUP_NUM} whitespace-nowrap`}>
                       {fmt0(r.waitedTaskCount)} / {fmt0(r.taskCount)}
                     </td>
-                    <td className="text-right">
+                    <td className={`${GROUP_NUM} whitespace-nowrap`}>
                       {fmt1(r.directWaitDaysTotal)} / {fmt1(r.directWaitDaysMax)}
                     </td>
-                    <td className="break-all text-left">{r.longestWaitTaskId ?? '—'}</td>
+                    <td className={`${GROUP_LAST} break-all`}>{r.longestWaitTaskId ?? '—'}</td>
                   </>
                 ) : (
-                  <td className="text-right text-mute" colSpan={7}>
+                  <td className="pl-1.5 text-right text-mute" colSpan={7}>
                     {tr('This method schedules no such task: the limit applies to nothing.')}
                   </td>
                 )}
