@@ -18,10 +18,13 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+import minegen.analysis.evaluation as evaluation_module
 import minegen.analysis.sensitivity as sensitivity_module
 import minegen.services.scenario_service as scenario_service_module
+from minegen.analysis.economics import config_revision
 from minegen.analysis.evaluation import (
     EvaluationProvenance,
+    EvaluationProvenanceMismatchError,
     EvaluationSnapshot,
     ObservedFile,
     evaluate_case,
@@ -47,12 +50,20 @@ from minegen.services.scenario_service import (
 )
 from tests import analysis_support as fx
 from tests.conftest import small_scenario
-from tests.evaluation_support import as_version_1
+from tests.evaluation_support import Watch, as_version_1
 
 
 def _inputs(**kw: Any) -> SensitivityInputs:
+    """Inputs as a capture hands them over. The support fixture names a
+    placeholder for the content revision of the assumptions; an input set
+    carries the revision OF the configuration it holds."""
+    analysis = fx.inputs(**kw)
+    economics = analysis.economics
     return SensitivityInputs(
-        analysis=fx.inputs(**kw),
+        analysis=dataclasses.replace(
+            analysis,
+            economics_revision=None if economics is None else config_revision(economics),
+        ),
         ramp_payload=None,
         levels_payload=None,
         accesses_payload=None,
@@ -60,7 +71,66 @@ def _inputs(**kw: Any) -> SensitivityInputs:
     )
 
 
+def _bare(inputs: SensitivityInputs) -> SensitivityInputs:
+    """The same mine without assumptions."""
+    return dataclasses.replace(
+        inputs,
+        analysis=dataclasses.replace(inputs.analysis, economics=None, economics_revision=None),
+    )
+
+
+LEGACY_RAMP = "decline_smoothed.json"
+SELECTED_RAMP = "layout_v2_selected.json"
+
+
+def _record(inputs: SensitivityInputs, **over: Any) -> EvaluationProvenance:
+    """The provenance a capture of ``inputs`` records: every file the inputs
+    were read from, at the revision the inputs carry, and the files nothing
+    was read from as absent."""
+    a = inputs.analysis
+    ramp = inputs.ramp_payload
+    source = None if not a.world_generated else "LEGACY" if ramp is None else ramp["activeSource"]
+    owning = LEGACY_RAMP if source == "LEGACY" else SELECTED_RAMP
+    observed: dict[str, str | None] = {
+        "network.json": None if a.network is None else a.network.revision,
+        "stopes.json": None if a.production is None else a.production.revision,
+        "timeline.json": None if a.timeline is None else a.timeline.revision,
+        LEGACY_RAMP: None,
+        SELECTED_RAMP: None,
+        "levels.json": None if inputs.levels_payload is None else "levels-rev",
+        "level_accesses.json": None if inputs.accesses_payload is None else "accesses-rev",
+        "shafts.json": None if inputs.shafts_payload is None else "shafts-rev",
+        "ramp_source.json": None,
+        "layout_v2.json": None,
+    }
+    if ramp is not None:
+        observed[owning] = ramp["sourceRevision"] if source == "LEGACY" else "selected-rev"
+    base: dict[str, Any] = {
+        "scenario_id": a.scenario.id,
+        "scenario_revision": a.scenario_revision,
+        "arrays_revision": "arrays-rev" if a.world_generated else None,
+        "world_record": ObservedFile("world.json", a.world_generated, "world-rev"),
+        "files": tuple(
+            ObservedFile(name, revision is not None, revision)
+            for name, revision in sorted(observed.items())
+        ),
+        "economics_file_revision": None if a.economics is None else "eco-file-rev",
+        "economics_revision": a.economics_revision,
+        "world_generated": a.world_generated,
+        "active_ramp_source": source,
+    }
+    base.update(over)
+    return EvaluationProvenance(**base)
+
+
+def _snapshot(inputs: SensitivityInputs | None = None) -> EvaluationSnapshot:
+    held = _inputs() if inputs is None else inputs
+    return EvaluationSnapshot(held, _record(held))
+
+
 def _provenance(**over: Any) -> EvaluationProvenance:
+    """A record with placeholder values — for what a record IS (its
+    fingerprint); a snapshot takes the record of its inputs, ``_record``."""
     base: dict[str, Any] = {
         "scenario_id": "in-memory",
         "scenario_revision": "scenario-rev",
@@ -108,7 +178,7 @@ def _change_everything_nested(held: SensitivityInputs) -> None:
 
 def test_a2_02_a_snapshot_built_from_objects_the_caller_keeps_shares_none_of_them() -> None:
     held = _inputs()
-    snapshot = EvaluationSnapshot(held, _provenance())
+    snapshot = EvaluationSnapshot(held, _record(held))
     identifier = snapshot.content_id()
     before = {
         "base": _dump(evaluate_case(snapshot, WhatIfFactors())),
@@ -129,7 +199,7 @@ def test_a2_02_a_snapshot_built_from_objects_the_caller_keeps_shares_none_of_the
     # ownership transfer), which is exactly what a shallow copy would amount
     # to here. A constructor that copied one level only would fail above.
     shared = _inputs()
-    sharing = EvaluationSnapshot.adopting(dataclasses.replace(shared), _provenance())
+    sharing = EvaluationSnapshot.adopting(dataclasses.replace(shared), _record(shared))
     assert _dump(evaluate_case(sharing, COSTLIER)) == before["costlier"]
     economics = shared.analysis.economics
     assert economics is not None
@@ -143,7 +213,7 @@ def test_a2_02_a_snapshot_built_from_objects_the_caller_keeps_shares_none_of_the
 
 
 def test_a2_02_nothing_a_snapshot_hands_out_can_change_what_it_evaluates_next() -> None:
-    snapshot = EvaluationSnapshot(_inputs(), _provenance())
+    snapshot = _snapshot()
     first = _dump(evaluate_case(snapshot, COSTLIER))
     identifier = snapshot.content_id()
 
@@ -186,7 +256,7 @@ def test_a2_02_nothing_a_snapshot_hands_out_can_change_what_it_evaluates_next() 
 
 
 def test_a2_02_a_snapshot_is_fixed() -> None:
-    snapshot = EvaluationSnapshot(_inputs(), _provenance())
+    snapshot = _snapshot()
     for name in ("_inputs", "_provenance", "_verified", "provenance", "anything"):
         with pytest.raises(AttributeError, match="fixed"):
             setattr(snapshot, name, None)
@@ -200,8 +270,9 @@ def test_a2_02_a_snapshot_is_fixed() -> None:
     assert isinstance(snapshot.provenance.files, tuple)
     # a copy of a fixed thing is the thing
     assert copy.copy(snapshot) is snapshot and copy.deepcopy(snapshot) is snapshot
-    assert snapshot.scenario_id == "in-memory"
-    assert "in-memory" in repr(snapshot) and "ramp" not in repr(snapshot)
+    held = snapshot.inputs().analysis.scenario.id
+    assert snapshot.scenario_id == held
+    assert held in repr(snapshot) and "ramp" not in repr(snapshot)
 
 
 # --------------------------------------------------------------------------- #
@@ -219,32 +290,42 @@ def _reordered(document: Any) -> Any:
 def test_the_content_id_is_what_an_evaluation_reads_and_nothing_else() -> None:
     scenario = fx.scenario()  # ONE document: a new scenario has a new id, which is content
 
-    def identifier(inputs: SensitivityInputs, **provenance: Any) -> str:
-        same_mine = dataclasses.replace(
+    def same_mine(inputs: SensitivityInputs) -> SensitivityInputs:
+        return dataclasses.replace(
             inputs, analysis=dataclasses.replace(inputs.analysis, scenario=scenario)
         )
-        return EvaluationSnapshot(same_mine, _provenance(**provenance)).content_id()
+
+    def identifier(inputs: SensitivityInputs, **record: Any) -> str:
+        held = same_mine(inputs)
+        return EvaluationSnapshot(held, _record(held, **record)).content_id()
 
     reference = identifier(_inputs())
     assert len(reference) == 64 and reference == identifier(_inputs())  # deterministic
-    assert EvaluationSnapshot(_inputs(), _provenance()).content_id() != reference  # another id
+    assert _snapshot().content_id() != reference  # another id
 
-    # where it came from is not content: other revisions, another mine id in
-    # the record, the same content
+    # where it came from is not content. What only the record knows …
     assert reference == identifier(
         _inputs(),
-        scenario_id="elsewhere",
-        scenario_revision="r2",
+        arrays_revision="a2",
+        world_record=ObservedFile("world.json", True, "w2"),
         economics_file_revision="f2",
-        files=(),
     )
+    # … and every revision the inputs carry, moved in the inputs AND in the
+    # record of them: the same documents read from files written again
     moved = _inputs()
+    a = moved.analysis
+    assert a.network is not None and a.production is not None and a.timeline is not None
     renamed = dataclasses.replace(
         moved,
         analysis=dataclasses.replace(
-            moved.analysis, scenario_revision="another", economics_revision="another"
+            a,
+            scenario_revision="another",
+            network=dataclasses.replace(a.network, revision="net-2"),
+            production=dataclasses.replace(a.production, revision="prod-2"),
+            timeline=dataclasses.replace(a.timeline, revision="tl-2"),
         ),
     )
+    assert _record(same_mine(renamed)) != _record(same_mine(moved))
     assert identifier(renamed) == reference
 
     # the order a document's keys were written in is not content …
@@ -261,35 +342,41 @@ def test_the_content_id_is_what_an_evaluation_reads_and_nothing_else() -> None:
     assert identifier(_inputs(config=config)) != reference
     assert identifier(_inputs(with_timeline=False)) != reference
     assert identifier(_inputs(world_generated=False)) != reference
-    with_ramp = dataclasses.replace(_inputs(), ramp_payload={})
-    assert identifier(with_ramp) != reference  # an empty document is not an absent one
-    unconfigured = dataclasses.replace(_inputs(), analysis=fx.inputs_without_config())
-    assert identifier(unconfigured) != reference
+    with_ramp = dataclasses.replace(_inputs(), ramp_payload={**_legacy_ramp(), "segments": []})
+    assert identifier(with_ramp) != reference  # an empty ramp is not an absent one
+    assert identifier(_bare(_inputs())) != reference
 
 
 def test_the_content_id_leaves_out_where_the_ramp_was_read_from_and_never_raises() -> None:
     scenario = fx.scenario()
 
-    def identifier(ramp: dict[str, Any] | None) -> str:
+    def on(ramp: dict[str, Any] | None) -> SensitivityInputs:
         base = _inputs()
-        inputs = dataclasses.replace(
+        return dataclasses.replace(
             base,
             analysis=dataclasses.replace(base.analysis, scenario=scenario),
             ramp_payload=ramp,
         )
-        return EvaluationSnapshot(inputs, _provenance()).content_id()
 
-    segments = [{"effectiveCenterline": {"points": [[0.0, 0.0, 0.0], [10.0, 0.0, -1.0]]}}]
-    stamped = {"segments": segments, "activeSource": "LEGACY", "sourceRevision": "rev-monday"}
+    def identifier(ramp: dict[str, Any] | None) -> str:
+        return _snapshot(on(ramp)).content_id()
+
+    stamped = _legacy_ramp("rev-monday")
+    segments = stamped["segments"]
     # the stat revision the Effective Ramp contract stamps on the document is
     # where it came from: the same ramp read from a file written again
     assert identifier(stamped) == identifier({**stamped, "sourceRevision": "rev-tuesday"})
-    assert identifier(stamped) == identifier({"segments": segments, "activeSource": "LEGACY"})
+    # … and the key itself is no content (a document without it is no
+    # captured ramp — a snapshot refuses it — so the identifier is asked)
+    unstamped = {k: v for k, v in stamped.items() if k != "sourceRevision"}
+    assert evaluation_module._content_id(on(unstamped)) == identifier(stamped)
+    (only,) = _refused(on(unstamped), _record(on(stamped)))
+    assert "decline_smoothed.json revision" in only
     # what the reschedule reads is content
     moved = [{"effectiveCenterline": {"points": [[0.0, 0.0, 0.0], [10.0, 0.0, -1.5]]}}]
     assert identifier({**stamped, "segments": moved}) != identifier(stamped)
-    assert identifier({**stamped, "activeSource": "LAYOUT_V2"}) != identifier(stamped)
-    assert identifier(None) != identifier({})
+    assert identifier({**_selected_ramp(), "segments": segments}) != identifier(stamped)
+    assert identifier(None) != identifier({**stamped, "segments": []})
     # a key of that name deeper in the document is the document's own
     nested = {**stamped, "segments": [{**segments[0], "sourceRevision": "a"}]}
     assert identifier(nested) != identifier(stamped)
@@ -300,13 +387,14 @@ def test_the_content_id_leaves_out_where_the_ramp_was_read_from_and_never_raises
 
 
 def test_a_snapshot_is_built_once_and_stays_in_its_process() -> None:
-    files = [ObservedFile("network.json", True, "net-rev")]
-    provenance = dataclasses.replace(_provenance(), files=files)  # type: ignore[arg-type]
-    snapshot = EvaluationSnapshot(_inputs(), provenance)
+    held = _inputs()
+    files = list(_record(held).files)
+    provenance = dataclasses.replace(_record(held), files=files)  # type: ignore[arg-type]
+    snapshot = EvaluationSnapshot(held, provenance)
     # the record is immutable whatever sequence it was built with
-    assert snapshot.provenance.files == (ObservedFile("network.json", True, "net-rev"),)
-    files.append(ObservedFile("stopes.json", False, None))
-    assert len(snapshot.provenance.files) == 1
+    assert snapshot.provenance.files == tuple(files) == _record(held).files
+    files.append(ObservedFile("sensors.json", False, None))
+    assert len(snapshot.provenance.files) == len(files) - 1
     # it is not serialized — said, instead of a lock that cannot be pickled
     import pickle
 
@@ -458,14 +546,12 @@ CASES: dict[str, WhatIfFactors] = {
 
 
 def test_a2_03_order_threads_and_another_mine_do_not_change_an_answer() -> None:
-    one = EvaluationSnapshot(_inputs(), _provenance())
+    one = _snapshot()
     config = fx.config_doc()
     config["grossRevenuePerMinedTonne"] = 9.0
-    other = EvaluationSnapshot(_inputs(config=config), _provenance(scenario_id="other"))
-    bare = EvaluationSnapshot(
-        dataclasses.replace(_inputs(), analysis=fx.inputs_without_config()),
-        _provenance(scenario_id="bare", economics_revision=None, economics_file_revision=None),
-    )
+    other = _snapshot(_inputs(config=config))
+    bare = _snapshot(_bare(_inputs()))
+    assert len({one.scenario_id, other.scenario_id, bare.scenario_id}) == 3
     snapshots = {"one": one, "other": other, "bare": bare}
     forward = {
         (s, c): _dump(evaluate_case(snapshot, CASES[c]))
@@ -496,7 +582,7 @@ def test_a2_03_order_threads_and_another_mine_do_not_change_an_answer() -> None:
 
 
 def test_a2_03_a_case_that_fails_changes_nothing_for_the_next() -> None:
-    snapshot = EvaluationSnapshot(_inputs(), _provenance())
+    snapshot = _snapshot()
     reference = _dump(evaluate_case(snapshot, COSTLIER))
     smuggled = WhatIfFactors()
     smuggled.development_rate = 0.0  # assignment is not validated by the model
@@ -510,7 +596,7 @@ def test_a2_03_a_case_that_fails_changes_nothing_for_the_next() -> None:
     # failure is not remembered as a result, and not hidden as "not available"
     timeline = fx.timeline_doc()
     timeline["tasks"].pop()
-    broken = EvaluationSnapshot(_inputs(timeline=timeline), _provenance(scenario_id="broken"))
+    broken = _snapshot(_inputs(timeline=timeline))
     for _ in range(2):
         with pytest.raises(AnalysisSourceInconsistentError):
             evaluate_case(broken, WhatIfFactors())
@@ -521,7 +607,7 @@ def test_a2_03_a_case_that_fails_changes_nothing_for_the_next() -> None:
 
 
 def test_a2_09_factors_and_perturbations_are_checked_on_entry() -> None:
-    snapshot = EvaluationSnapshot(_inputs(), _provenance())
+    snapshot = _snapshot()
     for field, value in (
         ("mining_rate", 0.0),
         ("mining_rate", -1.0),
@@ -558,12 +644,10 @@ def test_a2_09_the_grid_is_the_single_case_calculator_on_one_verified_base(
         return real(inputs)
 
     monkeypatch.setattr(sensitivity_module, "verified_base", counted)
-    import minegen.analysis.evaluation as evaluation_module
-
     monkeypatch.setattr(evaluation_module, "verified_base", counted)
 
     held = _inputs()
-    snapshot = EvaluationSnapshot(held, _provenance())
+    snapshot = EvaluationSnapshot(held, _record(held))
     grid = evaluate_sensitivity(snapshot)
     for factors in CASES.values():
         evaluate_case(snapshot, factors)
@@ -590,3 +674,274 @@ def test_a2_09_the_grid_is_the_single_case_calculator_on_one_verified_base(
             both = expected[value] is not None and _dump(base)[value] is not None
             expected[delta] = expected[value] - _dump(base)[value] if both else None
         assert _dump(case.outcome) == expected
+
+
+# --------------------------------------------------------------------------- #
+# R1 (PR #68 review) — a provenance is the record of THESE inputs, or there is
+# no snapshot. Both construction paths; before any evaluation; from memory.
+# --------------------------------------------------------------------------- #
+def _with_file(record: EvaluationProvenance, name: str, revision: str | None) -> Any:
+    """The record with ONE file observed differently (``None`` = absent)."""
+    return dataclasses.replace(
+        record,
+        files=tuple(
+            ObservedFile(name, revision is not None, revision) if f.name == name else f
+            for f in record.files
+        ),
+    )
+
+
+def _without_record_of(record: EvaluationProvenance, name: str) -> EvaluationProvenance:
+    return dataclasses.replace(record, files=tuple(f for f in record.files if f.name != name))
+
+
+def _legacy_ramp(revision: str = "ramp-rev") -> dict[str, Any]:
+    return {
+        "segments": [{"effectiveCenterline": {"points": [[0.0, 0.0, 0.0], [10.0, 0.0, -1.0]]}}],
+        "owningArtifact": LEGACY_RAMP,
+        "activeSource": "LEGACY",
+        "sourceRevision": revision,
+    }
+
+
+def _selected_ramp() -> dict[str, Any]:
+    return {
+        "segments": [{"effectiveCenterline": {"points": [[0.0, 0.0, 0.0], [10.0, 0.0, -1.0]]}}],
+        "owningArtifact": SELECTED_RAMP,
+        "activeSource": "LAYOUT_V2",
+        "sourceRevision": "the catalogue's, not this file's",
+    }
+
+
+BUILDERS = {"constructor": EvaluationSnapshot, "adopting": EvaluationSnapshot.adopting}
+
+
+def _refused(
+    inputs: SensitivityInputs, provenance: EvaluationProvenance, *, by: str = "constructor"
+) -> tuple[str, ...]:
+    """The mismatches a refusal names — and that NOTHING was read or computed
+    to find them: no file, no consistency check of the analysis, no case."""
+    computed: list[str] = []
+    real_base, real_case = evaluation_module.verified_base, evaluation_module.evaluate_what_if
+    evaluation_module.verified_base = lambda *a, **k: computed.append("base")  # type: ignore[assignment]
+    evaluation_module.evaluate_what_if = lambda *a, **k: computed.append("case")  # type: ignore[assignment]
+    try:
+        with Watch(reads=True) as watch, pytest.raises(ValueError) as refused:
+            BUILDERS[by](inputs, provenance)
+    finally:
+        evaluation_module.verified_base = real_base
+        evaluation_module.evaluate_what_if = real_case
+    assert computed == [] and dict(watch.reads) == {} and dict(watch.writes) == {}
+    assert type(refused.value) is EvaluationProvenanceMismatchError
+    assert refused.value.mismatches and all(
+        m in str(refused.value) for m in refused.value.mismatches
+    )
+    return refused.value.mismatches
+
+
+@pytest.mark.parametrize("by", sorted(BUILDERS))
+def test_r1_the_record_of_the_same_data_restores_the_snapshot(by: str) -> None:
+    held = _inputs()
+    captured = BUILDERS[by](held, _record(held))
+    reference = {
+        "base": _dump(evaluate_case(captured, WhatIfFactors())),
+        "costlier": _dump(evaluate_case(captured, COSTLIER)),
+        "grid": _dump(evaluate_sensitivity(captured, (10.0, -10.0))),
+    }
+    # what a caller would keep, and a snapshot built from it again
+    kept_inputs, kept_record = captured.inputs(), captured.provenance
+    restored = BUILDERS[by](kept_inputs, kept_record)
+    assert restored is not captured and restored.provenance == captured.provenance
+    assert restored.content_id() == captured.content_id()
+    for _ in range(2):
+        assert _dump(evaluate_case(restored, WhatIfFactors())) == reference["base"]
+        assert _dump(evaluate_case(restored, COSTLIER)) == reference["costlier"]
+        assert _dump(evaluate_sensitivity(restored, (10.0, -10.0))) == reference["grid"]
+    assert restored.is_intact() and captured.is_intact()
+    # every shape of inputs a capture hands over is the record of itself
+    for shaped in (
+        _inputs(world_generated=False, with_network=False, with_stopes=False, with_timeline=False),
+        _inputs(with_timeline=False),
+        _bare(_inputs()),
+        dataclasses.replace(_inputs(), ramp_payload=_legacy_ramp(), levels_payload={"levels": []}),
+        dataclasses.replace(
+            _inputs(),
+            ramp_payload=_selected_ramp(),
+            levels_payload={"levels": []},
+            accesses_payload={"accesses": []},
+            shafts_payload={"shafts": []},
+        ),
+    ):
+        assert BUILDERS[by](shaped, _record(shaped)).provenance == _record(shaped)
+
+
+@pytest.mark.parametrize("by", sorted(BUILDERS))
+def test_r1_the_inputs_of_one_mine_with_the_record_of_another_are_refused(by: str) -> None:
+    """The review's reproduction: ``EvaluationSnapshot(a.inputs(), b.provenance)``
+    was accepted, showed B's id over A's data and passed ``verify()``."""
+    config = fx.config_doc()
+    config["grossRevenuePerMinedTonne"] = 9.0
+    a, b = _inputs(), _inputs(config=config, with_timeline=False)
+    assert a.analysis.scenario.id != b.analysis.scenario.id
+    one, other = BUILDERS[by](a, _record(a)), BUILDERS[by](b, _record(b))
+
+    for inputs, record in ((one.inputs(), other.provenance), (other.inputs(), one.provenance)):
+        mismatches = _refused(inputs, record, by=by)
+        named = " | ".join(mismatches)
+        assert "scenario id" in named and "economics content revision" in named
+        assert "timeline.json" in named
+        assert inputs.analysis.scenario.id in named and record.scenario_id in named
+    # each with its own record is what it was
+    assert BUILDERS[by](one.inputs(), one.provenance).content_id() == one.content_id()
+    assert BUILDERS[by](other.inputs(), other.provenance).content_id() == other.content_id()
+
+
+def _record_changes() -> dict[str, tuple[Any, str]]:
+    """ONE thing of the record that the inputs contradict → what is named."""
+    return {
+        "scenario id": (
+            lambda r: dataclasses.replace(r, scenario_id="another-mine"),
+            "scenario id",
+        ),
+        "scenario revision": (
+            lambda r: dataclasses.replace(r, scenario_revision="scenario-rev-2"),
+            "scenario.json revision",
+        ),
+        "world generated": (
+            lambda r: dataclasses.replace(r, world_generated=False),
+            "world generated",
+        ),
+        "economics content": (
+            lambda r: dataclasses.replace(r, economics_revision="0" * 64),
+            "economics content revision",
+        ),
+        "economics without a file": (
+            lambda r: dataclasses.replace(r, economics_file_revision=None),
+            "economics.json",
+        ),
+        "network revision": (lambda r: _with_file(r, "network.json", "net-2"), "network.json"),
+        "production revision": (lambda r: _with_file(r, "stopes.json", "prod-2"), "stopes.json"),
+        "timeline revision": (lambda r: _with_file(r, "timeline.json", "tl-2"), "timeline.json"),
+        "timeline absent": (lambda r: _with_file(r, "timeline.json", None), "timeline.json"),
+        "timeline not observed": (
+            lambda r: _without_record_of(r, "timeline.json"),
+            "timeline.json",
+        ),
+        "ramp source": (
+            lambda r: dataclasses.replace(r, active_ramp_source="LAYOUT_V2"),
+            "active ramp source",
+        ),
+        "ramp revision": (lambda r: _with_file(r, LEGACY_RAMP, "ramp-2"), LEGACY_RAMP),
+        "ramp absent": (lambda r: _with_file(r, LEGACY_RAMP, None), LEGACY_RAMP),
+        "levels absent": (lambda r: _with_file(r, "levels.json", None), "levels.json"),
+        "shafts present": (lambda r: _with_file(r, "shafts.json", "shafts-2"), "shafts.json"),
+    }
+
+
+@pytest.mark.parametrize("by", sorted(BUILDERS))
+@pytest.mark.parametrize("change", sorted(_record_changes()))
+def test_r1_one_thing_that_differs_is_refused_and_named(change: str, by: str) -> None:
+    inputs = dataclasses.replace(
+        _inputs(), ramp_payload=_legacy_ramp(), levels_payload={"levels": []}
+    )
+    record = _record(inputs)
+    BUILDERS[by](inputs, record)  # the record of these inputs is accepted
+    alter, named = _record_changes()[change]
+    mismatches = _refused(inputs, alter(record), by=by)
+    assert len(mismatches) == 1 and named in mismatches[0], mismatches
+    # … and the same difference seen from the other side: inputs that moved
+    # under a record that did not
+    if change == "economics content":
+        config = fx.config_doc()
+        config["annualDiscountRate"] = 0.1000001
+        moved = dataclasses.replace(
+            _inputs(config=config),
+            ramp_payload=inputs.ramp_payload,
+            levels_payload=inputs.levels_payload,
+        )
+        moved = dataclasses.replace(
+            moved, analysis=dataclasses.replace(moved.analysis, scenario=inputs.analysis.scenario)
+        )
+        (only,) = _refused(moved, record, by=by)
+        assert "economics content revision" in only
+
+
+@pytest.mark.parametrize("by", sorted(BUILDERS))
+def test_r1_assumptions_that_are_not_in_the_record_at_all(by: str) -> None:
+    inputs = _inputs()
+    unrecorded = dataclasses.replace(
+        _record(inputs), economics_revision=None, economics_file_revision=None
+    )
+    mismatches = _refused(inputs, unrecorded, by=by)
+    assert len(mismatches) == 2 and all("economics" in m for m in mismatches), mismatches
+    # and the other way: a record of assumptions the inputs do not carry
+    bare = _bare(inputs)
+    configured = dataclasses.replace(
+        _record(bare), economics_revision="2" * 64, economics_file_revision="eco-file-rev"
+    )
+    mismatches = _refused(bare, configured, by=by)
+    assert len(mismatches) == 2 and all("economics" in m for m in mismatches), mismatches
+
+
+def test_r1_what_the_inputs_carry_and_what_they_do_not() -> None:
+    """The other direction of every presence: a document in the inputs that
+    no observed file accounts for, and an observed file the capture would
+    have read that the inputs do not carry."""
+    bare = _inputs(with_timeline=False)
+    record = _record(bare)
+    for name in ("timeline.json", LEGACY_RAMP, "levels.json", "shafts.json"):
+        (only,) = _refused(bare, _with_file(record, name, "there"))
+        assert name in only and "carry no" in only, only
+    # the level accesses are read for a LAYOUT_V2 ramp only: a file beside a
+    # LEGACY ramp is not something the inputs could carry
+    EvaluationSnapshot(bare, _with_file(record, "level_accesses.json", "there"))
+    layout = dataclasses.replace(_inputs(), ramp_payload=_selected_ramp())
+    (only,) = _refused(layout, _with_file(_record(layout), "level_accesses.json", "there"))
+    assert "level_accesses.json" in only
+    (only,) = _refused(layout, _with_file(_record(layout), SELECTED_RAMP, None))
+    assert SELECTED_RAMP in only
+    # a document the record cannot account for
+    for field, name in (
+        ("levels_payload", "levels.json"),
+        ("accesses_payload", "level_accesses.json"),
+        ("shafts_payload", "shafts.json"),
+    ):
+        carrying = dataclasses.replace(layout, **{field: {"anything": []}})  # type: ignore[arg-type]
+        (only,) = _refused(carrying, _record(layout))
+        assert name in only, only
+    # the inputs themselves: a configuration that is not the one they name
+    economics = _inputs().analysis.economics
+    assert economics is not None
+    renamed = dataclasses.replace(
+        bare, analysis=dataclasses.replace(bare.analysis, economics_revision="1" * 64)
+    )
+    mismatches = _refused(renamed, _record(bare))
+    assert any("economics" in m for m in mismatches)
+    # without a generated world nothing derived was read, whatever is on disk
+    cold = _inputs(
+        world_generated=False, with_network=False, with_stopes=False, with_timeline=False
+    )
+    left_over = _with_file(_with_file(_record(cold), "timeline.json", "old"), LEGACY_RAMP, "old")
+    EvaluationSnapshot(cold, left_over)
+
+
+def test_r1_what_the_inputs_cannot_tell_is_not_guessed() -> None:
+    """A file REVISION no input carries is recorded, never checked: the world
+    arrays and commit record, the assumption FILE (its content is checked),
+    the ramp-source switch and the catalogue, a file outside the read set."""
+    inputs = dataclasses.replace(_inputs(), ramp_payload=_legacy_ramp())
+    record = _record(inputs)
+    reference = EvaluationSnapshot(inputs, record)
+    for other in (
+        dataclasses.replace(record, arrays_revision="arrays-2"),
+        dataclasses.replace(record, world_record=ObservedFile("world.json", True, "world-2")),
+        dataclasses.replace(record, economics_file_revision="the same content, written again"),
+        _with_file(record, "ramp_source.json", "switch-2"),
+        _with_file(record, "layout_v2.json", "catalogue-2"),
+        dataclasses.replace(record, files=(*record.files, ObservedFile("sensors.json", True, "s"))),
+    ):
+        assert other != record and other.fingerprint() != record.fingerprint()
+        snapshot = EvaluationSnapshot(inputs, other)
+        assert snapshot.provenance == other
+        # … and where it came from is not what it is
+        assert snapshot.content_id() == reference.content_id()

@@ -31,6 +31,19 @@ verified baseline; no formula is repeated.
 
 What a snapshot guarantees:
 
+* **Its record is the record of its data.** A provenance that does not
+  describe the inputs it is handed with — another mine's, or this mine's at
+  another revision — is refused when the snapshot is built
+  (:class:`EvaluationProvenanceMismatchError`), by both construction paths,
+  before anything is evaluated and without a file being read: the scenario id
+  and revision, whether the world is generated, the revision of each analysis
+  source, the CONTENT revision of the assumptions, the active ramp source and
+  the file revision a LEGACY ramp carries, and which documents are there at
+  all. What the inputs cannot tell (the revision of the assumption FILE, the
+  world arrays, a file nothing was parsed from) is recorded and not guessed.
+  That is also the way back from stored documents:
+  ``EvaluationSnapshot(inputs, provenance)`` with what ``inputs()`` and
+  ``provenance`` handed out is the same snapshot again.
 * **It owns its data.** Built by the capture, it takes over objects that were
   parsed for it and that nobody else holds; built from objects a caller still
   holds (``EvaluationSnapshot(inputs, provenance)``), it takes a deep copy.
@@ -57,7 +70,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from minegen.analysis.economics import canonical_json
+from minegen.analysis.economics import canonical_json, config_revision
 from minegen.analysis.models import AnalysisSources
 from minegen.analysis.sensitivity import (
     DEFAULT_PERTURBATIONS_PCT,
@@ -71,12 +84,23 @@ from minegen.analysis.sensitivity import (
     evaluate_what_if,
     verified_base,
 )
+from minegen.core.artifacts import (
+    LAYOUT_V2_SELECTED_ARTIFACT,
+    LEGACY_RAMP_ARTIFACT,
+    LEVEL_ACCESSES_ARTIFACT,
+    LEVELS_ARTIFACT,
+    NETWORK_ARTIFACT,
+    SHAFTS_ARTIFACT,
+    STOPES_ARTIFACT,
+    TIMELINE_ARTIFACT,
+)
 
 #: the public evaluation contract (BE-05): what an experiment may import. The
 #: three request / result types are re-exported so that a caller of the entry
 #: needs no other module of the analysis.
 __all__ = [
     "EvaluationProvenance",
+    "EvaluationProvenanceMismatchError",
     "EvaluationSnapshot",
     "ObservedFile",
     "SensitivityPayload",
@@ -101,8 +125,10 @@ class ObservedFile:
 @dataclass(frozen=True)
 class EvaluationProvenance:
     """Where a snapshot came from — a RECORD. Immutable, never read by an
-    evaluation, and never compared with the mine by this module: the service
-    that captured decides whether the mine is still this.
+    evaluation, and never compared with the MINE by this module: the service
+    that captured decides whether the mine is still this. It IS compared with
+    the inputs it is handed with, once, when the snapshot is built
+    (``_provenance_mismatches``).
 
     Every file the capture observed is here, not only the five revisions a
     response shows (``AnalysisSources``): the scenario document, the world
@@ -111,6 +137,8 @@ class EvaluationProvenance:
     the content revision of the validated configuration and the revision of
     the file."""
 
+    #: the id of the captured scenario DOCUMENT (the store keeps a scenario
+    #: under its own id)
     scenario_id: str
     #: ``scenario.json`` — the revision of the bytes the document was parsed from
     scenario_revision: str
@@ -138,6 +166,131 @@ class EvaluationProvenance:
             tuple((f.name, f.present, f.revision) for f in self.files),
             self.economics_file_revision,
         )
+
+
+class EvaluationProvenanceMismatchError(ValueError):
+    """The provenance handed to a snapshot is not the record of the inputs
+    handed with it — the data of one mine under the record of another, or of
+    the same mine at another time. No snapshot is built. ``mismatches`` names
+    each difference; nothing was read or computed to find them."""
+
+    def __init__(self, mismatches: Sequence[str]) -> None:
+        self.mismatches = tuple(mismatches)
+        super().__init__(
+            "the provenance is not the record of these inputs — " + "; ".join(self.mismatches)
+        )
+
+
+#: the file an active ramp source is read from (``services/effective_ramp``)
+_RAMP_OWNER = {"LEGACY": LEGACY_RAMP_ARTIFACT, "LAYOUT_V2": LAYOUT_V2_SELECTED_ARTIFACT}
+
+
+def _provenance_mismatches(inputs: SensitivityInputs, p: EvaluationProvenance) -> list[str]:
+    """Everything BOTH sides state, compared — from memory, in a fixed order.
+
+    The inputs state: the id of the scenario document and the revision it was
+    bound at; whether the world is generated; each analysis source with the
+    revision of the file it was read from; the assumptions, whose CONTENT
+    revision is a function of the configuration itself; the ramp with its
+    active source and, for a LEGACY ramp, the revision of the file the
+    Effective Ramp contract stamped on it; and which of the owning-centerline
+    documents are there at all.
+
+    What the inputs do NOT state is not guessed: the world arrays and commit
+    record, the revision of the assumption FILE (the same content written
+    again is another file revision), the ramp-source switch and the
+    catalogue, the revision of a document that carries none (levels, level
+    accesses, shafts, a LAYOUT_V2 selection), and any file outside the read
+    set. A capture records them; the service compares them with the mine."""
+    a = inputs.analysis
+    out: list[str] = []
+
+    def differs(what: str, of_inputs: object, recorded: object) -> None:
+        out.append(f"{what}: the inputs have {of_inputs!r}, the provenance records {recorded!r}")
+
+    if a.scenario.id != p.scenario_id:
+        differs("scenario id", a.scenario.id, p.scenario_id)
+    if a.scenario_revision != p.scenario_revision:
+        differs("scenario.json revision", a.scenario_revision, p.scenario_revision)
+    if a.world_generated != p.world_generated:
+        differs("world generated", a.world_generated, p.world_generated)
+
+    content = None if a.economics is None else config_revision(a.economics)
+    if a.economics_revision != content:
+        out.append(
+            f"economics: the inputs name content revision {a.economics_revision!r}, the "
+            f"configuration they carry is {content!r}"
+        )
+    if p.economics_revision != content:
+        differs("economics content revision", content, p.economics_revision)
+    if (content is None) != (p.economics_file_revision is None):
+        out.append(
+            "economics.json: the inputs carry "
+            + ("no assumptions" if content is None else "assumptions")
+            + ", the provenance records "
+            + ("no file" if p.economics_file_revision is None else "a file")
+        )
+
+    files = {f.name: f for f in p.files}
+
+    def carried(name: str, what: str, *revision: object) -> None:
+        """The inputs carry a document read from ``name`` — and, where they
+        say so, the revision of the file it was read from."""
+        record = files.get(name)
+        if record is None or not record.present:
+            how = "no observation of it" if record is None else "it as absent"
+            out.append(f"{name}: the inputs carry {what}, the provenance records {how}")
+        elif revision and record.revision != revision[0]:
+            differs(f"{name} revision", revision[0], record.revision)
+
+    def not_carried(name: str, what: str) -> None:
+        """The capture would have read ``name``; the inputs carry nothing."""
+        record = files.get(name)
+        if record is not None and record.present:
+            out.append(
+                f"{name}: the provenance records it at {record.revision!r}, the inputs "
+                f"carry no {what}"
+            )
+
+    for name, read, what in (
+        (NETWORK_ARTIFACT, a.network, "network"),
+        (STOPES_ARTIFACT, a.production, "production"),
+        (TIMELINE_ARTIFACT, a.timeline, "timeline"),
+    ):
+        if read is not None:
+            carried(name, f"the {what}", read.revision)
+        elif a.world_generated:
+            not_carried(name, what)
+
+    ramp = inputs.ramp_payload
+    source = p.active_ramp_source
+    if ramp is not None and ramp.get("activeSource") != source:
+        differs("active ramp source", ramp.get("activeSource"), source)
+        source = None  # which file the ramp belongs to is not known either
+    owner = _RAMP_OWNER.get(source or "")
+    if owner is not None:
+        if ramp is None:
+            if a.world_generated:
+                not_carried(owner, "ramp")
+        elif source == "LEGACY":
+            carried(owner, "a LEGACY ramp", ramp.get("sourceRevision"))
+        else:
+            carried(owner, "a LAYOUT_V2 ramp")
+    for name, document, what, read_by_a_capture in (
+        (LEVELS_ARTIFACT, inputs.levels_payload, "levels", a.world_generated),
+        (
+            LEVEL_ACCESSES_ARTIFACT,
+            inputs.accesses_payload,
+            "level accesses",
+            a.world_generated and source == "LAYOUT_V2",
+        ),
+        (SHAFTS_ARTIFACT, inputs.shafts_payload, "shafts", a.world_generated),
+    ):
+        if document is not None:
+            carried(name, f"the {what}")
+        elif read_by_a_capture:
+            not_carried(name, what)
+    return out
 
 
 def _canonical(value: Any) -> str:
@@ -200,7 +353,9 @@ class EvaluationSnapshot:
     """The inputs of a what-if, fixed. See the module docstring for what it
     guarantees; build one with ``AnalysisService.capture_evaluation`` (from a
     mine) or ``EvaluationSnapshot(inputs, provenance)`` (from objects in
-    memory, which are copied)."""
+    memory, which are copied — the way a kept ``inputs()`` / ``provenance``
+    pair becomes a snapshot again). Either way the provenance must be the
+    record of those inputs: ``EvaluationProvenanceMismatchError`` otherwise."""
 
     __slots__ = ("_content", "_inputs", "_lock", "_provenance", "_verified")
 
@@ -233,6 +388,11 @@ class EvaluationSnapshot:
     def _take(self, inputs: SensitivityInputs, provenance: EvaluationProvenance) -> None:
         # the record is immutable whatever sequence the caller built it with
         provenance = replace(provenance, files=tuple(provenance.files))
+        # … and it is the record of THESE inputs, or there is no snapshot.
+        # Both construction paths end here, on the objects the snapshot keeps.
+        mismatches = _provenance_mismatches(inputs, provenance)
+        if mismatches:
+            raise EvaluationProvenanceMismatchError(mismatches)
         for name, value in (
             ("_inputs", inputs),
             ("_provenance", provenance),
@@ -262,7 +422,9 @@ class EvaluationSnapshot:
         )
 
     def __repr__(self) -> str:
-        p = self._provenance
+        p = getattr(self, "_provenance", None)  # a refused one holds nothing
+        if p is None:
+            return "EvaluationSnapshot(<refused: nothing was taken>)"
         return f"EvaluationSnapshot(scenario_id={p.scenario_id!r}, scenario={p.scenario_revision})"
 
     # -- what may be read from outside ------------------------------------- #

@@ -314,7 +314,9 @@ class AnalysisService:
             shafts_read = self._optional_read(snapshot, SHAFTS_ARTIFACT)
             shafts = None if shafts_read is None else shafts_read.raw
         provenance = EvaluationProvenance(
-            scenario_id=scenario_id,
+            # the id the captured DOCUMENT carries: the store keeps a scenario
+            # under its own id, and a snapshot refuses a record of another mine
+            scenario_id=scenario.id,
             scenario_revision=scenario_revision,
             arrays_revision=snapshot.arrays_revision,
             world_record=ObservedFile(

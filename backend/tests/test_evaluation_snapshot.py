@@ -25,6 +25,7 @@ step returns), never by waiting. The guarantees that need no mine are
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import shutil
@@ -39,7 +40,12 @@ import pytest
 import minegen.analysis.sensitivity as sensitivity_module
 import minegen.services.analysis_service as service_module
 from minegen.analysis.economics import EconomicsConfig, observe_economics, write_economics
-from minegen.analysis.evaluation import EvaluationSnapshot, evaluate_case, evaluate_sensitivity
+from minegen.analysis.evaluation import (
+    EvaluationProvenanceMismatchError,
+    EvaluationSnapshot,
+    evaluate_case,
+    evaluate_sensitivity,
+)
 from minegen.analysis.integrity import AnalysisSourceInconsistentError
 from minegen.analysis.sensitivity import (
     DEFAULT_PERTURBATIONS_PCT,
@@ -68,6 +74,7 @@ from minegen.services.scenario_service import (
 )
 from tests import analysis_support as fx
 from tests.evaluation_support import (
+    RECIPES,
     Mine,
     Mines,
     Watch,
@@ -1089,3 +1096,172 @@ def test_a2_11_the_cycle_survives_a_reschedule_and_e2_is_untouched(
         assert mine.client.get(mine.url("/design/timeline")).content == timeline_before
         assert compared["status"] == "AVAILABLE"
     assert snapshot.is_intact()
+
+
+# --------------------------------------------------------------------------- #
+# R1 (PR #68 review) — never one mine's data under another's record
+# --------------------------------------------------------------------------- #
+def _mix_refused(inputs: Any, provenance: Any) -> tuple[str, ...]:
+    """Refused on BOTH construction paths, with the same mismatches, and
+    without one file being looked at."""
+    found: list[tuple[str, ...]] = []
+    for build in (EvaluationSnapshot, EvaluationSnapshot.adopting):
+        with (
+            Watch(reads=True) as watch,
+            pytest.raises(EvaluationProvenanceMismatchError) as refused,
+        ):
+            build(inputs, provenance)
+        assert dict(watch.reads) == {} and dict(watch.writes) == {}
+        found.append(refused.value.mismatches)
+    assert found[0] == found[1] and found[0]
+    return found[0]
+
+
+def test_r1_every_mine_is_restored_from_what_its_snapshot_hands_out(
+    evaluation_mines: Mines,
+) -> None:
+    for name in RECIPES:
+        mine = evaluation_mines[name]
+        with unchanged(mine):
+            captured = _capture(mine)
+            restored = EvaluationSnapshot(captured.inputs(), captured.provenance)
+            assert restored.provenance == captured.provenance, name
+            assert restored.content_id() == captured.content_id(), name
+            for factors in (BASE, D120):
+                assert _dump(evaluate_case(restored, factors)) == _dump(
+                    evaluate_case(captured, factors)
+                ), name
+            assert restored.is_intact() and captured.is_intact()
+
+
+def test_r1_the_data_of_one_mine_under_the_record_of_another_is_refused(
+    evaluation_mines: Mines,
+) -> None:
+    """The review's reproduction. ``EvaluationSnapshot(l.inputs(), c2.provenance)``
+    was accepted: ``scenario_id`` said C2, the data was L, ``verify()`` passed
+    and ``is_intact()`` was true. Here: every pair of the six mines, both ways."""
+    longhole, panel_lift = evaluation_mines["longhole"], evaluation_mines["cut_fill_v2"]
+    with unchanged(longhole), unchanged(panel_lift):
+        a, b = _capture(longhole), _capture(panel_lift)
+        reference = _dump(evaluate_case(a, BASE)), _dump(evaluate_case(b, BASE))
+        for inputs, record in ((a.inputs(), b.provenance), (b.inputs(), a.provenance)):
+            named = " | ".join(_mix_refused(inputs, record))
+            assert inputs.analysis.scenario.id in named and record.scenario_id in named
+            for what in (
+                "scenario id",
+                "scenario.json revision",
+                "network.json revision",
+                "stopes.json revision",
+                "timeline.json revision",
+            ):
+                assert what in named, (what, named)
+        # each under its own record is what it was
+        assert _dump(evaluate_case(a, BASE)) == reference[0]
+        assert _dump(evaluate_case(b, BASE)) == reference[1]
+        own = EvaluationSnapshot(a.inputs(), a.provenance)
+        assert own.scenario_id == longhole.sid == own.inputs().analysis.scenario.id
+
+    captured = {name: _capture(evaluation_mines[name]) for name in RECIPES}
+    sources = {name: c.provenance.active_ramp_source for name, c in captured.items()}
+    assert set(sources.values()) == {"LEGACY", "LAYOUT_V2"}, sources
+    seen: set[str] = set()
+    for data_of, held in captured.items():
+        for record_of, other in captured.items():
+            if data_of == record_of:
+                continue
+            named = " | ".join(_mix_refused(held.inputs(), other.provenance))
+            assert "scenario id" in named, (data_of, record_of)
+            if sources[data_of] != sources[record_of]:
+                # a LEGACY ramp under the record of a LAYOUT_V2 mine, or the reverse
+                assert "active ramp source" in named, (data_of, record_of, named)
+                seen.add("source")
+            elif sources[data_of] == "LEGACY":
+                # the file revision the Effective Ramp contract stamped on it
+                assert "decline_smoothed.json revision" in named, (data_of, record_of, named)
+                seen.add("legacy revision")
+    assert "source" in seen, sources
+
+
+def test_r1_the_same_mine_with_one_thing_moved(evaluation_mines: Mines, tmp_path: Path) -> None:
+    mine = copy_of(evaluation_mines["longhole"], tmp_path / "moved")
+    try:
+        service = AnalysisService(mine.store)
+        a = service.capture_evaluation(mine.sid)
+        base = _dump(evaluate_case(a, BASE))
+
+        # 1. a REVISION only — the schedule file written again with its own
+        #    bytes: the same content, another record
+        _same_bytes_again(mine.derived / "timeline.json")
+        b = service.capture_evaluation(mine.sid)
+        assert b.content_id() == a.content_id() and b.provenance != a.provenance
+        for inputs, record in ((a.inputs(), b.provenance), (b.inputs(), a.provenance)):
+            (only,) = _mix_refused(inputs, record)
+            assert "timeline.json" in only and "revision" in only, only
+        #    … and the scenario document at another revision
+        elsewhen = dataclasses.replace(b.provenance, scenario_revision="0" * 16)
+        (only,) = _mix_refused(b.inputs(), elsewhen)
+        assert "scenario.json revision" in only, only
+
+        # 2. the assumptions — another CONTENT is refused …
+        r = mine.client.put(mine.url("/analysis/economics-config"), json=_config_b())
+        assert r.status_code == 200, r.text
+        c = service.capture_evaluation(mine.sid)
+        for inputs, record in ((b.inputs(), c.provenance), (c.inputs(), b.provenance)):
+            (only,) = _mix_refused(inputs, record)
+            assert "economics content revision" in only, only
+        #    … the same content in a file written again is a FILE revision no
+        #    input carries: recorded by the capture, not guessed by a snapshot
+        _same_bytes_again(mine.root / "economics.json")
+        d = service.capture_evaluation(mine.sid)
+        pc, pd = c.provenance, d.provenance
+        assert pd.economics_revision == pc.economics_revision == r.json()["revision"]
+        assert pd.economics_file_revision != pc.economics_file_revision
+        assert pd.fingerprint() != pc.fingerprint()
+        assert EvaluationSnapshot(c.inputs(), pd).content_id() == c.content_id() == d.content_id()
+
+        # 3. a derived artifact that is no longer there
+        (mine.derived / "timeline.json").unlink()
+        e = service.capture_evaluation(mine.sid)
+        assert e.inputs().analysis.timeline is None
+        (only,) = _mix_refused(d.inputs(), e.provenance)
+        assert "timeline.json" in only and "absent" in only, only
+        (only,) = _mix_refused(e.inputs(), d.provenance)
+        assert "timeline.json" in only and "carry no" in only, only
+
+        # every capture is still what it was under its own record
+        assert _dump(evaluate_case(a, BASE)) == base and a.is_intact()
+        for snapshot in (a, b, c, d, e):
+            again = EvaluationSnapshot(snapshot.inputs(), snapshot.provenance)
+            assert again.content_id() == snapshot.content_id()
+    finally:
+        mine.close()
+
+
+def test_r1_a_restored_snapshot_evaluates_after_the_mine_is_gone(
+    evaluation_mines: Mines, tmp_path: Path
+) -> None:
+    mine = copy_of(evaluation_mines["longhole"], tmp_path / "kept")
+    captured = _capture(mine)
+    kept_inputs, kept_record, kept_id = (
+        captured.inputs(),
+        captured.provenance,
+        captured.content_id(),
+    )
+    reference = {label: _dump(evaluate_case(captured, _factors(label))) for label in BODIES}
+    grid = _dump(evaluate_sensitivity(captured))
+    del captured
+    store, sid = mine.store, mine.sid
+    mine.close()
+    shutil.rmtree(tmp_path / "kept")
+    assert not store.scenario_path(sid).exists()
+
+    with Watch(reads=True) as watch:
+        restored = EvaluationSnapshot(kept_inputs, kept_record)
+        restored.verify()
+        for _ in range(2):
+            for label in BODIES:
+                assert _dump(evaluate_case(restored, _factors(label))) == reference[label], label
+        assert _dump(evaluate_sensitivity(restored)) == grid
+        assert restored.content_id() == kept_id and restored.is_intact()
+        assert restored.scenario_id == sid and restored.provenance == kept_record
+    assert dict(watch.reads) == {} and dict(watch.writes) == {}

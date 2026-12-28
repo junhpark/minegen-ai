@@ -1338,8 +1338,10 @@ def test_a2_12_the_real_entry_is_public_inside_the_boundary_and_needed_no_except
     named = json.dumps([policy["exceptions"], policy["lazyCycles"], policy["writeAuthority"]])
     assert ENTRY not in named
     assert not any(v.source == ENTRY or v.target == ENTRY for v in real.violations)
-    # it imports the calculator, the result models and ONE helper of the
-    # economics module — the canonical text of a configuration, not its storage
+    # it imports the calculator, the result models and TWO helpers of the
+    # economics module — the canonical text of a configuration and the content
+    # revision that is its hash, not its storage — and (R1: a record is
+    # compared with the inputs by file name) the NAMES of the artifacts
     imported = {
         (e.target, e.symbol, e.kind)
         for e in real.graph.edges
@@ -1349,10 +1351,15 @@ def test_a2_12_the_real_entry_is_public_inside_the_boundary_and_needed_no_except
         "analysis/economics.py",
         "analysis/models.py",
         "analysis/sensitivity.py",
+        "core/artifacts.py",
     }
     assert {symbol for target, symbol, _k in imported if target == "analysis/economics.py"} == {
-        "canonical_json"
+        "canonical_json",
+        "config_revision",
     }
+    names = {symbol for target, symbol, _k in imported if target == "core/artifacts.py"}
+    assert names and all(name.isupper() and name.endswith("_ARTIFACT") for name in names)
+    assert real.graph.calls.get("core/artifacts.py", {}) == {}  # constants: nothing is called
     assert {kind for _t, _s, kind in imported} == {"eager"}
     # and what it calls is the existing calculator, down to the scheduler
     reached = set(real.evaluation)
