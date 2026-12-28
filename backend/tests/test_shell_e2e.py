@@ -39,6 +39,10 @@ application's own label font is held, refused and corrupted.
 The stack is real: a uvicorn backend on a temporary data directory and the
 Vite dev server pointed at it, both on free ports; the browser is the
 Playwright Chromium (``MINEGEN_E2E_CHROMIUM`` or the Playwright default).
+Every server (backend, dev, preview) is started through ``start_server``
+(``tests/server_process_support.py``): it runs in its own process group, is
+registered for its stop the moment it exists and is stopped as a group —
+``npm`` / ``npx`` only launch the ``node`` process that serves.
 The test is skipped — never silently passed — when Playwright, Node or the
 browser are unavailable — unless ``MINEGEN_E2E_REQUIRED=1`` (the FULL e2e
 release gate, PR #53 review round 3 B3), where every such condition is a
@@ -52,7 +56,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -65,6 +68,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+from tests.server_process_support import start_server
 
 #: round 3 B3 — under the release gate a missing prerequisite fails the test
 REQUIRED = os.environ.get("MINEGEN_E2E_REQUIRED") == "1"
@@ -158,47 +163,52 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
         # server under test must not start baking the other two
         "MINEGEN_DEMOS_AUTOBAKE": "0",
     }
-    backend = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "uvicorn",
-            "minegen.main:app",
-            "--app-dir",
-            str(BACKEND_SRC),
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(api_port),
-            "--log-level",
-            "warning",
-        ],
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-    )
-    frontend = subprocess.Popen(
-        [
-            "npm",
-            "run",
-            "--silent",
-            "dev",
-            "--",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(web_port),
-            "--strictPort",
-        ],
-        cwd=FRONTEND,
-        # PR-3 round 4: the UI defaults to Korean; this test reads the ENGLISH
-        # source strings, so the dev server is pinned to `en` and the Korean
-        # default is exercised explicitly through the language switch below
-        env={**os.environ, "VITE_API_BASE_URL": api, "VITE_DEFAULT_LOCALE": "en"},
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-    )
-    try:
+    # each server is registered for its stop the moment it exists, so a later
+    # start or a readiness wait that fails still stops what is already
+    # running; they are stopped last first (dev server, then backend)
+    with contextlib.ExitStack() as servers:
+        start_server(
+            servers,
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "minegen.main:app",
+                "--app-dir",
+                str(BACKEND_SRC),
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(api_port),
+                "--log-level",
+                "warning",
+            ],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        start_server(
+            servers,
+            [
+                "npm",
+                "run",
+                "--silent",
+                "dev",
+                "--",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(web_port),
+                "--strictPort",
+            ],
+            cwd=FRONTEND,
+            # PR-3 round 4: the UI defaults to Korean; this test reads the ENGLISH
+            # source strings, so the dev server is pinned to `en` and the Korean
+            # default is exercised explicitly through the language switch below
+            env={**os.environ, "VITE_API_BASE_URL": api, "VITE_DEFAULT_LOCALE": "en"},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
         _wait_http(f"{api}/api/v1/health", 60)
         _wait_http(web, 60)
         yield {
@@ -208,13 +218,6 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
             "production_web": production_web,
             "production_port": production_port,
         }
-    finally:
-        for proc in (frontend, backend):
-            proc.terminate()
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
 
 
 class _ExternalGuard:
@@ -726,26 +729,25 @@ def production(
     # the charting chunk: imported statically by BOTH chart routes, by nothing loaded up front
     shared = (static_imports(analysis) & static_imports(fourd)) - entry
     assert len(shared) == 1, f"expected one shared charting chunk, found {shared}"
-    preview = subprocess.Popen(
-        [
-            "npx",
-            "vite",
-            "preview",
-            "--outDir",
-            str(dist),
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(stack["production_port"]),
-            "--strictPort",
-        ],
-        cwd=FRONTEND,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        # its own process group: terminating `npx` alone leaves its node child serving
-        start_new_session=True,
-    )
-    try:
+    with contextlib.ExitStack() as servers:
+        start_server(
+            servers,
+            [
+                "npx",
+                "vite",
+                "preview",
+                "--outDir",
+                str(dist),
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(stack["production_port"]),
+                "--strictPort",
+            ],
+            cwd=FRONTEND,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         _wait_http(stack["production_web"], 60)
         yield {
             "web": stack["production_web"],
@@ -754,14 +756,6 @@ def production(
             # hardening M2: the application's own 3D label font, an asset of the build
             "label_font": label_font,
         }
-    finally:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(preview.pid, signal.SIGTERM)
-        try:
-            preview.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(preview.pid, signal.SIGKILL)
 
 
 class _ChunkGate:
