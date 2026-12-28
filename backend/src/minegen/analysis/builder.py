@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from minegen.analysis.cashflow import BucketLedger, bucket_count, build_buckets
 from minegen.analysis.economics import (
@@ -368,6 +368,41 @@ def _ratios(development: DevelopmentSection, production: ProductionSection) -> P
 # --------------------------------------------------------------------------- #
 
 
+class TaskWindows(Protocol):
+    """When each verified task runs, for the ledger: the schedule's first and
+    last day and the window of a task. The baseline timeline answers with its
+    own stored days; E2 (rule 234) answers with the constrained days of the
+    SAME tasks — through a type that is not a ``TimelinePayload`` and so can
+    never be verified, persisted, exported or shown as the baseline."""
+
+    @property
+    def start_day(self) -> float: ...
+
+    @property
+    def end_day(self) -> float: ...
+
+    def of(self, task: TimelineTask) -> tuple[float, float]: ...
+
+
+@dataclass(frozen=True)
+class _BaselineWindows:
+    """The verified timeline's own days — bit for bit the values the ledger
+    read before ``TaskWindows`` existed."""
+
+    timeline: TimelinePayload
+
+    @property
+    def start_day(self) -> float:
+        return self.timeline.start_day
+
+    @property
+    def end_day(self) -> float:
+        return self.timeline.end_day
+
+    def of(self, task: TimelineTask) -> tuple[float, float]:
+        return task.start_day, task.end_day
+
+
 def economics_ledger(
     config: EconomicsConfig,
     network: NetworkPayload,
@@ -376,16 +411,22 @@ def economics_ledger(
     timeline: TimelinePayload,
     per_unit: dict[str, dict[TaskType, TimelineTask]],
     bucket_days: float,
+    windows: TaskWindows | None = None,
 ) -> tuple[BucketLedger, CostBreakdown]:
     """The Planning Cashflow ledger (rule 202) at ``bucket_days`` resolution
     plus the undiscounted cost breakdown. ONE construction: ``_economics``
     calls it at the configured ``cashflowBucketDays``; the hardening PR-2 H3
     time series calls it at the requested display resolution — the same
-    quantities, the same task windows, the same linear allocation."""
+    quantities, the same task windows, the same linear allocation.
+
+    ``windows`` (E2, rule 234) prices the SAME verified tasks and quantities
+    at another set of days; absent, the timeline's own days are used and the
+    result is what it always was."""
+    when: TaskWindows = _BaselineWindows(timeline) if windows is None else windows
     mining_rate = production_rate(config, payload_method(payload, config))
     assert mining_rate is not None  # the caller refused before
     dev_task_by_edge = {t.target_id: t for t in timeline.tasks if t.target_kind == "DEVELOPMENT"}
-    ledger = BucketLedger(bucket_days, bucket_count(timeline.end_day, bucket_days))
+    ledger = BucketLedger(bucket_days, bucket_count(when.end_day, bucket_days))
 
     # development: length × rate(edge type), linear over the development task
     dev_costs: list[float] = []
@@ -398,7 +439,7 @@ def economics_ledger(
         task = dev_task_by_edge[edge.id]  # verified by verify_timeline
         cost = edge.length3d * rate
         dev_costs.append(cost)
-        ledger.add("development_cost", task.start_day, task.end_day, cost)
+        ledger.add("development_cost", *when.of(task), cost)
 
     # production: tonnes × rates over STOPING / MUCKING; backfill (Cut & Fill
     # only) over BACKFILL
@@ -421,9 +462,9 @@ def economics_ledger(
         mining_costs.append(mining_cost)
         processing_costs.append(processing_cost)
         revenues.append(revenue)
-        ledger.add("production_mining_cost", stoping.start_day, stoping.end_day, mining_cost)
-        ledger.add("processing_cost", mucking.start_day, mucking.end_day, processing_cost)
-        ledger.add("revenue", mucking.start_day, mucking.end_day, revenue)
+        ledger.add("production_mining_cost", *when.of(stoping), mining_cost)
+        ledger.add("processing_cost", *when.of(mucking), processing_cost)
+        ledger.add("revenue", *when.of(mucking), revenue)
         if isinstance(payload, CutFillPayload):
             backfill = tasks[TaskType.BACKFILL]
             volume = backfill_volume_by_cut.get(unit.id)
@@ -431,11 +472,11 @@ def economics_ledger(
                 raise AnalysisSourceInconsistentError(f"cut {unit.id} has no backfill record")
             cost = volume * config.backfill_cost_per_m3
             backfill_costs.append(cost)
-            ledger.add("backfill_cost", backfill.start_day, backfill.end_day, cost)
+            ledger.add("backfill_cost", *when.of(backfill), cost)
 
-    duration = timeline.end_day - timeline.start_day
+    duration = when.end_day - when.start_day
     fixed = duration * config.fixed_operating_cost_per_day
-    ledger.add("fixed_operating_cost", timeline.start_day, timeline.end_day, fixed)
+    ledger.add("fixed_operating_cost", when.start_day, when.end_day, fixed)
     ledger.add("initial_capital_cost", 0.0, 0.0, config.initial_capital_cost)
 
     breakdown = CostBreakdown(
@@ -448,6 +489,24 @@ def economics_ledger(
         total_revenue=math.fsum(revenues),
     )
     return ledger, breakdown
+
+
+def economics_summary(breakdown: CostBreakdown, buckets: list[CashflowBucket]) -> EconomicsSummary:
+    """The summary of one ledger: the undiscounted breakdown and the Planning
+    NPV of its buckets (the ONE construction of ``_economics`` and of the E2
+    capacity comparison)."""
+    return EconomicsSummary(
+        development_cost=breakdown.development_cost,
+        production_mining_cost=breakdown.production_mining_cost,
+        processing_cost=breakdown.processing_cost,
+        backfill_cost=breakdown.backfill_cost,
+        fixed_operating_cost=breakdown.fixed_operating_cost,
+        initial_capital_cost=breakdown.initial_capital_cost,
+        total_cost=breakdown.total_cost,
+        total_revenue=breakdown.total_revenue,
+        undiscounted_net_cashflow=breakdown.undiscounted_net_cashflow,
+        npv=math.fsum(b.discounted_net_cashflow for b in buckets),
+    )
 
 
 def payload_method(payload: ProductionPayload, config: EconomicsConfig) -> MiningMethodType:
@@ -517,18 +576,7 @@ def _economics(
         config, network, payload, units, timeline, per_unit, config.cashflow_bucket_days
     )
     buckets: list[CashflowBucket] = build_buckets(ledger, config.annual_discount_rate)
-    summary = EconomicsSummary(
-        development_cost=breakdown.development_cost,
-        production_mining_cost=breakdown.production_mining_cost,
-        processing_cost=breakdown.processing_cost,
-        backfill_cost=breakdown.backfill_cost,
-        fixed_operating_cost=breakdown.fixed_operating_cost,
-        initial_capital_cost=breakdown.initial_capital_cost,
-        total_cost=breakdown.total_cost,
-        total_revenue=breakdown.total_revenue,
-        undiscounted_net_cashflow=breakdown.undiscounted_net_cashflow,
-        npv=math.fsum(b.discounted_net_cashflow for b in buckets),
-    )
+    summary = economics_summary(breakdown, buckets)
     return configured.model_copy(
         update={
             "availability": "AVAILABLE",

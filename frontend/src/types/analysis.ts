@@ -396,3 +396,210 @@ export interface SensitivityPayload {
   cases: SensitivityCase[]
   disclaimer: string
 }
+
+// --------------------------------------------------------------------------- //
+// E2 (rule 234) — the production capacity comparison
+// --------------------------------------------------------------------------- //
+
+export const CAPACITY_POLICY = 'FIFO_NONPREEMPTIVE_V1'
+export const CAPACITY_LABEL = 'CAPACITY COMPARISON — NOT THE BASELINE SCHEDULE'
+
+/** the four independent resource groups, in report order */
+export const CAPACITY_GROUPS = ['preparation', 'stoping', 'mucking', 'backfill'] as const
+export type CapacityGroup = (typeof CAPACITY_GROUPS)[number]
+
+/** how many tasks of each operation may run at once (strictly positive integers) */
+export type CapacityLimits = Record<CapacityGroup, number>
+
+export interface CapacityRequest {
+  policy: typeof CAPACITY_POLICY
+  limits: CapacityLimits
+}
+
+export interface CapacityRates {
+  preparationDays: number
+  preparationBasis: 'PER_UNIT' | 'PER_FILL_CYCLE'
+  stopingTonnesPerDay: number
+  muckingTonnesPerDay: number
+  backfillM3PerDay: number
+  maxConcurrentPanels: number | null
+}
+
+export interface CapacityMilestones {
+  firstStopingStart: number | null
+  firstMuckingEnd: number | null
+  lastMuckingEnd: number | null
+  lastBackfillEnd: number | null
+  lastCureEnd: number | null
+  endDay: number
+  daysAfterLastMucking: number | null
+}
+
+export interface CapacityBacklog {
+  objectCount: number
+  maxUnfilledObjects: number
+  maxUnfilledObjectsDay: number | null
+  maxWaitBeforeFillDays: number
+  maxWaitBeforeFillObjectId: string
+  maxUnfilledVolumeM3: number
+  maxUnfilledVolumeDay: number | null
+  totalVolumeM3: number
+  residualVolumeM3: number
+  maxUnfilledCycles: number | null
+  maxUnfilledCyclesDay: number | null
+}
+
+export interface CapacitySide {
+  milestones: CapacityMilestones
+  backlog: CapacityBacklog | null
+  muckedTonnesPerYear: number | null
+  economics: EconomicsSummary | null
+}
+
+/** constrained − baseline, always */
+export interface CapacityDelta {
+  firstStopingStart: number | null
+  firstMuckingEnd: number | null
+  lastMuckingEnd: number | null
+  lastBackfillEnd: number | null
+  lastCureEnd: number | null
+  endDay: number
+  daysAfterLastMucking: number | null
+  maxUnfilledObjects: number | null
+  maxUnfilledVolumeM3: number | null
+  muckedTonnesPerYear: number | null
+  fixedOperatingCost: number | null
+  undiscountedNetCashflow: number | null
+  npv: number | null
+}
+
+export type CapacityRateUnit = 't/day' | 'm3/day'
+
+export interface CapacityGroupUse {
+  group: CapacityGroup
+  limit: number
+  applicable: boolean
+  taskCount: number
+  unitRate: number | null
+  rateUnit: CapacityRateUnit | null
+  baselineMaxConcurrent: number
+  constrainedMaxConcurrent: number
+  constrainedMaxRate: number | null
+  busySlotDays: number
+  slotsUsed: number
+  waitedTaskCount: number
+  directWaitDaysTotal: number
+  directWaitDaysMax: number
+  longestWaitTaskId: string | null
+  occupancy: number | null
+  occupancyPeriodDays: number | null
+}
+
+export interface CapacityBindingPath {
+  targetTaskId: string | null
+  endDay: number
+  taskCount: number
+  daysByCategory: Record<string, number>
+  unitLinks: Record<string, number>
+  reconciles: boolean
+}
+
+export interface CapacityYearQuantities {
+  stopedTonnes: number
+  muckedTonnes: number
+  backfilledM3: number
+}
+
+export interface CapacityYear {
+  year: number
+  startDay: number
+  baseline: CapacityYearQuantities | null
+  baselinePartial: boolean | null
+  constrained: CapacityYearQuantities | null
+  constrainedPartial: boolean | null
+}
+
+export interface CapacityQuantities {
+  stopedTonnes: number
+  muckedTonnes: number
+  backfillM3: number | null
+}
+
+export interface CapacityEconomics {
+  availability: Availability
+  reason: string | null
+  currencyCode: string | null
+  annualDiscountRate: number | null
+  cashflowBucketDays: number | null
+  fixedOperatingCostPerDay: number | null
+  quantityCostsIdentical: boolean | null
+  expectedFixedCostDelta: number | null
+}
+
+export interface CapacityVerification {
+  holds: boolean
+  checks: string[]
+  problems: string[]
+}
+
+export type CapacityFillCycleMode = 'PER_CUT_V1' | 'PANEL_LIFT_V2'
+
+/** `POST …/analysis/capacity` — a comparison, never a schedule artifact */
+export interface CapacityPayload {
+  status: 'AVAILABLE' | 'NOT_AVAILABLE'
+  reason: string | null
+  label: typeof CAPACITY_LABEL
+  policy: typeof CAPACITY_POLICY
+  limits: CapacityLimits
+  sources: AnalysisSources
+  method: string | null
+  fillCycleMode: CapacityFillCycleMode | null
+  unitKind: string | null
+  rates: CapacityRates | null
+  taskCount: number | null
+  productionTaskCount: number | null
+  quantities: CapacityQuantities | null
+  baseline: CapacitySide | null
+  constrained: CapacitySide | null
+  delta: CapacityDelta | null
+  groups: CapacityGroupUse[]
+  bindingPath: CapacityBindingPath | null
+  yearly: CapacityYear[]
+  economics: CapacityEconomics | null
+  verification: CapacityVerification | null
+  notApplicable: Record<string, string>
+  notModelled: string[]
+}
+
+export interface CapacityBaselineGroup {
+  group: CapacityGroup
+  applicable: boolean
+  taskCount: number
+  unitRate: number | null
+  rateUnit: CapacityRateUnit | null
+  baselineMaxConcurrent: number
+}
+
+/** `GET …/analysis/capacity` — what a limit would be applied to */
+export interface CapacityBaselinePayload {
+  status: 'AVAILABLE' | 'NOT_AVAILABLE'
+  reason: string | null
+  label: string
+  policies: string[]
+  limitMin: number
+  limitMax: number
+  sources: AnalysisSources
+  method: string | null
+  fillCycleMode: CapacityFillCycleMode | null
+  unitKind: string | null
+  rates: CapacityRates | null
+  taskCount: number | null
+  productionTaskCount: number | null
+  quantities: CapacityQuantities | null
+  milestones: CapacityMilestones | null
+  backlog: CapacityBacklog | null
+  muckedTonnesPerYear: number | null
+  groups: CapacityBaselineGroup[]
+  notApplicable: Record<string, string>
+  notModelled: string[]
+}

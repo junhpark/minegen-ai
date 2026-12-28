@@ -10,6 +10,9 @@ import type {
   ShaftSpec,
 } from '@/types/api'
 import type {
+  CapacityBaselinePayload,
+  CapacityPayload,
+  CapacityRequest,
   EconomicsConfig,
   EconomicsConfigResponse,
   LayoutComparisonPayload,
@@ -385,6 +388,15 @@ export const api = {
     request<WhatIfOutcome>(`/scenarios/${id}/analysis/what-if`, {
       method: 'POST',
       body: JSON.stringify(factors),
+    }),
+  /** E2 (rule 234): what a capacity limit would be applied to — read-only */
+  getCapacityBaseline: (id: string) =>
+    request<CapacityBaselinePayload>(`/scenarios/${id}/analysis/capacity`),
+  /** E2 (rule 234): the capacity comparison — a projection, nothing is written */
+  postCapacity: (id: string, body: CapacityRequest) =>
+    request<CapacityPayload>(`/scenarios/${id}/analysis/capacity`, {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
   /** hardening PR-2 H3 §6: the READ-ONLY bucketed time series (quantities +
    * economics when configured) from one bound snapshot; no persistence */

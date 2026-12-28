@@ -6,8 +6,10 @@ modified, so every state-changing request aimed at a demo id answers the
 typed 409 ``DEMO_READ_ONLY`` BEFORE the route body runs. Read-only POSTs are
 allowed through: the MineExchange / adapter exports (rule 209: an export
 persists nothing), the analysis what-if (a projection, rule precedent of
-``GET …/analysis/sensitivity``), the design-cost point query and the
-shaft-collar suggestion (pure computations). The store's own
+``GET …/analysis/sensitivity``), the production capacity comparison (E2,
+rule 234: a projection of the verified baseline that writes nothing), the
+design-cost point query and the shaft-collar suggestion (pure computations).
+The store's own
 ``assert_writable`` is the second line behind this one (replace / delete /
 derived clearing), so a write that reaches a service through another path is
 still refused.
@@ -30,6 +32,7 @@ MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 READ_ONLY_POST_PREFIXES: tuple[str, ...] = (
     "/export/",
     "/analysis/what-if",
+    "/analysis/capacity",
     "/design/cost/evaluate",
     "/design/shafts/suggest-collar",
 )

@@ -14,15 +14,21 @@
  */
 export const KO: Record<string, string> = {
   '(inactive)': '(비활성)',
+  '* the last, partial year. A reporting year is 365 days from day 0; the Planning NPV keeps its own 365.25-day discounting year.':
+    '* 마지막 부분 연도입니다. 보고 연도는 0일부터 365일 단위이며 계획 NPV 할인에는 기존의 365.25일 연도를 그대로 씁니다.',
   '3D context': '3D 컨텍스트',
   'A cut can be shown as backfilled before its fill cycle is released: the cycle is released when its one cure ends.':
     '컷이 충전 완료로 표시되어도 충전 주기는 아직 해제되지 않았을 수 있습니다. 주기는 한 번의 양생이 끝나야 해제됩니다.',
+  "A fill plant's flow split between places, or several units sharing one rate.":
+    '충전 플랜트 유량의 작업장별 분배, 또는 여러 단위가 하나의 속도를 나눠 쓰는 경우.',
   'A job is running — Reset waits until it finishes':
     '작업이 실행 중입니다 — 끝난 뒤 초기화할 수 있습니다',
   'A read-only projection of the persisted design: the layout ranking, the selection, the active ramp source and the capability graph as typed engineering checks and a candidate comparison. It never creates geometry, changes feasibility or re-ranks. Dual egress is a design advisory, not a statutory compliance determination.':
     '저장된 설계의 읽기 전용 프로젝션입니다: 배치 순위 · 선택 · 활성 램프 소스 · 용도 그래프(capability graph)를 유형화된 공학 검사와 후보 비교로 보여 줍니다. 형상을 만들거나 실현 가능 여부를 바꾸거나 순위를 다시 매기지 않습니다. 2중 탈출로는 설계 권고이며 법규 준수 판정이 아닙니다.',
   'A synthetic mine: terrain, an authoritative orebody solid and seeded numerical rock-quality and grade fields, plus the declared fault planes. Every stochastic parameter is drawn once by the backend when you randomize, then persisted resolved, so the same scenario always reproduces the same world. It is a synthetic sandbox — never a measured, estimated or imported orebody.':
     '합성 광산입니다: 지형, 기준이 되는 광체 솔리드, 시드로 생성한 암질·품위 수치 필드, 그리고 선언한 단층면. 무작위 생성 시 모든 확률 파라미터는 백엔드가 한 번만 추출해 확정값으로 저장하므로, 같은 시나리오는 항상 같은 월드를 재현합니다. 실측·추정·반입 광체가 아닌 합성 샌드박스입니다.',
+  'A threshold that stops mining when unfilled volume grows; the number of open places, spatial interference and stability are not limits here.':
+    '미충전 체적이 늘면 채광을 멈추는 임계값. 개방 작업장 수 · 공간 간섭 · 안정성은 이 비교의 제약이 아닙니다.',
   'About {label}': '{label} 설명',
   Access: '접근',
   'Access reach': '접근 도달 거리',
@@ -74,6 +80,7 @@ export const KO: Record<string, string> = {
   Asset: '장비',
   'Asset type': '장비 유형',
   'Assigning capabilities…': '용도 할당 중…',
+  'At once: baseline → with limits': '동시 작업 수: 기준 → 한도 적용',
   'authoritative timeline': '기준 타임라인',
   Authority: '판정 유형',
   'Auto tour (cycle the camera presets)': '자동 투어(카메라 프리셋 순환)',
@@ -94,11 +101,15 @@ export const KO: Record<string, string> = {
   'Baked stages': '생성된 단계',
   'Baking demos…': '데모 생성 중…',
   'Base (unperturbed)': '기준(변동 없음)',
+  Baseline: '기준',
   'Baseline duration': '기준 공정 기간',
   'Baseline duration {duration} · {tasks} tasks': '기준 공정 기간 {duration} · 작업 {tasks}개',
   'Baseline Planning NPV': '기준 계획 NPV',
+  'Baseline runs at once': '기준 일정의 동시 작업 수',
   'Baseline schedule': '기준 일정',
   'baseline schedule': '기준 일정',
+  'Baseline: last mucking ends': '기준 일정: 마지막 적재 종료',
+  'Baseline: schedule ends': '기준 일정: 전체 종료',
   'Below terrain': '지표 아래',
   'Bench mode': '벤치 방식',
   benches: '벤치',
@@ -109,6 +120,7 @@ export const KO: Record<string, string> = {
   'Build capabilities': '용도 그래프 구축',
   'Build network': '네트워크 구축',
   'Building network…': '네트워크 구축 중…',
+  'Busy unit-days': '점유 단위·일',
   'By group': '항목별',
   Camera: '카메라',
   'camera presets': '카메라 프리셋',
@@ -135,6 +147,7 @@ export const KO: Record<string, string> = {
   'Change mining method': '채광법 변경',
   'check detail': '검사 상세',
   'checking backend…': '백엔드 확인 중…',
+  'Clear comparison': '비교 지우기',
   'Clear design & regenerate world': '설계 지우고 월드 재생성',
   Clearance: '이격 거리',
   'Clearance basis': '이격 판정 기준',
@@ -153,7 +166,13 @@ export const KO: Record<string, string> = {
   'Comparable feasible candidates': '비교 대상 실현 가능 후보',
   "Comparable layout development cost = persisted main-ramp length × ramp rate + persisted level-access length × level-access rate, per ranked layout-v2 candidate. It compares only the development a candidate owns in the catalogue (main ramp and level accesses) and excludes drifts, crosscuts, shafts, production, processing, backfill, fixed operating cost, capital, revenue and NPV. Ranking, winner and selection are the layout authority's and are never changed by cost.":
     '비교 배치 굴진비 = 저장된 주 램프 연장 × 램프 단가 + 저장된 레벨 접근 갱도 연장 × 접근 갱도 단가(순위가 매겨진 배치 후보별). 후보가 카탈로그에서 소유한 갱도(주 램프와 레벨 접근 갱도)만 비교하며 하반갱도 · 크로스컷 · 수갱 · 생산 · 선광 · 충전 · 고정 운영비 · 자본비 · 수익 · NPV는 제외합니다. 순위 · 1순위 · 선택은 배치 결과가 정하며 비용으로 바뀌지 않습니다.',
+  'Compare (not saved)': '비교(저장 안 됨)',
+  'Compare the baseline schedule with the same schedule when only a limited number of preparation, stoping, mucking and backfill tasks may run at once. A comparison only: the baseline schedule, the 4D view and the exports are not changed and nothing is saved.':
+    '준비 · 채광 · 적재 · 충전 작업을 동시에 수행할 수 있는 수를 제한했을 때의 일정을 기준 일정과 비교합니다. 비교만 수행합니다: 기준 일정 · 4D 화면 · 내보내기는 바뀌지 않으며 아무것도 저장하지 않습니다.',
+  'Comparing…': '비교 중…',
   'Completed decline only': '완료된 사갱만',
+  'Computed with: {limits}': '적용 한도: {limits}',
+  'Computing the comparison…': '비교 계산 중…',
   'Concurrent panels (max)': '동시 패널 수(최대)',
   'Configure assumptions': '가정 설정',
   connected: '연결됨',
@@ -189,6 +208,7 @@ export const KO: Record<string, string> = {
   Crosscuts: '크로스컷',
   'Crosscuts (centerline)': '크로스컷(중심선)',
   Cumulative: '누적',
+  Cure: '양생',
   'Cure by fill class': '충전 분류별 양생',
   Currency: '통화',
   'Current day': '현재 일',
@@ -258,6 +278,9 @@ export const KO: Record<string, string> = {
   'Development tonnes': '갱도 굴착 톤수',
   'Development tonnes: NOT_CONFIGURED — declare scenario.geology.hostRockDensity to express excavated development rock as tonnes (no default density is assumed).':
     '갱도 굴착 톤수: 미설정 — 굴착 암석을 톤으로 표현하려면 scenario.geology.hostRockDensity를 선언하세요(기본 밀도를 가정하지 않습니다).',
+  Difference: '차이',
+  'Difference = with limits − baseline. Planned tonnes and volumes are the same on both sides ({stoped} stoped, {mucked} mucked{fill}); only the days move. The NPV difference is the effect of the changed days alone — the cost of added crews or equipment is not included, and it is not an investment recommendation.':
+    '차이 = 한도 적용 − 기준. 계획 톤수와 체적은 양쪽이 같고(채광 {stoped}, 적재 {mucked}{fill}) 날짜만 달라집니다. NPV 차이는 일정이 달라진 효과만 나타냅니다 — 작업조·장비 추가 비용은 포함하지 않으며 투자 권고가 아닙니다.',
   'Dip °': '경사 °',
   'Discount rate / bucket': '할인율 / 버킷',
   'discount {rate} · {days}-day buckets': '할인율 {rate} · {days}일 버킷',
@@ -276,6 +299,8 @@ export const KO: Record<string, string> = {
   'Dual-egress design advisory': '2중 탈출로 설계 권고',
   Duration: '기간',
   'E Inspect': 'E 조사',
+  'Each limit is a whole number from {min} to {max}. One unit is an independent crew or equipment set that performs one task at the rate shown — not a machine count; two units assume twice the supply. There is no "unlimited" value: the baseline column is the schedule without a limit.':
+    '각 한도는 {min} 이상 {max} 이하의 정수입니다. 단위 1개는 표시된 속도로 작업 한 건을 수행하는 독립된 작업조 또는 설비 묶음이며 장비 대수가 아닙니다. 단위 2개는 공급 능력도 2배라고 가정합니다. "무제한" 값은 없습니다: 기준 열이 한도를 두지 않은 일정입니다.',
   'earliest STOPING start': '최초 채광 시작',
   Economics: '경제성',
   'Edge metric samples': '간선 지표 샘플',
@@ -290,6 +315,7 @@ export const KO: Record<string, string> = {
   'engineering rank (layout authority)': '공학 순위(배치 결과 기준)',
   'engineering rank {rank} · {length} comparable': '공학 순위 {rank} · 비교 연장 {length}',
   'engineering scores per candidate': '후보별 공학 점수',
+  'Enter a whole number.': '정수를 입력하세요.',
   'Enter the preparation time per cycle (days, greater than 0).':
     '주기당 준비 일수를 입력하세요(일, 0보다 큰 값).',
   'Enter the strike length limit of a cycle (m, greater than 0).':
@@ -297,6 +323,10 @@ export const KO: Record<string, string> = {
   Entries: '레벨 입구',
   'Enumerates a finite declared grid of ramp families (spiral, longitudinal, switchback) from the authoritative portal, validates every delivered centerline against every required level, and ranks the feasible ones. Hard constraints stay hard: a violated constraint makes a candidate infeasible and is never turned into a score penalty. The Development / Geology / Geometry scores are planning comparators, not a cost estimate and not an optimality claim.':
     '기준 갱구에서 출발하는 램프 유형(나선형 · 주향 평행형 · 스위치백)의 유한한 선언 격자를 열거하고, 전달된 모든 중심선을 모든 필수 레벨에 대해 검증한 뒤 실현 가능한 후보에 순위를 매깁니다. 하드 제약은 끝까지 하드입니다: 위반한 후보는 실현 불가가 되며 점수 페널티로 바뀌지 않습니다. 굴진 · 지질 · 기하 점수는 계획 비교 지표일 뿐 비용 추정이나 최적성 주장이 아닙니다.',
+  'Equipment routes, travel, shifts, breakdowns and availability.':
+    '장비 경로 · 이동 · 교대 · 고장 · 가동률.',
+  'Equipment shared or switched between operations: the four limits are independent.':
+    '작업 간 장비 공유·전환: 네 한도는 서로 독립입니다.',
   Error: '오류',
   'Evaluate what-if (not saved)': 'What-if 평가(저장 안 됨)',
   'Evaluating…': '평가 중…',
@@ -318,6 +348,7 @@ export const KO: Record<string, string> = {
   'Export…': '내보내기…',
   'Extraction fraction (geometric)': '채굴률(기하)',
   'Extraction units': '채굴 단위',
+  'extraction units': '채굴 단위',
   failed: '실패',
   Failed: '실패',
   'Fault influence': '단층 영향',
@@ -338,6 +369,9 @@ export const KO: Record<string, string> = {
   'Fill per cut: every cut is prepared, filled and cured on its own, so a shorter cut length adds preparation and cure time.':
     '구간별 충전: 컷마다 따로 준비·충전·양생하므로, 컷 길이를 줄이면 준비와 양생 시간이 그만큼 늘어납니다.',
   'Fill per panel and lift (research)': '패널·리프트별 충전(연구용)',
+  filled: '충전',
+  'Filled m³: baseline': '충전 m³: 기준',
+  'Filled m³: with limits': '충전 m³: 한도 적용',
   'First production': '최초 생산',
   'First production day': '최초 생산일',
   'First stoping': '최초 채광',
@@ -348,6 +382,7 @@ export const KO: Record<string, string> = {
   'Fixed operating cost': '고정 운영비',
   Flow: '흐름',
   'Footwall offset': '하반 이격',
+  'From the last mucking to the end': '마지막 적재 후 종료까지',
   'Gas sensor': '가스 센서',
   'Gas sensor placement and coverage planning': '가스 센서 배치와 감시 범위 계획',
   'Gas-sensor placement over the mine network: a deterministic greedy set-cover of monitoring demand along physical mine distance, never straight through rock. It is a monitoring-layout proxy — it does not represent gas transport, sensor response, detection probability or a calibrated sensing range, and communication, power and installation timing are not modelled.':
@@ -393,6 +428,7 @@ export const KO: Record<string, string> = {
   Heatmap: '히트맵',
   'Hide overlay': '오버레이 숨기기',
   'Hide the flow (View › Flow shows it again)': '흐름 숨기기 (보기 › 흐름에서 다시 표시)',
+  'Highest rate at once': '최대 동시 작업 속도',
   'Hop count': '홉 수',
   'How the mine is accessed: the ramp always exists and stays the primary access; a declared shaft is additional vertical infrastructure (collar on the terrain, one station per required level, sump) the backend plans against the level development later, in Design › Shafts. The declaration is part of the scenario document, so changing it rewrites the scenario, regenerates the world from the same seed and clears everything from Layout on — decide it here, before the layout.':
     '광산 접근 방식입니다: 램프는 항상 존재하며 주 접근로로 남습니다. 선언한 수갱은 추가 수직 인프라(지표의 수갱 갱구(collar), 필수 레벨마다 스테이션 하나, 섬프)로, 백엔드가 나중에 설계 › 수갱에서 레벨 갱도에 맞춰 계획합니다. 선언은 시나리오 문서의 일부이므로 바꾸면 시나리오가 다시 쓰이고 같은 시드로 월드가 재생성되며 배치 이후가 모두 지워집니다 — 배치 전에 여기서 결정하세요.',
@@ -407,6 +443,7 @@ export const KO: Record<string, string> = {
   'Inactive layout-v2': '비활성 Layout v2',
   'Included cost basis: Main ramp + level access only':
     '포함 비용 기준: 주 램프 + 레벨 접근 갱도만',
+  'Independent re-check of the result: {n} checks hold.': '결과 독립 재검산: 검사 {n}개 통과.',
   INFEASIBLE: '실현 불가',
   'Infl. ½w m': '영향 반폭 m',
   Info: '정보',
@@ -418,6 +455,8 @@ export const KO: Record<string, string> = {
   Iso: '등각',
   'Isometric view of the orebody': '광체 등각 뷰',
   'Largest cycle void': '가장 큰 주기 공동',
+  'Last backfill ends': '마지막 충전 종료',
+  'Last mucking ends': '마지막 적재 종료',
   Layers: '레이어',
   'Laying out levels…': '레벨 배치 중…',
   Layout: '배치',
@@ -461,7 +500,10 @@ export const KO: Record<string, string> = {
   'Lift height': '리프트 높이',
   'Lift height (m)': '리프트 높이 (m)',
   Lifts: '리프트',
+  Limit: '한도',
+  'Limit (units at once)': '한도(동시 투입 단위 수)',
   'Load a scenario to analyse its mine plan.': '광산 계획을 분석하려면 시나리오를 여세요.',
+  'Load example ({limits})': '예시 불러오기 ({limits})',
   'Loading analysis…': '분석 불러오는 중…',
   'Loading frame…': '프레임 불러오는 중…',
   'Loading layout comparison…': '배치 비교 불러오는 중…',
@@ -469,6 +511,8 @@ export const KO: Record<string, string> = {
   'Loads illustrative round numbers into the editor. Nothing is saved until you press Save.':
     '예시용 어림수를 편집기에 채웁니다. 저장을 누르기 전에는 아무것도 저장되지 않습니다.',
   'Longest cycle (strike)': '가장 긴 주기(주향)',
+  'Longest wait before a fill starts': '충전 착수 전 최장 대기',
+  'Longest-waiting task': '가장 오래 대기한 작업',
   'Longhole Open Stoping': '장공 개방 채광법(LHOS)',
   'Longhole Open Stoping — Implemented': '장공 개방 채광법(LHOS) — 구현됨',
   LONGITUDINAL: '주향 평행형',
@@ -518,6 +562,14 @@ export const KO: Record<string, string> = {
   'Monitoring distance': '감시 거리',
   'Monitoring range': '감시 도달 거리',
   Morphology: '형태',
+  'Most unfilled volume at once': '최대 미충전 체적',
+  'Most unfilled {noun} at once': '동시 미충전 {noun} 최대 수',
+  'Most unfinished fill cycles at once': '동시 미완료 충전 주기 최대 수',
+  'Mucked per year over the whole schedule': '전체 일정 기준 연간 적재량',
+  'Mucked t: baseline': '적재 t: 기준',
+  'Mucked t: with limits': '적재 t: 한도 적용',
+  Mucking: '적재',
+  'Must be from {min} to {max}.': '{min} 이상 {max} 이하여야 합니다.',
   Name: '이름',
   Net: '순액',
   'Net cashflow': '순현금흐름',
@@ -527,6 +579,8 @@ export const KO: Record<string, string> = {
   'Next level h': '다음 레벨 h',
   'No active design yet — generate mine-layout candidates in the Layout tab and activate one.':
     '아직 활성 설계가 없습니다 — 배치 단계에서 후보를 생성하고 하나를 활성화하세요.',
+  'No comparison has been run. Enter the four limits and compare.':
+    '아직 비교를 실행하지 않았습니다. 네 가지 한도를 입력하고 비교하세요.',
   'No demos baked on this backend': '이 백엔드에 생성된 데모가 없습니다',
   'No demos baked on this backend (automatic baking is off)':
     '이 백엔드에 생성된 데모가 없습니다 (자동 생성 꺼짐)',
@@ -551,6 +605,9 @@ export const KO: Record<string, string> = {
   'No shaft declared — the mine stays ramp-only. To add one, choose Ramp + Shaft in Setup › Access (that rewrites the scenario and resets the design).':
     '선언한 수갱이 없습니다 — 램프 단독 광산입니다. 추가하려면 설정 › 접근에서 램프 + 수갱을 고르세요(시나리오가 다시 쓰이고 설계가 초기화됩니다).',
   'no single rate': '단일 수익률 없음',
+  'No step of this chain waited for a unit: it is the original chain of dependencies.':
+    '이 연쇄에는 단위를 기다린 단계가 없습니다: 원래의 선후관계 연쇄입니다.',
+  'no such task': '해당 작업 없음',
   'no value in this frame — edges stay neutral': '이 프레임에 값이 없음 — 간선은 중립색',
   'No world': '월드 없음',
   'No world is generated yet, so nothing is cleared.':
@@ -569,6 +626,7 @@ export const KO: Record<string, string> = {
   'Not generated': '미생성',
   'Not implemented': '미구현',
   'Not in Walk': '워크스루에서는 사용할 수 없습니다',
+  'Not modelled here': '이 비교에서 모델링하지 않는 항목',
   'Not modelled: whether crews and equipment can travel the cut order, egress during filling, and shared fill-plant or loader capacity.':
     '모델링하지 않는 항목: 작업자·장비가 컷 순서대로 실제 이동할 수 있는지, 충전 중 탈출로, 공용 충전 플랜트·적재 장비의 용량.',
   'NOT SATISFIED': '미충족',
@@ -581,11 +639,17 @@ export const KO: Record<string, string> = {
     '초기화할 것이 없습니다 — 이 단계에는 아직 생성된 결과가 없습니다.',
   'numerical sampling only': '수치 샘플링 전용',
   'numerical spacing': '수치 간격',
+  'Occupancy = busy unit-days ÷ (limit × {period} days from the first production preparation to the end of the schedule with limits). It is the share of the declared limit that is in use, never a machine utilization. Waiting days are summed over tasks that wait in parallel, so their sum is not the delay of the schedule.':
+    '점유율 = 점유 단위·일 ÷ (한도 × 첫 생산 준비부터 한도 적용 일정 종료까지 {period}일). 선언한 한도 중 사용 중인 비율이며 장비 실가동률이 아닙니다. 대기 일수는 동시에 대기한 작업을 모두 더한 값이므로 합계가 일정 지연 일수와 같지 않습니다.',
+  'Occupancy of the limit': '한도 대비 점유율',
+  'one preparation at a time': '한 번에 준비 1건',
+  'One unit performs': '단위 1개의 작업 속도',
   open: '열림',
   'Open a baked demo mine (read-only)': '데모 광산 열기 (읽기 전용)',
   'Open a mine first': '먼저 광산을 여세요',
   'Open a saved mine': '저장된 광산 열기',
   'Open…': '열기…',
+  Operation: '작업',
   'Operations edge heatmap': '운영 간선 히트맵',
   'Operations vehicles': '운영 차량',
   Option: '안',
@@ -611,6 +675,7 @@ export const KO: Record<string, string> = {
   'Panel length': '패널 길이',
   'Panel length (m)': '패널 길이 (m)',
   Panels: '패널',
+  'Panels open at once (method rule, kept)': '동시 가동 패널 수(채광법 규칙, 유지)',
   Parameter: '파라미터',
   Pause: '일시정지',
   'Percent changes are applied as multiplicative factors to the configured assumption or schedule rate for this evaluation only. Nothing is saved.':
@@ -649,8 +714,10 @@ export const KO: Record<string, string> = {
   Portal: '갱구',
   Position: '위치',
   'preferred access length': '선호 접근 갱도 길이',
+  Preparation: '준비',
   'Preparation per cycle': '주기당 준비',
   'Preparation per cycle (days)': '주기당 준비 (일)',
+  'Preparation per production object': '생산 대상별 준비',
   Preset: '프리셋',
   'Preview the deterministic realization for this preset + seed':
     '이 프리셋 + 시드의 결정론적 실현을 미리 봅니다',
@@ -659,15 +726,18 @@ export const KO: Record<string, string> = {
   Production: '생산',
   'Production (stopes · cuts · rooms)': '생산(채굴장 · 컷 · 룸)',
   'Production (t per bucket)': '생산(버킷당 t)',
+  'Production capacity': '생산능력 비교',
   'Production costs': '생산비',
   'Production development': '생산 갱도',
   'Production geometry (stopes, cuts, rooms)': '생산 형상(채굴장 · 컷 · 룸)',
   'Production geometry of the active mining method': '활성 채광법의 생산 형상',
   'Production mining cost': '생산 채광비',
   'Production objects': '생산 단위 수',
+  'production objects': '생산 대상',
   'Production tasks': '생산 작업',
   'Production volume': '생산 체적',
   'Quantities over time (backend series)': '시간별 수량(백엔드 시계열)',
+  'Quantities per 365-day year ({n} years)': '365일 연도별 물량 ({n}개 연도)',
   'Quick access': '빠른 접근',
   Raise: '승갱도',
   Ramp: '램프',
@@ -697,6 +767,7 @@ export const KO: Record<string, string> = {
     '설계 평가의 읽기 전용 프로젝션 · 종합 준수 점수 없음 · 권고는 설계 권고이며 법규 준수 판정이 아닙니다.',
   'Reading plan…': '플랜 읽는 중…',
   'Reading reset plan…': '초기화 플랜 읽는 중…',
+  'Reading the baseline schedule…': '기준 일정을 읽는 중…',
   'Reading the reset plan…': '초기화 플랜을 읽는 중…',
   ready: '준비됨',
   Ready: '준비됨',
@@ -722,6 +793,7 @@ export const KO: Record<string, string> = {
   'Required coverage': '요구 커버리지',
   "Required levels the level development did not receive, as reported by the backend level artifact (rule 141): a TABULAR level above the footwall's top edge has ore above it but no footwall contact next to it, so no drift or crosscut can reach the slab there; the production interval below it is unserved. The dip-aware hint is the top mining margin that would give every level a footwall contact.":
     '백엔드 레벨 산출물이 보고한, 레벨 갱도가 설계되지 못한 필수 레벨입니다: 판상 광체의 하반 상단보다 위에 있는 레벨은 위로는 광체가 있어도 옆에 하반 접촉이 없어 하반갱도나 크로스컷이 판상 광체에 닿을 수 없고, 그 아래 생산 구간은 미개발로 남습니다. 경사를 고려한 힌트는 모든 레벨에 하반 접촉을 주는 상부 채광 여유입니다.',
+  'required, applies to nothing here': '필수 입력이지만 이 채광법에는 적용 대상이 없습니다',
   'Requires a successful mine network.': '성공한 갱도 네트워크가 필요합니다.',
   'rerun in memory': '메모리에서 재계산',
   'Reschedule development': '일정 재생성',
@@ -777,6 +849,7 @@ export const KO: Record<string, string> = {
   'Scenario fault planes': '시나리오 단층면',
   Schedule: '일정',
   'Schedule development': '일정 생성',
+  'Schedule ends': '전체 종료',
   'Schedule figures come from the deterministic precedence-only MineTimeline baseline: a synthetic planning baseline, never a production forecast. First production is the earliest STOPING task start.':
     '일정 수치는 선후관계만 고려한 결정론적 기준 타임라인에서 나옵니다: 합성 계획 기준선이며 생산 예측이 아닙니다. 최초 생산은 가장 이른 채광 작업 시작일입니다.',
   'Schedule the mine development to enable 4D playback':
@@ -844,10 +917,13 @@ export const KO: Record<string, string> = {
   Status: '상태',
   'Status & results': '상태 · 결과',
   Std: '표준편차',
+  'Steps that followed the task holding their unit: {links}.':
+    '단위를 점유하던 앞 작업을 뒤따른 단계: {links}.',
   'Stope length': '채굴장 길이',
   'Stope length (m)': '채굴장 길이 (m)',
   stopes: '채굴장',
   Stopes: '채굴장',
+  Stoping: '채광',
   'Stoping direction': '채광 방향',
   'Strike / dip': '주향 / 경사',
   'Strike °': '주향 °',
@@ -873,20 +949,31 @@ export const KO: Record<string, string> = {
   Target: '대상',
   Task: '작업',
   Tasks: '작업',
+  'Tasks that waited': '대기한 작업 수',
   'Teleport to level': '레벨로 이동',
   Terrain: '지형',
   'Terrain surface': '지표 지형',
   'The active ramp: tunnel mesh and effective centerline': '활성 램프: 터널 메시와 유효 중심선',
   "The backend will delete these derived files (the stage's own artifacts and everything that depends on them). Regenerate from this stage afterwards.":
     '백엔드가 다음 파생 파일(이 단계의 산출물과 그에 의존하는 모든 것)을 삭제합니다. 이후 이 단계부터 다시 생성하세요.',
+  'The baseline schedule was read again and is no longer the one the comparison was computed from. The comparison was discarded; compare again for the baseline shown above.':
+    '기준 일정을 다시 읽었더니 비교를 계산했던 기준 일정과 다릅니다. 이전 비교는 지웠습니다. 위에 표시된 기준 일정으로 다시 비교하세요.',
+  'The chain of {n} tasks that ends on day {day} with {task}:':
+    '{day}일에 {task} 작업으로 끝나는 작업 {n}개의 연쇄:',
+  'The cost of added crews, rented or new equipment: an NPV difference is the effect of the changed days only, never an investment recommendation.':
+    '작업조 추가 · 장비 임대·증설 비용: NPV 차이는 일정이 달라진 효과일 뿐 투자 권고가 아닙니다.',
   "The excavation sweep of the planned shafts: a circular barrel on the vertical axis with a collar cap and a sump cap, plus one station drive per level, all on the shafts' own centerlines. It is a derivative of the shaft plan — re-planning the shafts deletes it — and it invalidates nothing else. No cage or hoist is modelled and the shaft is not a walkthrough space.":
     '계획된 수갱의 굴착 스윕입니다: 수직축 위의 원형 배럴에 갱구 캡과 섬프 캡, 레벨마다 스테이션 갱도 하나를 수갱 자체 중심선 위에 만듭니다. 수갱 계획의 파생물이라 수갱을 다시 계획하면 삭제되며 다른 것은 무효화하지 않습니다. 케이지나 권양기는 모델링하지 않고 수갱은 워크스루 공간이 아닙니다.',
   "The excavation volume of the level access, drift and crosscut centerlines, swept with the same gravity-aligned profile as the ramp tunnel. Junction openings are typed local cuts; there is no general boolean union yet, so a neighbouring tube's inner wall can stay visible at a turnout.":
     '레벨 접근 갱도 · 하반갱도 · 크로스컷 중심선의 굴착 체적으로, 램프 터널과 같은 중력 정렬 단면으로 스윕합니다. 분기부 개구는 유형화된 국부 절단이며 아직 일반 불리언 합집합이 없어 분기부에서 이웃 터널의 안쪽 벽이 보일 수 있습니다.',
   'The figures are a deterministic projection of explicit user assumptions over the planned development lengths, planned mined tonnes and the timeline baseline. They are not a feasibility study, a resource or reserve estimate, a bankable figure or an investment recommendation. Planning NPV discounts each cashflow bucket at its midpoint day.':
     '이 수치는 사용자가 명시한 가정을 계획 굴진 연장 · 계획 채광량 · 기준 타임라인에 결정론적으로 투영한 것입니다. 타당성 조사도, 자원·매장량 추정도, 금융 조달용 수치도, 투자 권고도 아닙니다. 계획 NPV는 각 현금흐름 버킷을 중간일 기준으로 할인합니다.',
+  'The inputs were changed after this comparison. The figures below are for the limits shown above — compare again for the new inputs.':
+    '이 비교 이후 입력이 바뀌었습니다. 아래 수치는 위에 표시된 한도로 계산한 것입니다 — 새 입력으로 다시 비교하세요.',
   'The mine changed since this plan was read — nothing was deleted. The list below is the current plan; confirm it again.':
     '플랜을 읽은 뒤 광산이 바뀌었습니다 — 아무것도 삭제되지 않았습니다. 아래 목록이 현재 플랜이니 다시 확인해 주세요.',
+  'The mine changed while the comparison ran. The baseline was read again; run the comparison again.':
+    '비교를 계산하는 동안 광산 데이터가 바뀌었습니다. 기준 일정을 다시 읽었으니 비교를 다시 실행하세요.',
   'The mining method is a scenario parameter. The backend registry decides which methods this version implements: Longhole Open Stoping, Cut & Fill and Room & Pillar plan production geometry and a schedule; a method that is not implemented still receives level access and the generic footwall drift, and nothing is substituted from another method. Applying a change rewrites the scenario, clears every derived design artifact and regenerates the world from the same seed.':
     '채광법은 시나리오 파라미터입니다. 이 버전이 구현한 채광법은 백엔드 레지스트리가 결정합니다: 장공 개방 채광법(LHOS) · 충전 채광법(Cut & Fill) · 주방식 채광법(Room & Pillar)은 생산 형상과 일정을 계획하고, 미구현 채광법도 레벨 접근과 기본 하반갱도는 받되 다른 채광법의 것으로 대체하지 않습니다. 변경을 적용하면 시나리오가 다시 쓰이고 모든 파생 설계 산출물이 지워지며 같은 시드로 월드가 재생성됩니다.',
   'The orebody solid': '광체 솔리드',
@@ -909,6 +996,10 @@ export const KO: Record<string, string> = {
   'Thickness var.': '두께 변동',
   'Thickness variability must stay ≤ 1 − pinch floor. Geologically plausible synthetic morphology — not a measured or estimated orebody.':
     '두께 변동은 1 − 핀치 하한 이하여야 합니다. 지질학적으로 그럴듯한 합성 형태일 뿐 실측·추정 광체가 아닙니다.',
+  'This method schedules no backfill: no fill quantity is defined.':
+    '이 채광법은 충전을 계획하지 않아 충전 물량이 정의되지 않습니다.',
+  'This method schedules no such task: the limit applies to nothing.':
+    '이 채광법에는 해당 작업이 없어 한도를 적용할 대상이 없습니다.',
   'This stage owns no design artifact': '이 단계는 설계 산출물을 갖지 않습니다',
   Timeline: '타임라인',
   'Timeline snapshot': '타임라인 스냅샷',
@@ -928,10 +1019,12 @@ export const KO: Record<string, string> = {
     '갱내 메시 라우터 배치와 백홀 계획입니다. 커버리지와 백홀은 암반을 직선으로 관통하지 않고 실제 갱도 네트워크를 따라 측정하며, 선택된 모든 라우터는 갱구까지 연결됩니다. 명시적 계획 대용 모델일 뿐 보정된 전파 예측도 전역 최적 설계도 아니며 라우터 설치 시기는 모델링하지 않습니다.',
   'Underhand — not implemented': '하향식 — 미구현',
   'Undiscounted net cashflow': '할인 전 순현금흐름',
+  'Unfilled backlog': '미충전 적체',
   units: '단위',
   Unity: 'Unity',
   Unreal: 'Unreal',
   'Use demo assumptions — DEMO / SYNTHETIC ASSUMPTIONS': '데모 가정 사용 — 데모 / 합성 가정',
+  'Use of each limit': '한도별 사용 현황',
   valid: '유효',
   'Validated effective centerline — the input the ramp tunnel mesh is swept on.':
     '검증된 유효 중심선 — 램프 터널 메시를 스윕하는 입력입니다.',
@@ -942,6 +1035,7 @@ export const KO: Record<string, string> = {
   'Ventsim — ventilation': 'Ventsim — 통기',
   View: '보기',
   'view mode': '보기 모드',
+  'Waiting days: sum / longest': '대기 일수: 합계 / 최장',
   Walk: '워크스루',
   'Walk shows the walkable excavation only': '워크스루는 보행 가능한 굴착부만 표시합니다',
   'Wall area': '벽면적',
@@ -950,9 +1044,13 @@ export const KO: Record<string, string> = {
   watertight: 'watertight',
   "What each connection MAY be used for — personnel, haulage, ventilation path, utilities, emergency egress — as typed tags over the network's node and edge ids. It is a separate layer from the network's geometry and topology, and it is never a capacity: tonnes per hour, people per hour, airflow and hoist cycles are not modelled. Dual egress is reported as a design advisory only, never as regulatory compliance.":
     '각 연결이 어디에 쓰일 수 있는지 — 인원 통행 · 운반 · 통기 경로 · 설비 · 비상 탈출 — 를 네트워크 노드·간선 ID 위의 유형화된 태그로 나타냅니다. 네트워크의 형상·위상과 별개의 층이며 용량이 아닙니다: 시간당 톤수 · 시간당 인원 · 풍량 · 권양 사이클은 모델링하지 않습니다. 2중 탈출로는 설계 권고로만 보고하며 법규 준수가 아닙니다.',
+  'What ends the schedule with limits': '한도 적용 일정의 종료를 결정한 경로',
   'Where connections exist: the mine as a graph of portals, ramp junctions, level entries, junctions, stope accesses and shaft nodes, joined by ramp, level-access, drift, crosscut and shaft edges. It answers connectivity and surface-egress questions and is the topology the schedule and the infrastructure planning build on. It is rebuilt from the authoritative centerlines rather than incrementally patched.':
     '연결이 어디에 있는지: 갱구 · 램프 분기부 · 레벨 입구 · 분기점 · 채굴장 접근부 · 수갱 노드를 램프 · 레벨 접근 · 하반갱도 · 크로스컷 · 수갱 간선으로 잇는 그래프입니다. 연결성과 지표 탈출 질문에 답하며 일정과 인프라 계획의 바탕이 되는 위상입니다. 부분 수정이 아니라 기준 중심선에서 항상 다시 만듭니다.',
+  'Whole numbers only — no sign, fraction or exponent.':
+    '정수만 입력할 수 있습니다 — 부호 · 소수 · 지수 표기는 쓸 수 없습니다.',
   'Why not': '불가 사유',
+  'With limits': '한도 적용',
   Workspace: '워크스페이스',
   World: '월드',
   'World not generated yet. Use “Generate world” to build terrain, orebody, spatial fields and geology.':
@@ -960,6 +1058,7 @@ export const KO: Record<string, string> = {
   'World ready': '월드 준비됨',
   'Writes economics.json beside the scenario and reloads the analysis; no mine artifact is regenerated':
     '시나리오 옆에 economics.json을 쓰고 분석을 다시 읽습니다. 광산 산출물은 재생성되지 않습니다',
+  Year: '연도',
   '{actual} m of the declared {limit} m': '{actual} m (선언 상한 {limit} m)',
   '{a} invalid / {b} samples': '무효 {a} / 샘플 {b}',
   '{a} m/kt · {b} m³/kt': '{a} m/kt · {b} m³/kt',

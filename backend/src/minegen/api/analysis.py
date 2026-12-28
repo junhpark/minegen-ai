@@ -7,6 +7,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from minegen.analysis.capacity.models import (
+    CapacityBaselinePayload,
+    CapacityPayload,
+    CapacityRequest,
+)
 from minegen.analysis.economics import EconomicsConfig, EconomicsConfigResponse
 from minegen.analysis.layout_comparison import LayoutComparisonPayload
 from minegen.analysis.models import MineAnalysisPayload
@@ -114,6 +119,39 @@ def post_what_if(scenario_id: str, factors: WhatIfFactors, svc: Service) -> What
     labelled WHAT-IF OVERRIDE — NOT SCENARIO VALUE and never persisted."""
     try:
         return svc.what_if(scenario_id, factors)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _mapped(scenario_id, exc) from exc
+
+
+@router.get("/capacity")
+def get_capacity_baseline(scenario_id: str, svc: Service) -> CapacityBaselinePayload:
+    """E2 (rule 234): what a capacity limit would be applied to — the
+    verified baseline schedule's method, fill-cycle mode, existing rates and
+    how many preparation, stoping, mucking and backfill tasks it runs at
+    once, with the range a limit may take. Read-only; no limit is involved."""
+    try:
+        return svc.capacity_baseline(scenario_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _mapped(scenario_id, exc) from exc
+
+
+@router.post("/capacity")
+def post_capacity(scenario_id: str, request: CapacityRequest, svc: Service) -> CapacityPayload:
+    """E2 (rule 234): the production capacity comparison. The verified
+    baseline schedule is re-timed under a declared limit on how many
+    preparation, stoping, mucking and backfill tasks may run at once
+    (``FIFO_NONPREEMPTIVE_V1``), and compared with the baseline — milestones,
+    use of each limit, unfilled backlog, quantities per year and, when economics
+    are configured, the Planning NPV. Read-only: nothing is persisted, and
+    the timeline, the 4D view and the exports are unchanged. Every limit is a
+    required strictly positive integer (422 otherwise); an inconsistent
+    source is the analysis' own 409."""
+    try:
+        return svc.capacity(scenario_id, request)
     except HTTPException:
         raise
     except Exception as exc:

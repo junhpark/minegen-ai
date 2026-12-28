@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
 import { api, ApiError } from '@/api/client'
 import { InfoPopover } from '@/components/ui/InfoPopover'
 import { Metrics } from '@/components/ui/MetricRow'
@@ -35,6 +36,7 @@ import {
   tonnes,
 } from './analysisFormat'
 import { assessmentKey } from './assessmentKey'
+import { CapacitySection } from './CapacityPanel'
 import { CashflowCharts, CashflowTable } from './CashflowTable'
 import { EconomicsConfigEditor } from './EconomicsConfigEditor'
 import { economicsIdentity } from './economicsDraft'
@@ -178,6 +180,11 @@ export function AnalysisPanel({ view }: { view: AnalysisTab }) {
       whatIfPending={whatIf.isPending}
       whatIfError={errorText(whatIf.error)}
       onWhatIf={(factors) => whatIf.mutate(factors)}
+      capacity={
+        // E2 (rule 234): its own container — one read and one explicit POST,
+        // held outside every cache entry this panel reads
+        <CapacitySection enabled={view === 'SCHEDULE' && scene?.timeline?.status === 'SUCCESS'} />
+      }
     />
   )
 }
@@ -217,6 +224,8 @@ export interface AnalysisPanelBodyProps {
   whatIfPending: boolean
   whatIfError: string | null
   onWhatIf: (factors: WhatIfFactors) => void
+  /** E2 (rule 234) — the production capacity comparison of the Schedule tab */
+  capacity?: ReactNode
 }
 
 export const ECONOMICS_NOT_CONFIGURED_TEXT = 'Planning economics is not configured.'
@@ -298,6 +307,7 @@ export function AnalysisPanelBody(p: AnalysisPanelBodyProps) {
           series={p.timeseries}
           seriesError={p.timeseriesError}
           seriesLoading={p.timeseriesLoading}
+          capacity={p.capacity}
         />
       ) : (
         <EconomicsCards {...p} analysis={p.analysis} />
