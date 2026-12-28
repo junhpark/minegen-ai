@@ -2606,6 +2606,36 @@ Whether the mine is still that is the service's question: it compares the
 whole fingerprint — never the five alone — at the end of a capture and at the
 end of a live request. An evaluation never looks.
 
+**The record is the record of THESE inputs** (PR #68 review, R1). A
+provenance and an input set travel as two values, and the first version took
+any pair: `EvaluationSnapshot(l.inputs(), c2.provenance)` was accepted,
+showed C2's id over L's data and passed `verify()`. Both construction paths
+end in one place (`_take`), and that place now compares everything BOTH
+sides state, from memory, before the snapshot exists:
+
+| compared | from the inputs | from the provenance |
+| --- | --- | --- |
+| the mine | the id of the scenario document | `scenario_id` |
+| the document | the revision it was bound at | `scenario_revision` |
+| the world | `world_generated` | `world_generated` |
+| network · production · timeline | there or not, and the revision of the file each was read from | the observed file: present or absent, its revision |
+| the assumptions | the CONTENT revision, recomputed from the configuration itself | `economics_revision`; a configuration ⇔ a file recorded |
+| the ramp | `activeSource`; for a LEGACY ramp the file revision the Effective Ramp contract stamped on it | `active_ramp_source`; the owning file present, and for LEGACY its revision |
+| levels · level accesses · shafts | which documents are there | the file present; a file the capture would have read that the inputs do not carry |
+
+A mismatch is `EvaluationProvenanceMismatchError` (a `ValueError` whose
+`mismatches` name each difference): nothing is evaluated and no file is read.
+What the inputs cannot tell is recorded and NOT guessed — the revision of the
+assumption FILE (the same content written again is another file revision and
+the same content), the world arrays and commit record, the ramp-source switch
+and the catalogue, the revision of a document that carries none (levels, level
+accesses, shafts, a LAYOUT_V2 selection), a file outside the read set. The
+record still never enters `content_id()`. The constructor stays public and is
+the way back from kept documents — `EvaluationSnapshot(snapshot.inputs(),
+snapshot.provenance)` is the same snapshot again, also after the mine is gone
+(what 24A needs to open a stored run). The capture records the id the captured
+document carries, so a live request cannot meet a refusal.
+
 **What a snapshot guarantees** (`tests/test_evaluation_contract.py`,
 `tests/test_evaluation_snapshot.py`):
 

@@ -143,12 +143,12 @@ existing tiers, and no marker, lint rule or authority rule changed.
 
 | what | where | tier |
 |---|---|---|
-| backend import graph, owners, BE-01 … BE-05, cycles, write authority, EV-01, the real evaluation entry (A2-12) | `backend/tests/test_module_boundaries.py` | FAST |
-| what an `EvaluationSnapshot` guarantees, in memory | `backend/tests/test_evaluation_contract.py` | FAST |
+| backend import graph, owners, BE-01 … BE-05, cycles, write authority, EV-01, the real evaluation entry (A2-12); a call resolved through aliases and the `__all__` of the entry (PR #68 review R2, R4) | `backend/tests/test_module_boundaries.py` | FAST |
+| what an `EvaluationSnapshot` guarantees, in memory; a provenance that is not the record of the inputs is refused (R1) | `backend/tests/test_evaluation_contract.py` | FAST |
 | the baseline comparison's own rules | `backend/tests/test_a2_api_baseline_script.py` | FAST |
 | every read-only analysis request against the files of real mines (A1-09) | `backend/tests/test_read_only_requests.py` | FULL (`e2e`) |
-| capture, fixed inputs and the live requests on real mines (A2-01 … A2-11) | `backend/tests/test_evaluation_snapshot.py` | FULL (`e2e`) |
-| frontend import graph, FE-00 … FE-03 | `frontend/src/moduleBoundaries.test.ts` | FULL frontend (Vitest) — NOT part of FAST |
+| capture, fixed inputs and the live requests on real mines (A2-01 … A2-11); the six mines restored, mixed pairwise and with one thing moved (R1) | `backend/tests/test_evaluation_snapshot.py` | FULL (`e2e`) |
+| frontend import graph, FE-00 … FE-03; what a comparison may not do, from the syntax tree (R3) | `frontend/src/moduleBoundaries.test.ts` | FULL frontend (Vitest) — NOT part of FAST |
 
 ```bash
 # repository root, pinned environments

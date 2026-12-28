@@ -3839,7 +3839,14 @@ code, the code and the rule win and the map is corrected.
          one mount and calling no write; the physics engine and the charts
          not statically reachable from the entry). A rule holds on every
          import that executes, at import time or on demand, and follows a
-         name through the modules that only re-export it.
+         name through the modules that only re-export it. A MEMBER of an
+         internal module used through a module alias (`engine.name`,
+         `pkg.module.name`, `getattr(engine, "name")`, a module loaded by
+         name or taken from `sys.modules`) is the same dependency as
+         importing it. The public evaluation entry is open to an experiment
+         by its LITERAL `__all__` and by nothing else: there is no "starts
+         with an underscore" test, and an entry without one literal list is
+         a policy problem.
      (c) AN EXCEPTION IS ONE IMPORT: rule + from + to + kind, narrowed to
          named symbols, with a reason, the commit it was recorded at and the
          condition that removes it. No folder-wide exemption, no limit on a
@@ -3851,9 +3858,16 @@ code, the code and the rule win and the map is corrected.
          through an on-demand import are recorded member for member and edge
          for edge; one that grows, gains an edge or becomes an import-time
          cycle fails.
-     (e) WHO MAY WRITE. The functions from which a publication or a deletion
-         of a persisted file is reachable are listed by `file::function`
-         (80 at the baseline); a new one anywhere fails. `ScenarioStore.get`
+     (e) WHO MAY WRITE. The functions from which a publication, a deletion
+         or the replacement of a file is reachable are listed by
+         `file::function` (80 at the baseline); a new one anywhere fails. A
+         CALL IS WHAT IT RESOLVES TO, never how it is spelled in the file:
+         import bindings per scope, name assignments, `getattr`, a module
+         loaded by name — `import os as fs; fs.remove(p)` is `os.remove`.
+         `.replace()` / `.rename()` are a write on a PATH OBJECT and not on
+         a string or a dataclass. `file_access` in the checker is the ONE
+         classification (e) and (f) both read; a check added to one is added
+         to both. `ScenarioStore.get`
          (migration on read) and `WorldService._migrate_legacy_artifacts`
          are CONDITIONAL writers — listed, and recorded as reads that can
          write. No analysis, what-if, sensitivity, capacity, time-series or
@@ -3862,11 +3876,14 @@ code, the code and the rule win and the map is corrected.
          calculators named in the policy's `evaluation` entry import and
          reach — through every call the scan can resolve — no service, no
          API, no store, no artifact reader, no storage function of
-         `analysis/economics.py` and no file-system call. Using a rate from
-         a module is not using its storage.
+         `analysis/economics.py` and no file access (the classification of
+         (e): an alias is the function). Using a rate from a module is not
+         using its storage.
      (g) THE LIMIT IS STATED AND COVERED. A call through an object whose
-         class the source does not declare is not followed and nothing is
-         claimed about it. `tests/test_read_only_requests.py` holds the
+         class the source does not declare, a function of the package handed
+         on as a value, and reflection on an object are not followed and
+         nothing is claimed about them; a test per checker pins what is not
+         seen, and a limit that is closed moves out of that test. `tests/test_read_only_requests.py` holds the
          files themselves: every read-only analysis request, accepted and
          refused, leaves every file of a real mine with the same size, hash,
          modification time and revision, with zero write calls counted at
@@ -3877,6 +3894,15 @@ code, the code and the rule win and the map is corrected.
          the product never executed to scan it. The same functions check any
          root, so a negative test fails through the checker the real tree
          passes through.
+     (i) WHAT A COMPARISON MAY NOT DO IS READ FROM THE SYNTAX TREE (FE-02,
+         `forbiddenUses`), never from the text of a line: a name is what it
+         was declared as — an import alias, a local name, a destructured
+         member, a selector, a subscriber. A forbidden member is reported
+         where it is TAKEN, called or not; which members of a store's state
+         are actions is read from the store module the policy names. The
+         whole client, store or state handed on, and a computed key, are
+         reported as not followed. The words of a call in a string or a
+         comment are not a call.
 236. Evaluation boundary: capture once, evaluate from memory (A2;
      `docs/architecture.md` "Evaluation boundary").
      (a) THREE OWNERS. The SERVICE captures
@@ -3918,6 +3944,20 @@ code, the code and the rule win and the map is corrected.
          route, no new wire code. A present unusable source raises its own
          typed error at the capture — never rewritten as a conflict, never
          hidden as "not available".
+     (f0) A SNAPSHOT'S RECORD IS THE RECORD OF ITS DATA. `EvaluationSnapshot`
+         refuses a provenance that does not describe the inputs it is handed
+         with (`EvaluationProvenanceMismatchError`) — in the ONE place both
+         construction paths share, before any evaluation, from memory: the
+         scenario id and revision, whether the world is generated, each
+         analysis source with its file revision, the assumptions by their
+         CONTENT revision, the active ramp source and the file revision a
+         LEGACY ramp carries, and which documents are there at all. A file
+         revision no input carries (the assumption FILE, the world arrays, a
+         document without a revision) is recorded and NOT guessed; the
+         record never enters `content_id()`. The constructor is the way back
+         from kept documents: `EvaluationSnapshot(inputs(), provenance)` is
+         the same snapshot again. A field added to the inputs or to the
+         provenance is added to this comparison in the same change.
      (f) A SNAPSHOT OWNS ITS DATA AND SHARES NONE OF IT. The capture hands
          over objects it parsed and keeps none (`adopting`); the constructor
          deep-copies what a caller still holds. Nothing mutable is handed

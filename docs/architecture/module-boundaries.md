@@ -64,7 +64,11 @@ text.
 The table is the baseline tree (`60c47e3`). The A1+A2 change adds one product
 file (`analysis/evaluation.py`): 218 backend files, 929 internal references
 (911 eager), and the same 18 violations on 6 file pairs, 4 recorded cycles and
-80 writers — nothing in the three lists changed.
+80 writers — nothing in the three lists changed. The review fixes of PR #68
+(R1–R4) made the two checkers read more and left the lists as they were: one
+more reference (the entry imports the artifact NAMES of `core/artifacts.py`:
+930, 912 eager), the same 18 / 6, 4 and 80, and no exception added on either
+side.
 
 | | backend (`backend/src/minegen`) | frontend (`frontend/src`) |
 | --- | ---: | ---: |
@@ -115,13 +119,27 @@ flowchart TD
 | BE-02 | a domain package importing a service, the API, the composition root, the application, a tool, FastAPI, an experiment or an optimizer. Domain packages may share models with each other |
 | BE-03 | a service importing the API, the composition root or the application; an API router importing the application; a tool importing the API layer; anything but the application importing a tool |
 | BE-04 | `exchange`, `adapters` and `results` importing a service or the API layer; an adapter or a result importing a domain package (MineExchange is their input). A service assembling the inputs of an export is unchanged |
-| BE-05 | an experiment importing anything but the public evaluation entry (`publicEvaluation` in the policy: `analysis/evaluation.py` since A2 — its own names and the request / result types it re-exports; a private name of it is not public); an optimizer importing an engine instead of the experiments; an engine importing an experiment |
+| BE-05 | an experiment importing anything but the public evaluation entry (`publicEvaluation` in the policy: `analysis/evaluation.py` since A2). What is public is the entry's literal `__all__` and nothing else — a name that is not listed there is refused with or without an underscore, imported from the entry or reached as a member of the module; an optimizer importing an engine instead of the experiments; an engine importing an experiment |
 
 Rules apply to every import that executes — at import time or inside a
 function — and follow a name through the modules that only re-export it, so a
 facade or a `from pkg import name` cannot hide where an import lands.
 Type-only imports (`if TYPE_CHECKING:`) are reported and are not a runtime
 dependency.
+
+A MEMBER of a module of the package used through a module alias is the same
+dependency as importing it, and is judged like `from module import name`:
+`engine.name` after `from pkg import module as engine`, the dotted
+`pkg.module.name` after `import pkg`, a second name for the module
+(`again = engine`), `getattr(engine, "name")`, and a module loaded by
+`importlib.import_module("…")` or taken from `sys.modules["…"]`. That is what
+makes the `__all__` of the public entry one criterion instead of two: the
+entry imports the calculator's internals to do its work
+(`evaluate_what_if`, `verified_base`), and neither
+`from minegen.analysis.evaluation import evaluate_what_if` nor
+`engine.evaluate_what_if` reaches them. An entry that declares no literal
+`__all__` (none, a computed one, one built up in steps), or lists a name it
+does not bind, is a `POLICY` problem and nothing of it is public.
 
 ### Existing violations (exceptions), and where they end
 
@@ -154,12 +172,41 @@ the file (an import-time cycle) each fail.
 `core/publication.py` is the one module that puts bytes on disk
 (`publish_text`, `publish_bytes`, `publish_npz`; rule 60, proved by
 `test_publication.py`). A1 adds the other half: **which functions may reach
-it**, or reach a deletion. From every function the scan follows the calls it
-can resolve — a name, an alias, a module attribute, `self.method`, a local
-wrapper, and a method on a receiver whose class is declared (an annotation, an
-`Annotated[...]` alias, a constructor call, a declared return type) — and the
-80 functions that reach a write are listed in the policy by `file::function`.
-A new one, anywhere, fails; one that stops writing must leave the list.
+it**, or reach a deletion or the replacement of a file. From every function
+the scan follows the calls it can resolve — a name, an alias, a module
+attribute, `self.method`, a local wrapper, and a method on a receiver whose
+class is declared (an annotation, an `Annotated[...]` alias, a constructor
+call, a declared return type) — and the 80 functions that reach a write are
+listed in the policy by `file::function`. A new one, anywhere, fails; one that
+stops writing must leave the list.
+
+**A call is what it resolves to, whatever it is called in the file**
+(`file_access` in the checker — the ONE classification this table and `EV-01`
+below both read, so a write is always a file access and both name the call by
+the same text, e.g. `fs.remove() [os.remove]`):
+
+- import bindings are resolved per scope — the module, the function, the
+  functions around it: `import os as fs`, `from os import remove as discard`,
+  an import inside the function, `from os import *`;
+- then plain name assignments (`gone = os.remove`, `also = fs`),
+  `getattr(os, "remove")`, a module loaded by name (`__import__("os")`,
+  `import_module("shutil")`, `sys.modules["os"]`), and a function of the
+  package under a name it was assigned to. A parameter, an annotated local and
+  a name the module defines itself stand for nothing else;
+- `os.replace`, `os.rename`, `os.renames`, `shutil.move`, `Path.replace` and
+  `Path.rename` are writes: a file put in the place of another. On a method
+  call they count on a PATH OBJECT — built from a `pathlib` class, declared as
+  one (a parameter, a local, an attribute of the class, the return type of the
+  function called), joined with `/` or derived (`.parent`, `.with_suffix()`).
+  `str.replace`, `dataclasses.replace`, a method of a class of the package and
+  a local function of the same name are not file accesses;
+- a writing or opening function that is NAMED without being called — stored,
+  returned, handed to `map` or `partial` — is an access where it is named.
+
+Every spelling rule A1 started with is still in force beside the resolution;
+nothing that was reported is reported less. On the real tree the wider reading
+found the same 80 functions (`ResultStore.delete` is now a writer by the
+`os.rename` that makes a result disappear, one line before its `rmtree`).
 
 | target | external entry | service function(s) | final write / delete | lock · revision check | invalidates | held by |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -212,10 +259,12 @@ them the check holds two things:
   or `core/revision.py`, and none of the three storage functions of
   `analysis/economics.py` — eager, on demand or type-only;
 - **reach**: from every function of a calculator, through every call the scan
-  can resolve, none of those files or functions and no file-system call by
-  spelling (`open`, `read_text`, `read_bytes`, `stat`, `exists`, `glob`,
-  `json.load`, `np.load`, anything on `os` / `shutil` / `socket` …). The
-  failure prints the chain of calls down to the offending one.
+  can resolve, none of those files or functions and no file access (`open`,
+  `read_text`, `read_bytes`, `stat`, `exists`, `glob`, `json.load`, `np.load`,
+  anything on `os` / `shutil` / `socket` … — by what the call resolves to, as
+  described under "Who may write": an alias of the module or of the function
+  is the function). The failure prints the chain of calls down to the
+  offending one.
 
 On the baseline the four calculators reach 136 functions in 23 files (the
 evidence lists them; with the A2 entry, five modules reach 158 functions in
@@ -228,10 +277,15 @@ unresolvable receiver is not followed.
 ### What the static scan does not prove
 
 A call through an object whose class the source does not declare — taken out
-of a container, a function passed as a value (a job body handed to the job
-service), a dependency override — is not followed, and nothing is claimed
-about it (`test_a1_07_what_the_static_scan_does_not_follow` pins exactly what
-is and is not seen). Those paths are held by the files themselves
+of a container, a function OF THE PACKAGE passed as a value (a job body handed
+to the job service), a dependency override — is not followed, and nothing is
+claimed about it. Nor is a `.replace()` on a receiver nothing declares to be a
+path, a reading function of the standard modules handed on as a value (the
+writing and the opening ones are), or reflection on an object
+(`evaluate_case.__globals__`). Tests pin exactly what is and is not seen:
+`test_a1_07_what_the_static_scan_does_not_follow`,
+`test_r2_what_the_resolution_still_does_not_follow`,
+`test_r4_what_the_member_check_does_not_follow`. Those paths are held by the files themselves
 (`test_read_only_requests.py`, A1-09): on real mines — Longhole and Cut & Fill
 on a LAYOUT_V2 ramp, Longhole with a shaft on a LEGACY ramp — the analysis,
 time series, what-if, sensitivity, capacity and layout-comparison requests are
@@ -261,7 +315,7 @@ requests.
 | --- | --- |
 | FE-00 | a product module importing a test, a fixture or a checker helper |
 | FE-01 | an import against the table above — first of all shared types, pure helpers and the API client importing a screen, a view or a store |
-| FE-02 | a comparison-only module (`CapacityPanel.tsx`, `capacityRun.ts`, `capacityStore.ts`; anything under the reserved `experiments/`) imported by anything but its one mount (`AnalysisPanel.tsx`) — the baseline 4D, the scene, the timeline evaluation, the exports and the scenario store above all; and such a module calling an API write (any `put`, `delete`, `patch`, any `post` but the read-only capacity POST), replacing the active scenario or the baseline scene, moving the baseline 4D, writing another view's cache, or persisting |
+| FE-02 | a comparison-only module (`CapacityPanel.tsx`, `capacityRun.ts`, `capacityStore.ts`; anything under the reserved `experiments/`) imported by anything but its one mount (`AnalysisPanel.tsx`) — the baseline 4D, the scene, the timeline evaluation, the exports and the scenario store above all; and such a module taking an API write (any `put`, `delete`, `patch`, any `post` but the read-only capacity POST), `setState` or an ACTION of the scenario store or of the timeline store, writing another view's cache, persisting, or reaching the server around the API client (`fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`) |
 | FE-03 | the physics engine (`@react-three/rapier`, `@dimforge/rapier3d-compat`) or the charts (`recharts`) reachable from `main.tsx` through static imports, by whatever detour |
 
 An edge is `static` (`import`, `import 'x'`, `export … from`, `export *`),
@@ -271,8 +325,37 @@ positions only — the compiler erases it). `@/`, relative paths, omitted
 extensions and `index` files are resolved like the bundler does, and a name is
 followed through the modules that only re-export it. FE-01 and FE-02 apply to
 dynamic imports too; type edges are reported and are not part of a runtime
-cycle. Reading a store or the client is not a change: the FE-02 call rule names
-the mutating calls.
+cycle. Reading a store or the client is not a change: the second half of
+FE-02 names what changes something.
+
+That half is read from the syntax tree of the comparison module with the
+compiler's own symbols (`forbiddenUses`), never from the text of a line — a
+forbidden call written another way is the same call, and the words of one in
+a string, a template, a comment or JSX text are not a call:
+
+- a name is what it was DECLARED as: an import under another name, a namespace
+  import, a local name for the client, the store or its state
+  (`const client = api`, `const state = useScenarioStore.getState()`);
+- a member taken out by destructuring (renamed, nested), by a literal key, or
+  out of a module loaded with `await import()`;
+- a member obtained through a selector — `useScenarioStore((s) => s.setScene)`,
+  an object or an array of members, a wrapped selector, a destructured
+  parameter, a function declared elsewhere in the file — and through
+  `subscribe`;
+- a forbidden member is reported where it is TAKEN, called or not: a function
+  handed to a button or to a mutation (`mutationFn: api.putEconomicsConfig`)
+  is never called in the file that hands it on. Which members of a state are
+  functions is read from the store module the policy names (its creator object
+  and its state type); a policy that names a module the checker cannot read
+  fails. Without a module a member is judged by its use and reported where it
+  is called;
+- the whole client, store or state handed to something else, and a member
+  picked by a computed key, cannot be followed and are reported as that.
+
+Not followed, and pinned by a test that says so: a function of ANOTHER module
+(not a comparison itself) that changes the baseline when the comparison calls
+it. The browser test of the capacity comparison and the read-only request
+tests hold that at run time.
 
 ### Existing exceptions (FE-01), and where they end
 
@@ -321,3 +404,7 @@ fails.
 | A1-09 the files of a current-format mine before and after analysis, what-if, sensitivity and capacity, success and refusal; the migration of an older document on a separate copy | `test_read_only_requests.py::test_a1_09_*` |
 | A2-12 the real `analysis/evaluation.py`: six forbidden accesses planted one at a time; a virtual experiment that uses the entry, and five that go behind it | `test_module_boundaries.py::test_a2_12_*` |
 | A1-10 the same requests at the parent and at the final commit | `python scripts/a2_api_baseline.py collect …` at each commit, then `compare` (the comparison itself: `test_a2_api_baseline_script.py`) |
+| R1 (PR #68 review) a provenance that is not the record of the inputs: the same data restored, another mine, one revision moved, the assumptions, a derived artifact; a restored snapshot after the mine is gone | `test_evaluation_contract.py::test_r1_*` (FAST), `test_evaluation_snapshot.py::test_r1_*` (real mines) |
+| R2 a file function under any name planted in the real entry; module / function / local aliases, star imports, modules loaded by name; a path object replaced or renamed; `str.replace`, `dataclasses.replace` and a local `replace` stay allowed; one classification for both checks | `test_module_boundaries.py::test_r2_*` |
+| R3 a comparison changing what it compares through a destructured state, a selector, a local alias and 20 more spellings, in the comparison panel and in a virtual experiment module; reads, strings, comments and the editing screen stay allowed | `moduleBoundaries.test.ts` "R3 (PR #68 review)" |
+| R4 an internal of the calculation imported from the public entry or reached as a member of it; the `__all__` as the one criterion; the public names and the direct import of the calculator as before | `test_module_boundaries.py::test_r4_*` |
