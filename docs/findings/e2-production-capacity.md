@@ -345,6 +345,7 @@ one holds, verdict PASS, exit 0.
 | E2-09 file hashes, other reads, restart, what-if and sensitivity unchanged | `test_capacity_api.py::test_e2_09_*`; browser test |
 | E2-10 determinism, shuffled input, ties, long task, empty group, large limit, one limit at a time, no monotonicity claim | `test_capacity_queue.py`, `test_capacity_api.py::test_e2_10_*` |
 | UI path, ko / en, read-only demo, late answer | `test_shell_e2e.py::test_production_capacity_is_compared_in_the_browser_and_changes_nothing`, `CapacityPanel.test.tsx`, `capacityRun.test.ts` |
+| A comparison never outlives the baseline it was computed from (PR #67 review B1): the mine regenerated on the server under the same id — completed answer, request in flight, kept answer arriving late, every frame probed | `test_shell_e2e.py::test_a_capacity_comparison_never_outlives_the_baseline_it_was_computed_from`, `capacityRun.test.ts` ("the baseline a comparison was computed from"), `CapacityPanel.test.tsx` |
 
 ## Time and size
 

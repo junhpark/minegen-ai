@@ -1954,3 +1954,283 @@ def test_production_capacity_is_compared_in_the_browser_and_changes_nothing(
         stack, "PUT", f"/scenarios/{DEMO_ID}/analysis/economics-config", fx.config_doc()
     )
     assert status == 409 and refused["detail"]["code"] == "DEMO_READ_ONLY"
+
+
+# --------------------------------------------------------------------------- #
+# PR #67 review B1 — a comparison never outlives the baseline it was computed
+# from. The mine keeps its id while the server's files change underneath.
+# --------------------------------------------------------------------------- #
+#: Every pair (the schedule end the baseline facts show, the BASELINE end the
+#: comparison table shows — null without a table) that was ever on screen,
+#: read at every DOM mutation and at every animation frame.
+_CAPACITY_PROBE = """
+() => {
+  const seen = new Set();
+  const read = () => {
+    const facts = document.querySelector('[data-testid="capacity-baseline"]');
+    if (!facts) return;
+    const end = /Baseline: schedule ends\\s*([\\d,.]+ d)/.exec(facts.textContent || '');
+    const row = document.querySelector(
+      '[data-testid="capacity-result"] [data-compare="endDay"]');
+    const cells = row
+      ? [...row.querySelectorAll('td')].map((c) => (c.textContent || '').trim())
+      : null;
+    seen.add(JSON.stringify([end ? end[1] : null, cells ? cells[1] : null]));
+  };
+  new MutationObserver(read).observe(document.body, {
+    subtree: true, childList: true, characterData: true, attributes: true,
+  });
+  const loop = () => { read(); requestAnimationFrame(loop); };
+  loop();
+  window.__capacitySeen = seen;
+}
+"""
+
+
+class _KeptAnswer:
+    """A comparison ANSWER under the test's control: while armed, a POST to
+    the capacity endpoint reaches the server at once and the server's real
+    response is kept back until ``release`` — so the answer that arrives later
+    is the one computed from the files as they were when it was asked for."""
+
+    def __init__(self, page: Any) -> None:
+        self.armed = False
+        self.posts = 0
+        self._kept: list[tuple[Any, Any]] = []
+        page.route(CAPACITY_URL, self._handle)
+
+    def _handle(self, route: Any) -> None:
+        if route.request.method == "POST":
+            self.posts += 1
+            if self.armed:
+                self._kept.append((route, route.fetch()))
+                return
+        route.continue_()
+
+    def wait_kept(self, page: Any) -> None:
+        deadline = time.monotonic() + 120.0
+        while not self._kept:
+            assert time.monotonic() < deadline, "the comparison was never answered"
+            page.wait_for_timeout(100)
+
+    def release(self, page: Any) -> Any:
+        """Deliver the kept answer now; returns its body."""
+        self.armed = False
+        kept, self._kept = self._kept, []
+        assert len(kept) == 1, len(kept)
+        route, response = kept[0]
+        body = response.json()
+        with page.expect_response(
+            lambda r: r.url.endswith("/analysis/capacity") and r.request.method == "POST"
+        ):
+            route.fulfill(response=response)
+        return body
+
+
+def test_a_capacity_comparison_never_outlives_the_baseline_it_was_computed_from(
+    chromium: Any, stack: dict[str, Any]
+) -> None:
+    """PR #67 review B1 — one mine keeps its ID while it is regenerated on the
+    server ("in another window"): Longhole (A) → Cut & Fill (B) → Longhole
+    at a quarter of the stoping rate (A2). The page never reloads its scene,
+    so its query key and its comparison identity stay the same; only the
+    baseline the Schedule tab reads again on its way back (a real unmount,
+    mount and GET) differs.
+
+    1. compared under A → another tab → back, nothing changed: the comparison
+       is still the current one (unchanged behaviour);
+    2. compared under A → another tab → regenerated as B → back: once B's
+       baseline is drawn there is NO comparison table — not a stale one — and
+       the inputs are kept for an explicit new run;
+    3. requested under B (the server answers from B, the answer is kept back)
+       → another tab → regenerated as A2 → back, A2 drawn → the kept answer
+       arrives: nothing is shown; comparing again shows A2's answer only.
+
+    At no DOM mutation and no animation frame is a comparison table on screen
+    whose baseline differs from the baseline facts above it."""
+    from tests import analysis_support as fx
+    from tests.conftest import small_scenario
+
+    name = "E2 regenerated mine"
+    longhole = small_scenario(with_fault=True).model_dump(
+        mode="json", by_alias=True, exclude={"id", "schema_version"}
+    )
+    longhole["name"] = name
+    cut_fill = json.loads(json.dumps(longhole))
+    cut_fill["mining"]["method"] = "CUT_AND_FILL"
+    slower = json.loads(json.dumps(longhole))
+    slower["schedule"]["stopingTonnesPerDay"] = longhole["schedule"]["stopingTonnesPerDay"] / 4.0
+    assert longhole["mining"]["method"] == "LONGHOLE_OPEN_STOPING"
+
+    status, created = _api_call(stack, "POST", "/scenarios", longhole)
+    assert status == 201, created
+    sid = str(created["id"])
+
+    def generate(document: dict[str, Any] | None) -> dict[str, Any]:
+        """Every stage through the API, as another window would; returns what
+        the capacity panel will read."""
+        if document is not None:
+            status, out = _api_call(stack, "PUT", f"/scenarios/{sid}", document)
+            assert status == 200, out
+        assert _api_call(stack, "POST", f"/scenarios/{sid}/world/generate")[0] == 200
+        _to_levels(stack, sid)
+        for step in ("design/production", "network/generate", "design/timeline"):
+            status, out = _api_call(stack, "POST", f"/scenarios/{sid}/{step}")
+            assert status == 200 and out["status"] == "SUCCESS", (step, out)
+        if document is None:
+            status, _ = _api_call(
+                stack, "PUT", f"/scenarios/{sid}/analysis/economics-config", fx.config_doc()
+            )
+            assert status == 200
+        status, described = _api_call(stack, "GET", f"/scenarios/{sid}/analysis/capacity")
+        assert status == 200 and described["status"] == "AVAILABLE", described
+        return dict(described)
+
+    def day(value: float) -> str:
+        return f"{value:,.1f}".rstrip("0").rstrip(".") + " d"
+
+    mine_revisions = (
+        "scenarioRevision",
+        "networkRevision",
+        "productionRevision",
+        "timelineRevision",
+    )
+    a = generate(None)
+    assert a["method"] == "LONGHOLE_OPEN_STOPING"
+
+    context = chromium.new_context(viewport={"width": 1600, "height": 1100})
+    guard = _ExternalGuard(context, (stack["web"], stack["api"]))
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    kept = _KeptAnswer(page)
+    schedule_tab = '[data-testid="analysis-center"] [role="tab"]:has-text("Schedule")'
+    overview_tab = '[data-testid="analysis-center"] [role="tab"]:has-text("Overview")'
+
+    def leave() -> None:
+        page.click(overview_tab)
+        page.wait_for_selector(CAPACITY, state="detached")
+
+    def back(expected: dict[str, Any]) -> None:
+        """Return to the Schedule tab: the panel mounts again and reads the
+        baseline again; wait until THAT baseline is the one drawn."""
+        with page.expect_response(
+            lambda r: r.url.endswith("/analysis/capacity") and r.request.method == "GET"
+        ) as reread:
+            page.click(schedule_tab)
+        assert reread.value.json()["sources"] == expected["sources"]
+        page.wait_for_function(
+            "(text) => (document.querySelector('[data-testid=\"capacity-baseline\"]')"
+            "?.textContent || '').includes(text)",
+            arg="Baseline: schedule ends" + day(expected["milestones"]["endDay"]),
+            timeout=JOB_TIMEOUT_MS,
+        )
+        page.wait_for_timeout(SETTLE_MS)
+
+    def on_screen() -> dict[str, Any]:
+        table = page.locator(CAPACITY_RESULT)
+        shown = table.count() == 1
+        return {
+            "table": table.get_attribute("data-freshness") if shown else None,
+            "tableBaselineEnd": _capacity_row(page, "endDay")[1] if shown else None,
+            "inputs": _capacity_inputs(page),
+            "computing": _capacity_button(page, "Comparing…").count() == 1,
+        }
+
+    observed: dict[str, Any] = {}
+    try:
+        _open_saved(page, stack["web"], name, "SCHEDULE", "DONE")
+        _open_capacity(page)
+        page.evaluate(_CAPACITY_PROBE)
+        # -- 1: compared under A, left, back to the SAME baseline --------------- #
+        _capacity_button(page, "Load example (2 / 2 / 2 / 1)").click()
+        with page.expect_response(
+            lambda r: r.url.endswith("/analysis/capacity") and r.request.method == "POST"
+        ) as answered:
+            _capacity_button(page, "Compare (not saved)").click()
+        first = answered.value.json()
+        assert first["sources"] == a["sources"] and first["delta"]["endDay"] > 0.0
+        page.wait_for_selector(f'{CAPACITY_RESULT}[data-freshness="CURRENT"]')
+        row_a = _capacity_row(page, "endDay")
+        assert row_a[1:3] == [
+            day(a["milestones"]["endDay"]),
+            day(first["constrained"]["milestones"]["endDay"]),
+        ]
+        leave()
+        back(a)
+        observed["1 same baseline"] = on_screen()
+        assert _capacity_row(page, "endDay") == row_a
+        # -- 2: compared under A, left, regenerated as B, back ------------------ #
+        leave()
+        b = generate(cut_fill)
+        assert b["method"] == "CUT_AND_FILL"
+        assert all(b["sources"][k] != a["sources"][k] for k in mine_revisions), b["sources"]
+        assert b["sources"]["economicsRevision"] == a["sources"]["economicsRevision"]
+        assert day(b["milestones"]["endDay"]) != day(a["milestones"]["endDay"])
+        back(b)
+        observed["2 completed under A, baseline now B"] = on_screen()
+        # -- 3: requested under B, left, regenerated as A2, back, answer arrives - #
+        if page.locator(CAPACITY_RESULT).count() == 0:
+            # (with a table still standing there is nothing more to learn here)
+            assert _capacity_inputs(page) == ("2", "2", "2", "1")
+        kept.armed = True
+        _capacity_button(page, "Compare (not saved)").click()
+        kept.wait_kept(page)  # the server has answered from B; the answer waits
+        leave()
+        a2 = generate(slower)
+        assert a2["method"] == "LONGHOLE_OPEN_STOPING"
+        assert all(a2["sources"][k] != b["sources"][k] for k in mine_revisions), a2["sources"]
+        ends = [day(x["milestones"]["endDay"]) for x in (a, b, a2)]
+        assert len(set(ends)) == 3, ends  # three baselines that read differently
+        back(a2)
+        observed["3 requested under B, baseline now A2, answer not yet here"] = on_screen()
+        late = kept.release(page)
+        assert late["sources"] == b["sources"]  # it IS the answer computed from B
+        page.wait_for_timeout(SETTLE_MS)
+        observed["3 … and after the kept answer arrived"] = on_screen()
+        # -- compared again: the answer for the baseline on screen, and only it -- #
+        posts = kept.posts
+        with page.expect_response(
+            lambda r: r.url.endswith("/analysis/capacity") and r.request.method == "POST"
+        ) as answered:
+            _capacity_button(page, "Compare (not saved)").click()
+        again = answered.value.json()
+        assert kept.posts == posts + 1 and again["sources"] == a2["sources"]
+        page.wait_for_selector(f'{CAPACITY_RESULT}[data-freshness="CURRENT"]')
+        page.wait_for_timeout(SETTLE_MS)
+        observed["compared again under A2"] = on_screen()
+        assert _capacity_row(page, "endDay")[1:3] == [
+            day(a2["milestones"]["endDay"]),
+            day(again["constrained"]["milestones"]["endDay"]),
+        ]
+        pairs = page.evaluate("() => [...window.__capacitySeen].map((p) => JSON.parse(p))")
+        assert errors == []
+        assert guard.problems() == []
+    finally:
+        context.close()
+
+    example = ("2", "2", "2", "1")
+    nothing = {"table": None, "tableBaselineEnd": None, "inputs": example, "computing": False}
+    assert observed == {
+        "1 same baseline": {
+            "table": "CURRENT",
+            "tableBaselineEnd": day(a["milestones"]["endDay"]),
+            "inputs": example,
+            "computing": False,
+        },
+        "2 completed under A, baseline now B": nothing,
+        "3 requested under B, baseline now A2, answer not yet here": nothing,
+        "3 … and after the kept answer arrived": nothing,
+        "compared again under A2": {
+            "table": "CURRENT",
+            "tableBaselineEnd": day(a2["milestones"]["endDay"]),
+            "inputs": example,
+            "computing": False,
+        },
+    }
+    # never, not for one frame: a table whose baseline is not the one above it
+    assert [p for p in pairs if p[1] is not None and p[1] != p[0]] == [], pairs
+    # … and the probe did see every baseline, and both answers under their own
+    end_a, end_b, end_a2 = ends
+    seen = {(p[0], p[1]) for p in pairs}
+    assert {(end_a, end_a), (end_b, None), (end_a2, None), (end_a2, end_a2)} <= seen, pairs

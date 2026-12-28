@@ -6,6 +6,14 @@
  * way to fill them without typing is the explicit example. A comparison is
  * shown only for the mine, the method and the economics it was computed for
  * and only while the inputs still say what it was computed with.
+ *
+ * PR #67 review B1: a comparison also belongs to the FILES it was computed
+ * from. The scenario id, the scene and the economics on screen can stay the
+ * same while the server's baseline is regenerated (another window), so the
+ * sources of the baseline the panel last read are part of the run state: a
+ * request records them when it starts, and an answer or a request in flight
+ * that was made from other files is discarded the moment another baseline is
+ * on screen — never kept as a stale answer, never adopted late.
  */
 import {
   CAPACITY_GROUPS,
@@ -102,36 +110,41 @@ export const sameIdentity = (a: CapacityIdentity, b: CapacityIdentity): boolean 
 
 export interface CapacityRunState {
   identity: CapacityIdentity
+  /** the sources of the baseline on screen — the panel's last read of what a
+   * limit would be applied to; `null` until this identity's baseline is read */
+  baseline: AnalysisSources | null
   draft: CapacityDraft
   /** the number of the newest request; an answer to an older one is dropped */
   sequence: number
-  pending: { sequence: number; limits: CapacityLimits } | null
+  /** `sources`: the baseline on screen when the request was started */
+  pending: { sequence: number; limits: CapacityLimits; sources: AnalysisSources } | null
   result: { limits: CapacityLimits; payload: CapacityPayload } | null
   error: string | null
 }
 
 export type CapacityRunEvent =
   | { type: 'IDENTITY'; identity: CapacityIdentity }
+  /** the baseline that is on screen now (every read of it, from any mount) */
+  | { type: 'BASELINE'; sources: AnalysisSources }
   | { type: 'EDIT'; group: CapacityGroup; text: string }
   | { type: 'LOAD_EXAMPLE' }
   | { type: 'START'; limits: CapacityLimits }
-  | {
-      type: 'RESOLVED'
-      sequence: number
-      identity: CapacityIdentity
-      payload: CapacityPayload
-      /** the sources of the baseline on screen when the answer arrived */
-      baselineSources: AnalysisSources | null
-    }
+  | { type: 'RESOLVED'; sequence: number; identity: CapacityIdentity; payload: CapacityPayload }
   | { type: 'REJECTED'; sequence: number; identity: CapacityIdentity; message: string }
   | { type: 'RESET' }
 
 export const SOURCES_MOVED =
   'The mine changed while the comparison ran. The baseline was read again; run the comparison again.'
 
+/** shown once a comparison (or a request in flight) was discarded because the
+ * baseline that was read again is made of other files */
+export const BASELINE_MOVED =
+  'The baseline schedule was read again and is no longer the one the comparison was computed from. The comparison was discarded; compare again for the baseline shown above.'
+
 export function initialCapacityRun(identity: CapacityIdentity): CapacityRunState {
   return {
     identity,
+    baseline: null,
     draft: EMPTY_CAPACITY_DRAFT,
     sequence: 0,
     pending: null,
@@ -152,11 +165,39 @@ export function capacityRunReducer(
       // The inputs are kept only while the MINE is the same.
       return {
         identity: event.identity,
+        baseline: null,
         draft: state.identity.mine === event.identity.mine ? state.draft : EMPTY_CAPACITY_DRAFT,
         sequence: state.sequence + 1,
         pending: null,
         result: null,
         error: null,
+      }
+    }
+    case 'BASELINE': {
+      if (state.baseline !== null && sameSources(state.baseline, event.sources)) return state
+      // The baseline on screen is made of other files than the one before it
+      // (the mine was regenerated or its assumptions were replaced elsewhere,
+      // under the SAME identity). An answer computed from the earlier files,
+      // and a request that was started under them, are not a comparison with
+      // this baseline: they are discarded, and a new comparison is the user's
+      // explicit run. The inputs are kept.
+      const result =
+        state.result !== null && sameSources(state.result.payload.sources, event.sources)
+          ? state.result
+          : null
+      const pending =
+        state.pending !== null && sameSources(state.pending.sources, event.sources)
+          ? state.pending
+          : null
+      const discarded = result !== state.result || pending !== state.pending
+      return {
+        ...state,
+        baseline: event.sources,
+        // a request that was dropped can never be answered: its number is gone
+        sequence: pending === state.pending ? state.sequence : state.sequence + 1,
+        pending,
+        result,
+        error: discarded ? BASELINE_MOVED : state.error,
       }
     }
     case 'EDIT':
@@ -165,42 +206,86 @@ export function capacityRunReducer(
       return { ...state, draft: draftOf(CAPACITY_EXAMPLE) }
     case 'START': {
       if (state.pending !== null) return state // one request at a time
+      if (state.baseline === null) return state // nothing on screen to compare with
       const sequence = state.sequence + 1
-      return { ...state, sequence, pending: { sequence, limits: event.limits }, error: null }
+      return {
+        ...state,
+        sequence,
+        pending: { sequence, limits: event.limits, sources: state.baseline },
+        error: null,
+      }
     }
     case 'RESOLVED': {
-      if (!answersPending(state, event.sequence, event.identity)) return state
-      const limits = state.pending?.limits ?? event.payload.limits
-      if (
-        event.baselineSources !== null &&
-        !sameSources(event.baselineSources, event.payload.sources)
-      ) {
-        // computed from other files than the baseline on screen describes
+      const pending = awaited(state, event.sequence, event.identity)
+      if (pending === null) return state
+      if (!sameSources(pending.sources, event.payload.sources)) {
+        // computed from other files than the baseline the request was started
+        // under: the server's files moved between the read and the comparison
         return { ...state, pending: null, result: null, error: SOURCES_MOVED }
       }
-      return { ...state, pending: null, result: { limits, payload: event.payload }, error: null }
+      return {
+        ...state,
+        pending: null,
+        result: { limits: pending.limits, payload: event.payload },
+        error: null,
+      }
     }
     case 'REJECTED': {
-      if (!answersPending(state, event.sequence, event.identity)) return state
+      if (awaited(state, event.sequence, event.identity) === null) return state
       // a failed run never leaves the previous figures standing as its answer
       return { ...state, pending: null, result: null, error: event.message }
     }
     case 'RESET':
-      // the current comparison only: inputs, answer and a request in flight
-      return { ...initialCapacityRun(state.identity), sequence: state.sequence + 1 }
+      // the current comparison only: inputs, answer and a request in flight —
+      // the baseline on screen is still the one on screen
+      return {
+        ...initialCapacityRun(state.identity),
+        baseline: state.baseline,
+        sequence: state.sequence + 1,
+      }
   }
 }
 
-function answersPending(
+/** the request this answer belongs to, if it is still the one waited for */
+function awaited(
   state: CapacityRunState,
   sequence: number,
   identity: CapacityIdentity,
-): boolean {
-  return (
-    state.pending !== null &&
+): CapacityRunState['pending'] {
+  return state.pending !== null &&
     state.pending.sequence === sequence &&
     sameIdentity(state.identity, identity)
-  )
+    ? state.pending
+    : null
+}
+
+/**
+ * The run state of what is on screen NOW — the identity and, once it is read,
+ * the baseline. Applied in the render itself (the store catches up in an
+ * effect), so a comparison made from other files is gone in the very render
+ * that draws the new baseline: it is never on screen under it, not for one
+ * frame.
+ */
+export function capacityRunOnScreen(
+  state: CapacityRunState,
+  identity: CapacityIdentity,
+  baseline: AnalysisSources | null,
+): CapacityRunState {
+  const at = capacityRunReducer(state, { type: 'IDENTITY', identity })
+  return baseline === null ? at : capacityRunReducer(at, { type: 'BASELINE', sources: baseline })
+}
+
+/**
+ * The answer that may be drawn under a baseline: one computed from exactly
+ * the files that baseline describes. Any other answer is not a stale answer
+ * to this baseline — it answers another question and is not drawn at all.
+ */
+export function resultUnder(
+  state: CapacityRunState,
+  baseline: AnalysisSources | null,
+): CapacityRunState['result'] {
+  if (state.result === null || baseline === null) return null
+  return sameSources(state.result.payload.sources, baseline) ? state.result : null
 }
 
 /**

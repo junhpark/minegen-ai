@@ -3809,5 +3809,16 @@ code, the code and the rule win and the map is corrected.
          answer is shown only for the mine, the schedule and the economics
          it was computed for (a late answer is dropped) and is marked stale
          as soon as an input differs from what it was computed with. The
-         comparison lives in one in-memory store, is never persisted and
+         FILES are part of what it was computed for (PR #67 review B1 — a
+         mine regenerated elsewhere keeps its id, and a page that keeps its
+         scene keeps its query key): the sources of the baseline the panel
+         last read (`scenarioRevision`, `networkRevision`,
+         `productionRevision`, `timelineRevision`, `economicsRevision`)
+         live in the run state of the store, never in a ref of one mounted
+         component; a request records them when it starts; and as soon as a
+         read of the baseline carries other sources, the answer and a
+         request in flight are discarded in the very render that draws the
+         new baseline — no table at all, not a stale one, a late answer is
+         not adopted, and a new comparison is only the user's explicit run.
+         The comparison lives in one in-memory store, is never persisted and
          performs no engineering calculation.

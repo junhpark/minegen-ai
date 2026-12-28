@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import { api, ApiError } from '@/api/client'
 import { ActionButton } from '@/components/ui/ActionButton'
 import { Metrics } from '@/components/ui/MetricRow'
@@ -31,11 +31,11 @@ import {
 import { assessmentKey } from './assessmentKey'
 import {
   CAPACITY_EXAMPLE,
-  capacityRunReducer,
+  capacityRunOnScreen,
   initialCapacityRun,
   parseDraft,
   resultFreshness,
-  sameIdentity,
+  resultUnder,
   sameSources,
   type CapacityDraft,
   type CapacityIdentity,
@@ -65,6 +65,15 @@ const errorText = (err: unknown): string =>
  * exports never see it. A comparison is discarded as soon as the mine, the
  * method, the schedule or the economics it was computed for is no longer the
  * one on screen, and an answer that arrives after that is dropped.
+ *
+ * PR #67 review B1: "the one on screen" includes the FILES the baseline was
+ * read from. The mine can be regenerated elsewhere under the same id while
+ * this page keeps its scene, so the key above does not move — but the next
+ * read of the baseline (every mount reads it again) carries other sources.
+ * Those sources are part of the run state in the store, not a ref of one
+ * mounted component: the request records them when it starts, and a
+ * comparison or a request made from other files is discarded in the render
+ * that draws the new baseline. A new comparison is the user's explicit run.
  */
 export function CapacitySection({ enabled }: { enabled: boolean }) {
   const scene = useScenarioStore((s) => s.scene)
@@ -101,21 +110,21 @@ export function CapacitySection({ enabled }: { enabled: boolean }) {
   )
   const storedRun = useCapacityStore((st) => st.run)
   const send = useCapacityStore((st) => st.dispatch)
-  const stored = storedRun ?? initialCapacityRun(identity)
-  // what is rendered is ALWAYS the state of the identity on screen: a change
-  // of identity discards the comparison in this very render, and the store
-  // catches up in the effect below
-  const state = sameIdentity(stored.identity, identity)
-    ? stored
-    : capacityRunReducer(stored, { type: 'IDENTITY', identity })
-  useEffect(() => {
-    send({ type: 'IDENTITY', identity }, identity)
-  }, [identity, send])
   const baselineSources: AnalysisSources | null = baseline.data?.sources ?? null
-  const onScreen = useRef(baselineSources)
-  useEffect(() => {
-    onScreen.current = baselineSources
-  }, [baselineSources])
+  // what is rendered is ALWAYS the state of the identity AND of the baseline
+  // on screen: a change of either discards the comparison in this very
+  // render, and the store catches up in the effect below
+  const state = capacityRunOnScreen(
+    storedRun ?? initialCapacityRun(identity),
+    identity,
+    baselineSources,
+  )
+  /** bring the store to what is on screen (before every event, and on change) */
+  const sync = useCallback(() => {
+    send({ type: 'IDENTITY', identity }, identity)
+    if (baselineSources !== null) send({ type: 'BASELINE', sources: baselineSources }, identity)
+  }, [identity, baselineSources, send])
+  useEffect(sync, [sync])
 
   const limitMin = baseline.data?.limitMin ?? 1
   const limitMax = baseline.data?.limitMax ?? 1
@@ -126,21 +135,22 @@ export function CapacitySection({ enabled }: { enabled: boolean }) {
     const limits = parsed.limits
     if (scenarioId === null || !available || limits === null || state.pending !== null) return
     const at = identity
-    send({ type: 'IDENTITY', identity }, identity)
+    sync()
     // the STORE decides whether a request is in flight — a second click that
     // arrives before this component has re-rendered must not send another
     if (useCapacityStore.getState().run?.pending) return
     send({ type: 'START', limits }, identity)
-    // the number the store gave THIS request: an answer is adopted only while
-    // it is still the request the store is waiting for
-    const sequence = useCapacityStore.getState().run?.pending?.sequence
-    if (sequence === undefined) return
+    // the number the store gave THIS request and the baseline it was started
+    // under: an answer is adopted only while it is still the request the
+    // store is waiting for — whichever mount of this panel is on screen then
+    const started = useCapacityStore.getState().run?.pending
+    if (!started) return
+    const { sequence, sources: asked } = started
     api.postCapacity(scenarioId, { policy: CAPACITY_POLICY, limits }).then(
       (payload) => {
-        const shown = onScreen.current
-        send({ type: 'RESOLVED', sequence, identity: at, payload, baselineSources: shown }, at)
-        if (shown !== null && !sameSources(shown, payload.sources)) {
-          // the files moved under the baseline on screen: read it again
+        send({ type: 'RESOLVED', sequence, identity: at, payload }, at)
+        if (!sameSources(asked, payload.sources)) {
+          // the files moved between the read and the comparison: read again
           void qc.invalidateQueries({ queryKey: ['analysis-capacity'] })
         }
       },
@@ -151,6 +161,9 @@ export function CapacitySection({ enabled }: { enabled: boolean }) {
   }
 
   if (scenarioId === null || !enabled) return null
+  // drawn only under the baseline it was computed from — never as a stale
+  // answer to another one
+  const shown = resultUnder(state, baselineSources)
   return (
     <CapacityBody
       baseline={baseline.data ?? null}
@@ -159,21 +172,21 @@ export function CapacitySection({ enabled }: { enabled: boolean }) {
       draft={state.draft}
       parsed={parsed}
       pending={state.pending !== null}
-      result={state.result?.payload ?? null}
-      resultLimits={state.result?.limits ?? null}
-      freshness={resultFreshness(state, parsed)}
+      result={shown?.payload ?? null}
+      resultLimits={shown?.limits ?? null}
+      freshness={shown === null ? 'NONE' : resultFreshness(state, parsed)}
       error={state.error}
       onEdit={(group, text) => {
-        send({ type: 'IDENTITY', identity }, identity)
+        sync()
         send({ type: 'EDIT', group, text }, identity)
       }}
       onLoadExample={() => {
-        send({ type: 'IDENTITY', identity }, identity)
+        sync()
         send({ type: 'LOAD_EXAMPLE' }, identity)
       }}
       onRun={run}
       onReset={() => {
-        send({ type: 'IDENTITY', identity }, identity)
+        sync()
         send({ type: 'RESET' }, identity)
       }}
     />
@@ -272,7 +285,7 @@ export function CapacityBody(p: CapacityBodyProps) {
               {tr(p.error)}
             </p>
           ) : null}
-          {p.result && p.resultLimits ? (
+          {p.result && p.resultLimits && sameSources(p.result.sources, b.sources) ? (
             <CapacityResult
               payload={p.result}
               limits={p.resultLimits}

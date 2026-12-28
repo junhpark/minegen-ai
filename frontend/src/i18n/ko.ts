@@ -956,6 +956,8 @@ export const KO: Record<string, string> = {
   'The active ramp: tunnel mesh and effective centerline': '활성 램프: 터널 메시와 유효 중심선',
   "The backend will delete these derived files (the stage's own artifacts and everything that depends on them). Regenerate from this stage afterwards.":
     '백엔드가 다음 파생 파일(이 단계의 산출물과 그에 의존하는 모든 것)을 삭제합니다. 이후 이 단계부터 다시 생성하세요.',
+  'The baseline schedule was read again and is no longer the one the comparison was computed from. The comparison was discarded; compare again for the baseline shown above.':
+    '기준 일정을 다시 읽었더니 비교를 계산했던 기준 일정과 다릅니다. 이전 비교는 지웠습니다. 위에 표시된 기준 일정으로 다시 비교하세요.',
   'The chain of {n} tasks that ends on day {day} with {task}:':
     '{day}일에 {task} 작업으로 끝나는 작업 {n}개의 연쇄:',
   'The cost of added crews, rented or new equipment: an NPV difference is the effect of the changed days only, never an investment recommendation.':

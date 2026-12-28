@@ -20,7 +20,13 @@ import { CAPACITY_LABEL, CAPACITY_POLICY } from '@/types/analysis'
 import { AnalysisPanelBody } from './AnalysisPanel'
 import { CONFIG, FULL, H3_BODY_PROPS } from './analysis.fixture'
 import { CapacityBody, type CapacityBodyProps } from './CapacityPanel'
-import { draftOf, EMPTY_CAPACITY_DRAFT, parseDraft, type CapacityDraft } from './capacityRun'
+import {
+  BASELINE_MOVED,
+  draftOf,
+  EMPTY_CAPACITY_DRAFT,
+  parseDraft,
+  type CapacityDraft,
+} from './capacityRun'
 
 const read = (p: string) => readFileSync(join(__dirname, p), 'utf8')
 const fixture = JSON.parse(read('capacity.fixture.json')) as {
@@ -62,6 +68,12 @@ const compared = (over: Partial<CapacityBodyProps> = {}) =>
     freshness: 'CURRENT',
     ...over,
   })
+/** an answer WITH the baseline it was computed from (the same files): the
+ * only pair the panel ever draws together (PR #67 review B1) */
+const under = (result: CapacityPayload): Partial<CapacityBodyProps> => ({
+  baseline: { ...fixture.baseline, sources: result.sources },
+  result,
+})
 /** the cells of one comparison row, tags stripped */
 const row = (html: string, id: string): string[] => {
   const start = html.indexOf(`data-compare="${id}"`)
@@ -268,8 +280,37 @@ describe('a comparison', () => {
     expect(html).toContain('value="2"')
   })
 
+  it('draws no table under a baseline made of other files — not a stale one either (PR #67 review B1)', () => {
+    const sources = fixture.baseline.sources
+    for (const key of [
+      'scenarioRevision',
+      'networkRevision',
+      'productionRevision',
+      'timelineRevision',
+      'economicsRevision',
+    ] as const) {
+      // the baseline was read again and one of its files is another one
+      const baseline = { ...fixture.baseline, sources: { ...sources, [key]: 'regenerated' } }
+      for (const freshness of ['CURRENT', 'STALE'] as const) {
+        const html = compared({ baseline, freshness, error: BASELINE_MOVED })
+        expect(html, key).not.toContain('data-testid="capacity-result"')
+        expect(html, key).not.toContain('data-testid="capacity-stale"')
+        expect(html, key).not.toContain('data-compare=')
+        expect(html, key).not.toContain('105 d') // no figure of the other baseline's answer
+        // the new baseline, the kept inputs and the reason are what is on screen
+        expect(html, key).toContain('data-testid="capacity-baseline"')
+        expect(html, key).toContain('data-testid="capacity-not-run"')
+        expect(html, key).toContain('value="1"')
+        expect(html, key).toContain('data-testid="capacity-run-error"')
+        expect(html, key).toContain('The comparison was discarded')
+      }
+    }
+    // the same files: the answer is drawn, as before
+    expect(compared()).toContain('data-testid="capacity-result"')
+  })
+
   it('compares the schedule without economics and never invents a number for the money', () => {
-    const html = compared({ result: fixture.withoutEconomics })
+    const html = compared(under(fixture.withoutEconomics))
     expect(row(html, 'endDay')).toEqual(['Schedule ends', '95 d', '105 d', '+10 d'])
     expect(row(html, 'npv')).toEqual(['Planning NPV', 'Not configured'])
     expect(html).not.toContain('data-compare="fixedOperatingCost"')
@@ -277,7 +318,7 @@ describe('a comparison', () => {
   })
 
   it('shows a refused comparison as its reason, with no figures', () => {
-    const html = compared({ result: fixture.notAvailable })
+    const html = compared(under(fixture.notAvailable))
     expect(html).toContain('data-testid="capacity-refused"')
     expect(html).toContain('SOURCE_NOT_AVAILABLE')
     expect(html).not.toContain('data-testid="capacity-comparison"')
@@ -327,7 +368,7 @@ describe('a comparison', () => {
   it('keeps the planning vocabulary: no resource, reserve or optimum wording in either language', () => {
     for (const locale of ['en', 'ko'] as const) {
       useLocaleStore.getState().setLocale(locale)
-      for (const html of [render(), compared(), compared({ result: fixture.withoutEconomics })]) {
+      for (const html of [render(), compared(), compared(under(fixture.withoutEconomics))]) {
         const text = html.toLowerCase()
         for (const word of [
           'resource',
@@ -382,9 +423,11 @@ describe('Korean', () => {
       const body = sources.slice(start, sources.indexOf('\n}', start))
       for (const m of body.matchAll(/:\s*'((?:[^'\\]|\\.)*)'/g)) keys.add(m[1] ?? '')
     }
-    const moved = /SOURCES_MOVED =\s*'([^']*)'/.exec(sources)
-    expect(moved).not.toBeNull()
-    keys.add(moved?.[1] ?? '')
+    for (const name of ['SOURCES_MOVED', 'BASELINE_MOVED']) {
+      const moved = new RegExp(`${name} =\\s*'([^']*)'`).exec(sources)
+      expect(moved, name).not.toBeNull()
+      keys.add(moved?.[1] ?? '')
+    }
     for (const line of fixture.binding.notModelled) keys.add(line)
     expect(keys.size).toBeGreaterThan(70)
     const missing = [...keys].filter((k) => k.trim() !== '' && KO[k] === undefined)
@@ -431,6 +474,39 @@ describe('the container', () => {
       'JSON.stringify([epoch, scenarioId, ...assessmentKey(scene), timelineRevision])',
     )
     expect(panel).toContain('{ mine, economics: revision }')
+  })
+
+  it("keeps the baseline's files in the comparison's lifetime, in the store (PR #67 review B1)", () => {
+    // no ref of one mounted component decides what an answer is compared
+    // with: the next mount of the panel would never see it
+    expect(panel).not.toMatch(/useRef|onScreen/)
+    // every render derives the state of the identity AND the baseline on
+    // screen, and draws an answer only under the baseline it was computed from
+    expect(panel).toContain('capacityRunOnScreen(')
+    expect(panel).toContain('const shown = resultUnder(state, baselineSources)')
+    expect(panel).toContain('result={shown?.payload ?? null}')
+    expect(panel).toContain("freshness={shown === null ? 'NONE' : resultFreshness(state, parsed)}")
+    expect(panel).toContain('sameSources(p.result.sources, b.sources)')
+    // the store is brought to what is on screen on every change and before
+    // every event — the request included
+    const sync = panel.slice(
+      panel.indexOf('const sync = useCallback('),
+      panel.indexOf('const limitMin'),
+    )
+    expect(sync).toContain("send({ type: 'IDENTITY', identity }, identity)")
+    expect(sync).toContain("send({ type: 'BASELINE', sources: baselineSources }, identity)")
+    expect(sync).toContain('useEffect(sync, [sync])')
+    const run = panel.slice(
+      panel.indexOf('const run = () => {'),
+      panel.indexOf('if (scenarioId === null || !enabled) return null'),
+    )
+    expect(run.indexOf('sync()')).toBeGreaterThan(-1)
+    expect(run.indexOf('sync()')).toBeLessThan(run.indexOf("type: 'START'"))
+    // the request carries the sources the STORE recorded when it started
+    expect(run).toContain('const { sequence, sources: asked } = started')
+    expect(run).toContain('if (!sameSources(asked, payload.sources))')
+    expect(run).toContain("send({ type: 'RESOLVED', sequence, identity: at, payload }, at)")
+    expect((panel.match(/sync\(\)/g) ?? []).length).toBe(4) // run, edit, example, reset
   })
 
   it('keeps the answer out of every cache and writes nothing', () => {
