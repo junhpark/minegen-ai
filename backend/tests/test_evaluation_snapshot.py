@@ -67,8 +67,16 @@ from minegen.services.scenario_service import (
     ScenarioUpgradeRequiredError,
 )
 from tests import analysis_support as fx
-from tests.evaluation_support import Mine, Mines, Watch, copy_of, state, unchanged
-from tests.test_read_only_requests import CAPACITY, LIMITS, SENSITIVITY, WHAT_IF, _as_version_1
+from tests.evaluation_support import (
+    Mine,
+    Mines,
+    Watch,
+    as_version_1,
+    copy_of,
+    state,
+    unchanged,
+)
+from tests.test_read_only_requests import CAPACITY, LIMITS, SENSITIVITY, WHAT_IF
 
 BASE = WhatIfFactors()
 D120 = WhatIfFactors(development_rate=1.2)
@@ -256,6 +264,37 @@ def test_a2_02_changing_what_a_snapshot_handed_out_changes_no_later_answer(
     again = _capture(mine)
     assert again.content_id() == identifier and again is not snapshot
     assert again.provenance == snapshot.provenance
+
+
+def test_a2_02_the_content_id_of_a_legacy_ramp_is_its_content_not_its_file_revision(
+    evaluation_mines: Mines, tmp_path: Path
+) -> None:
+    """The Effective Ramp contract stamps a LEGACY ramp with the stat revision
+    of ``decline_smoothed.json``. The same bytes under another modification
+    time are another PROVENANCE and the same CONTENT."""
+    mine = copy_of(evaluation_mines["legacy_shaft"], tmp_path / "legacy-rewritten")
+    try:
+        ramp_file = mine.derived / "decline_smoothed.json"
+        first = _capture(mine)
+        assert first.provenance.active_ramp_source == "LEGACY"
+        stamped = first.inputs().ramp_payload
+        assert stamped is not None and stamped["sourceRevision"] == file_revision(ramp_file)
+        identifier = first.content_id()
+        reference = _dump(evaluate_case(first, D120))
+
+        _same_bytes_again(ramp_file)
+        second = _capture(mine)
+        restamped = second.inputs().ramp_payload
+        assert restamped is not None
+        assert restamped["sourceRevision"] == file_revision(ramp_file) != stamped["sourceRevision"]
+        assert second.provenance != first.provenance
+        assert second.provenance.fingerprint() != first.provenance.fingerprint()
+        assert second.content_id() == identifier
+        assert _dump(evaluate_case(second, D120)) == reference
+        # and a mine copied somewhere else is the same content
+        assert _capture(evaluation_mines["legacy_shaft"]).content_id() == identifier
+    finally:
+        mine.close()
 
 
 def test_a2_03_two_mines_in_any_order_and_in_threads(evaluation_mines: Mines) -> None:
@@ -596,7 +635,7 @@ def test_a2_07_an_older_document_is_refused_before_anything_is_written(
     mine = copy_of(source, tmp_path / "older")
     try:
         current = json.loads((mine.root / "scenario.json").read_text(encoding="utf-8"))
-        _write_document(mine, _as_version_1(current))
+        _write_document(mine, as_version_1(current))
         with unchanged(mine):
             for _ in range(2):
                 with pytest.raises(ScenarioUpgradeRequiredError) as refused:
@@ -632,7 +671,7 @@ def test_a2_07_an_older_document_is_refused_before_anything_is_written(
 
         # THE EXISTING HTTP PATH IS WHAT IT WAS (A1-09 records it): the live
         # route migrates the same older document on read
-        _write_document(mine, _as_version_1(current))
+        _write_document(mine, as_version_1(current))
         before = state(mine)
         r = mine.client.post(mine.url(WHAT_IF), json={})
         assert r.status_code == 200 and r.json()["status"] == "NOT_AVAILABLE"
@@ -672,7 +711,7 @@ def test_a2_07_a_demo_is_captured_in_place_and_an_older_demo_is_refused(
     assert list((tmp_path / "saved").iterdir()) == []  # nothing was cloned to capture it
 
     current = json.loads((demo.root / "scenario.json").read_text(encoding="utf-8"))
-    _write_document(demo, _as_version_1(current))
+    _write_document(demo, as_version_1(current))
     with unchanged(demo):
         with pytest.raises(ScenarioUpgradeRequiredError):
             AnalysisService(store).capture_evaluation(source.sid)

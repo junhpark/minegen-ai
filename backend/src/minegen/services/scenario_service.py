@@ -68,16 +68,24 @@ class ScenarioUpgradeRequiredError(Exception):
 
     reason = "SCENARIO_UPGRADE_REQUIRED"
 
-    def __init__(self, scenario_id: str, found_version: int, current_version: int) -> None:
+    def __init__(
+        self, scenario_id: str, found_version: int, current_version: int, *, demo: bool = False
+    ) -> None:
         self.scenario_id = scenario_id
         self.found_version = found_version
         self.current_version = current_version
+        self.demo = demo
+        # a demo is never migrated in place by anyone (``DEMO_READ_ONLY``)
+        remedy = (
+            "re-bake the demo (scripts/bake_demos.py), then capture"
+            if demo
+            else "open the scenario through the application once (the documented migration), "
+            "regenerate, then capture"
+        )
         super().__init__(
             f"scenario '{scenario_id}' is stored at schemaVersion {found_version}; reading it "
             f"at the current schemaVersion {current_version} would migrate the document and "
-            "discard its derived artifacts, which a read-only capture never does — open the "
-            "scenario through the application once (the documented migration), regenerate, "
-            "then capture"
+            f"discard its derived artifacts, which a read-only capture never does — {remedy}"
         )
 
 
@@ -212,22 +220,27 @@ class ScenarioStore:
         * the current version → the validated document and its revision;
         * an earlier version → :class:`ScenarioUpgradeRequiredError`, before
           any write (the document on disk is untouched);
-        * a newer version → ``UnsupportedSchemaVersionError``, as
-          :meth:`get` answers it;
-        * no document → ``ScenarioNotFoundError``; a document that is not
-          JSON or not a valid scenario → the same errors :meth:`get` raises;
+        * a newer version → ``UnsupportedSchemaVersionError`` — what
+          :meth:`get` answers for a saved scenario (for a demo ``get`` refuses
+          the migration as a write first; here nothing would be written, so
+          the answer is the same for both);
+        * no document, or a path that is not a file → ``ScenarioNotFoundError``
+          as :meth:`get` answers it, decided BEFORE the per-scenario lock is
+          taken, so an unknown id leaves no lock behind; a document that is
+          not JSON or not a valid scenario → the same errors :meth:`get`
+          raises;
         * a revision that keeps moving → ``ReadSnapshotChangedError``."""
         path = self.scenario_path(scenario_id)
         for _attempt in range(BOUND_READ_ATTEMPTS):
+            if not path.is_file():
+                raise ScenarioNotFoundError(scenario_id)
             with self.lock(scenario_id):
                 revision = file_revision(path)
-                if revision is None:
-                    raise ScenarioNotFoundError(scenario_id)
                 try:
                     data = path.read_bytes()
-                except FileNotFoundError:
-                    continue  # removed between the stat and the read
-                if file_revision(path) != revision:
+                except (FileNotFoundError, IsADirectoryError):
+                    continue  # removed or replaced by a directory since the check
+                if revision is None or file_revision(path) != revision:
                     continue
             raw = json.loads(data.decode("utf-8"))
             version = int(raw.get("schemaVersion", raw.get("schema_version", 1)))
@@ -237,7 +250,9 @@ class ScenarioStore:
                     f"{SCENARIO_SCHEMA_VERSION}"
                 )
             if version != SCENARIO_SCHEMA_VERSION:
-                raise ScenarioUpgradeRequiredError(scenario_id, version, SCENARIO_SCHEMA_VERSION)
+                raise ScenarioUpgradeRequiredError(
+                    scenario_id, version, SCENARIO_SCHEMA_VERSION, demo=self.is_demo(scenario_id)
+                )
             return Scenario.model_validate(raw), revision
         raise ReadSnapshotChangedError(scenario_id, "scenario.json kept changing during the read")
 

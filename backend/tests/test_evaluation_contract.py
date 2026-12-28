@@ -9,13 +9,17 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import json
+import shutil
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
 import minegen.analysis.sensitivity as sensitivity_module
+import minegen.services.scenario_service as scenario_service_module
 from minegen.analysis.evaluation import (
     EvaluationProvenance,
     EvaluationSnapshot,
@@ -32,7 +36,18 @@ from minegen.analysis.sensitivity import (
     build_sensitivity,
     evaluate_what_if,
 )
+from minegen.core.models import SCENARIO_SCHEMA_VERSION, ScenarioCreate
+from minegen.core.revision import file_revision
+from minegen.services.artifact_errors import ReadSnapshotChangedError
+from minegen.services.scenario_migration import UnsupportedSchemaVersionError
+from minegen.services.scenario_service import (
+    ScenarioNotFoundError,
+    ScenarioStore,
+    ScenarioUpgradeRequiredError,
+)
 from tests import analysis_support as fx
+from tests.conftest import small_scenario
+from tests.evaluation_support import as_version_1
 
 
 def _inputs(**kw: Any) -> SensitivityInputs:
@@ -250,6 +265,150 @@ def test_the_content_id_is_what_an_evaluation_reads_and_nothing_else() -> None:
     assert identifier(with_ramp) != reference  # an empty document is not an absent one
     unconfigured = dataclasses.replace(_inputs(), analysis=fx.inputs_without_config())
     assert identifier(unconfigured) != reference
+
+
+def test_the_content_id_leaves_out_where_the_ramp_was_read_from_and_never_raises() -> None:
+    scenario = fx.scenario()
+
+    def identifier(ramp: dict[str, Any] | None) -> str:
+        base = _inputs()
+        inputs = dataclasses.replace(
+            base,
+            analysis=dataclasses.replace(base.analysis, scenario=scenario),
+            ramp_payload=ramp,
+        )
+        return EvaluationSnapshot(inputs, _provenance()).content_id()
+
+    segments = [{"effectiveCenterline": {"points": [[0.0, 0.0, 0.0], [10.0, 0.0, -1.0]]}}]
+    stamped = {"segments": segments, "activeSource": "LEGACY", "sourceRevision": "rev-monday"}
+    # the stat revision the Effective Ramp contract stamps on the document is
+    # where it came from: the same ramp read from a file written again
+    assert identifier(stamped) == identifier({**stamped, "sourceRevision": "rev-tuesday"})
+    assert identifier(stamped) == identifier({"segments": segments, "activeSource": "LEGACY"})
+    # what the reschedule reads is content
+    moved = [{"effectiveCenterline": {"points": [[0.0, 0.0, 0.0], [10.0, 0.0, -1.5]]}}]
+    assert identifier({**stamped, "segments": moved}) != identifier(stamped)
+    assert identifier({**stamped, "activeSource": "LAYOUT_V2"}) != identifier(stamped)
+    assert identifier(None) != identifier({})
+    # a key of that name deeper in the document is the document's own
+    nested = {**stamped, "segments": [{**segments[0], "sourceRevision": "a"}]}
+    assert identifier(nested) != identifier(stamped)
+    # an identifier is total: a non-finite literal a foreign file may carry
+    # (json.loads accepts it) is written as its token, deterministically
+    odd = {**stamped, "totals": {"length": float("nan"), "depth": float("inf")}}
+    assert identifier(odd) == identifier(odd) != identifier(stamped)
+
+
+def test_a_snapshot_is_built_once_and_stays_in_its_process() -> None:
+    files = [ObservedFile("network.json", True, "net-rev")]
+    provenance = dataclasses.replace(_provenance(), files=files)  # type: ignore[arg-type]
+    snapshot = EvaluationSnapshot(_inputs(), provenance)
+    # the record is immutable whatever sequence it was built with
+    assert snapshot.provenance.files == (ObservedFile("network.json", True, "net-rev"),)
+    files.append(ObservedFile("stopes.json", False, None))
+    assert len(snapshot.provenance.files) == 1
+    # it is not serialized — said, instead of a lock that cannot be pickled
+    import pickle
+
+    with pytest.raises(TypeError, match=r"not serialized.*persist inputs\(\) and provenance"):
+        pickle.dumps(snapshot)
+    assert copy.deepcopy([snapshot])[0] is snapshot  # a fixed thing is not copied either
+
+    # the outcome records the explicit fields of the request, as it always did
+    asked = WhatIfFactors(mining_cost=1.3)
+    outcome = evaluate_case(snapshot, asked)
+    assert outcome.factors.model_fields_set == asked.model_fields_set == {"mining_cost"}
+    assert evaluate_case(snapshot, WhatIfFactors()).factors.model_fields_set == set()
+    assert outcome.factors == asked and outcome.factors is not asked
+
+
+# --------------------------------------------------------------------------- #
+# A2-07 — the read a capture uses: ``ScenarioStore.read_bound``
+# --------------------------------------------------------------------------- #
+def _store_with_one_scenario(tmp_path: Path) -> tuple[ScenarioStore, str]:
+    store = ScenarioStore(tmp_path / "scenarios")
+    document = small_scenario().model_dump(exclude={"id", "schema_version"})
+    return store, store.create(ScenarioCreate.model_validate(document)).id
+
+
+def test_a2_07_read_bound_is_the_bound_document_and_never_a_write(tmp_path: Path) -> None:
+    store, sid = _store_with_one_scenario(tmp_path)
+    path = store.scenario_path(sid)
+    document, revision = store.read_bound(sid)
+    assert revision == file_revision(path)
+    assert (document, revision) == store.get_bound(sid)
+
+    # nothing there: not found — decided before a lock exists for the id
+    with pytest.raises(ScenarioNotFoundError):
+        store.read_bound("nobody")
+    assert "nobody" not in store._locks and not (store.root / "nobody").exists()
+    # a directory where the document should be: not found, as ``get`` answers
+    (store.root / "odd" / "scenario.json").mkdir(parents=True)
+    for read in (store.read_bound, store.get):
+        with pytest.raises(ScenarioNotFoundError):
+            read("odd")
+    assert "odd" not in store._locks
+
+    # an older document: refused, bytes and modification time untouched
+    current = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(as_version_1(current)), encoding="utf-8")
+    before = (
+        path.read_bytes(),
+        path.stat().st_mtime_ns,
+        sorted(p.name for p in path.parent.iterdir()),
+    )
+    with pytest.raises(ScenarioUpgradeRequiredError) as refused:
+        store.read_bound(sid)
+    assert (refused.value.found_version, refused.value.demo) == (1, False)
+    assert "open the scenario through the application once" in str(refused.value)
+    assert before == (
+        path.read_bytes(),
+        path.stat().st_mtime_ns,
+        sorted(p.name for p in path.parent.iterdir()),
+    )
+
+    # the same older document as a demo: nobody migrates a demo — re-bake it
+    demo_root = tmp_path / "demos"
+    shutil.copytree(path.parent, demo_root / sid)
+    demos = ScenarioStore(tmp_path / "saved", demo_root=demo_root)
+    assert demos.is_demo(sid)
+    with pytest.raises(ScenarioUpgradeRequiredError, match="re-bake the demo") as refused:
+        demos.read_bound(sid)
+    assert refused.value.demo is True and "through the application" not in str(refused.value)
+    # a NEWER document is unsupported for a saved scenario and for a demo
+    newer = json.dumps({**current, "schemaVersion": SCENARIO_SCHEMA_VERSION + 1})
+    for owner, file in ((store, path), (demos, demo_root / sid / "scenario.json")):
+        file.write_text(newer, encoding="utf-8")
+        with pytest.raises(UnsupportedSchemaVersionError):
+            owner.read_bound(sid)
+        assert file.read_text(encoding="utf-8") == newer
+
+
+def test_a2_07_read_bound_binds_the_bytes_it_parsed_to_the_revision_it_returns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, sid = _store_with_one_scenario(tmp_path)
+    path = store.scenario_path(sid)
+    real = scenario_service_module.file_revision
+    script: list[str | None] = []
+
+    def scripted(target: Path) -> str | None:
+        return script.pop(0) if script and target == path else real(target)
+
+    monkeypatch.setattr(scenario_service_module, "file_revision", scripted)
+    # the document was replaced between the stat and the read: read again
+    script[:] = ["a-revision-that-is-gone"]
+    document, revision = store.read_bound(sid)
+    assert revision == real(path) and document.id == sid and script == []
+    # … and when it never holds still, no document is returned
+    script[:] = ["r1", "r2", "r3", "r4", "r5", "r6"]
+    with pytest.raises(ReadSnapshotChangedError, match="kept changing during the read"):
+        store.read_bound(sid)
+    assert script == []  # three attempts, a stat before and after each read
+    # gone at the stat although it was there a moment before: read again
+    script[:] = [None]
+    document, revision = store.read_bound(sid)
+    assert revision == real(path) and document.id == sid and script == []
 
 
 def test_the_provenance_records_every_observed_file_and_its_fingerprint_moves_with_each() -> None:

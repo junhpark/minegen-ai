@@ -32,6 +32,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
+from minegen.core.models import SCENARIO_SCHEMA_VERSION
 from minegen.core.revision import file_revision
 from minegen.services.scenario_service import ScenarioStore
 from tests import analysis_support as fx
@@ -41,6 +42,7 @@ __all__ = [
     "Mine",
     "Mines",
     "Watch",
+    "as_version_1",
     "copy_of",
     "state",
     "unchanged",
@@ -165,6 +167,20 @@ class Mines:
         for mine in self._built.values():
             mine.close()
         return changed
+
+
+def as_version_1(document: dict[str, Any]) -> dict[str, Any]:
+    """The scenario document as Phase 17 wrote it: ``blockModel {dx, dy, dz}``
+    and no ``schemaVersion`` — the one shape ``scenario_migration`` upgrades."""
+    assert document["schemaVersion"] == SCENARIO_SCHEMA_VERSION == 2
+    old = {k: v for k, v in document.items() if k not in ("schemaVersion", "fieldSampling")}
+    spacing = document["fieldSampling"]
+    old["blockModel"] = {
+        "dx": spacing["spacingX"],
+        "dy": spacing["spacingY"],
+        "dz": spacing["spacingZ"],
+    }
+    return old
 
 
 def copy_of(mine: Mine, root: Path) -> Mine:

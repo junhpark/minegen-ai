@@ -26,7 +26,15 @@ from typing import Any
 import pytest
 
 from minegen.core.models import SCENARIO_SCHEMA_VERSION
-from tests.evaluation_support import Mine, Mines, Watch, copy_of, state, unchanged
+from tests.evaluation_support import (
+    Mine,
+    Mines,
+    Watch,
+    as_version_1,
+    copy_of,
+    state,
+    unchanged,
+)
 
 WHAT_IF = "/analysis/what-if"
 SENSITIVITY = "/analysis/sensitivity"
@@ -199,20 +207,6 @@ def test_a1_09_answers_that_depend_on_a_missing_or_unusable_file_write_nothing(
     assert state(source) == evaluation_mines.built_state("longhole")
 
 
-def _as_version_1(document: dict[str, Any]) -> dict[str, Any]:
-    """The document as Phase 17 wrote it: ``blockModel {dx, dy, dz}`` and no
-    ``schemaVersion`` — the one shape ``scenario_migration`` upgrades."""
-    assert document["schemaVersion"] == SCENARIO_SCHEMA_VERSION == 2
-    old = {k: v for k, v in document.items() if k not in ("schemaVersion", "fieldSampling")}
-    spacing = document["fieldSampling"]
-    old["blockModel"] = {
-        "dx": spacing["spacingX"],
-        "dy": spacing["spacingY"],
-        "dz": spacing["spacingZ"],
-    }
-    return old
-
-
 def test_a1_09_the_one_read_that_writes_is_the_documented_migration(
     evaluation_mines: Mines, tmp_path: Path
 ) -> None:
@@ -226,7 +220,7 @@ def test_a1_09_the_one_read_that_writes_is_the_documented_migration(
     try:
         path = legacy.root / "scenario.json"
         current = json.loads(path.read_text(encoding="utf-8"))
-        path.write_text(json.dumps(_as_version_1(current), indent=2), encoding="utf-8")
+        path.write_text(json.dumps(as_version_1(current), indent=2), encoding="utf-8")
         before = state(legacy)
         assert "arrays.npz" in before and "derived/timeline.json" in before
         with Watch() as watch:

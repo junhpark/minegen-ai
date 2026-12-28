@@ -1076,9 +1076,24 @@ Park의 A1+A2 통합 개발 지시서(2026-12-28 KST, 독립 PR 1개). **목표*
 | 1 · A1 | 양 언어 검사기 · 정책 · 문서 · 무변경 시험. **제품 소스 변경 0건** | `ca07613` |
 | 2–3 · A2 | 쓰기 없는 결합 읽기, 캡처, 고정 입력, 공용 평가 진입점, 기존 단건 · 민감도 연결, 시험 | `bfa3eab` |
 | 4 | 같은 검사기로 최종 코드 재검사, 응답 전후 대조, 성능, E2 회귀, 이 절 | `68c9ed8` (문서만) |
-| 4′ | 최종 게이트 1차 실행에서 FAST가 잡은 것 1건: 기존 원본 읽기 검사(`test_no_raw_artifact_reads.py`)의 명시적 허용 목록에 `ScenarioStore.read_bound`를 사유와 함께 등록 | 이 커밋 (시험 1개 파일 + 문서) |
+| 4′ | 최종 게이트 1차 실행에서 FAST가 잡은 것 1건: 기존 원본 읽기 검사(`test_no_raw_artifact_reads.py`)의 명시적 허용 목록에 `ScenarioStore.read_bound`를 사유와 함께 등록 | `ef6bbaf` (시험 1개 파일 + 문서) |
+| 4″ | PR을 열기 전, 결론을 알려 주지 않은 별도 읽기(독립 검토)에서 확인된 새 표면의 결함 수정 — 아래 | 이 커밋 |
 
-`68c9ed8`에서 돌린 FAST는 2,171건 통과 · 1건 실패였다. 실패한 것은 새 시험이 아니라 기존 격리 시험이다: 저장소 전체에서 파일을 직접 읽는 함수는 이름으로 등록된 것만 허용되는데(종전 `scenario_service.py`는 `get` 하나), A2가 더한 `read_bound`가 `scenario.json`을 읽으면서 등록되지 않았다. `read_bound`는 `get`과 같은 문서를 같은 소유자가 읽는 것이고 `derived/` 아래는 읽지 않으므로(파생물은 종전대로 `ArtifactReader`만 읽는다) 그 목록에 이름 하나를 사유와 함께 더했다. 검사 자체와 다른 항목은 그대로다. `bfa3eab` 단독으로는 이 시험 1건이 실패한다는 점을 기록해 둔다. 아래 측정값은 `bfa3eab`의 제품 코드에서 잰 것이며 그 뒤 커밋은 제품 코드를 바꾸지 않았다.
+`68c9ed8`에서 돌린 FAST는 2,171건 통과 · 1건 실패였다. 실패한 것은 새 시험이 아니라 기존 격리 시험이다: 저장소 전체에서 파일을 직접 읽는 함수는 이름으로 등록된 것만 허용되는데(종전 `scenario_service.py`는 `get` 하나), A2가 더한 `read_bound`가 `scenario.json`을 읽으면서 등록되지 않았다. `read_bound`는 `get`과 같은 문서를 같은 소유자가 읽는 것이고 `derived/` 아래는 읽지 않으므로(파생물은 종전대로 `ArtifactReader`만 읽는다) 그 목록에 이름 하나를 사유와 함께 더했다. 검사 자체와 다른 항목은 그대로다. `bfa3eab` 단독으로는 이 시험 1건이 실패한다는 점을 기록해 둔다.
+
+`ef6bbaf`에서 게이트를 다시 돌리는 동안 A2 제품 코드 4개 파일을 선입견 없이 한 번 더 읽게 했다(부모와의 제어 흐름 비교, 경쟁, 공유 상태, 인자 변경 여부). 실시간 경로의 동작 변화 · 캡처의 쓰기 · 넘긴 객체의 참조 누수 · 공유 입력의 변경은 발견되지 않았고, 새로 만든 표면에서 다음이 확인되어 고쳤다(각각 시험 추가).
+
+| 확인된 것 | 고친 것 |
+|---|---|
+| LEGACY 램프에서 `content_id()`가 내용만의 값이 아니었다 — 유효 램프 계약이 램프 문서에 붙이는 `sourceRevision`(그 파일의 stat 리비전)이 해시에 들어가, 같은 바이트를 다시 쓰면 식별값이 달라졌다 | 그 키 하나를 해시에서 제외(출처는 `provenance`가 기록한다). 실제 LEGACY 광산에서 같은 바이트를 다시 쓴 뒤 캡처하면 출처는 다르고 식별값과 결과는 같다 |
+| `read_bound`가 `scenario.json` 자리에 디렉터리가 있으면 `IsADirectoryError`를 냈다(`get`은 `ScenarioNotFoundError`). 또 존재하지 않는 ID에도 잠금 객체를 먼저 만들었다 | 잠금 전에 `is_file()`로 판정(`get`과 같은 답, 모르는 ID에 잠금을 남기지 않음) |
+| 구버전 **데모**의 거부 문구가 '응용 프로그램으로 한 번 열라'였다 — 데모는 누구도 그 자리에서 마이그레이션하지 않는다 | 데모이면 '데모를 다시 굽는다'로 안내(`demo` 속성). 신버전 문서에 대한 설명도 저장 광산 · 데모를 구분해 고쳤다 |
+| `EvaluationSnapshot`을 pickle하면 잠금 객체 오류가 났다 | 직렬화하지 않는 객체임을 명시한 `TypeError`(보관하려면 `inputs()` · `provenance`를 저장) |
+| `content_id()`가 비유한 리터럴이 든 외부 문서에서 `ValueError`를 낼 수 있었다 | 식별값은 항상 계산된다(토큰으로 기록) |
+| 결과의 `factors`가 항상 9개 필드를 '명시됨'으로 표시했다(응답 JSON은 동일, 프로세스 안의 호출자만 구분 가능) | 요청이 명시한 필드만 다시 검증해 종전과 같은 표시 유지 |
+| `provenance.files`에 list를 넘기면 그 list를 공유했다 | 생성 시 tuple로 고정 |
+
+아래 측정값은 `bfa3eab`의 제품 코드에서 잰 것이다. 그 뒤의 제품 코드 변경은 위 표뿐이며 실시간 요청이 지나는 계산은 같다(`read_bound`는 독립 캡처만 쓴다). 최종 커밋에서 같은 명령으로 다시 수집 · 대조한 결과는 PR 본문에 적는다.
 
 예외 목록은 A2 코드를 쓰기 전에 `ca07613`에서 확정했다. A2 제품 코드는 그 정책을 한 줄도 바꾸지 않은 상태에서 문제 0건으로 통과했고, 그 뒤 정책에 더한 것은 `analysis/evaluation.py`를 평가 경계에 넣는 한 줄과 공개 평가 진입점으로 지정하는 한 줄뿐이다. 예외 · 순환 · 쓰기 권한 목록은 그대로다.
 
@@ -1185,19 +1200,19 @@ Park의 A1+A2 통합 개발 지시서(2026-12-28 KST, 독립 PR 1개). **목표*
 | A1-09 | `backend/tests/test_read_only_requests.py::test_a1_09_*` (6건) |
 | A1-10 | `scripts/a2_api_baseline.py collect … / compare …` (판정 규칙: `test_a2_api_baseline_script.py` 16건) |
 | A2-01 | `test_evaluation_snapshot.py::test_a2_01_*` — BASE → D120 → BASE와 기본 민감도 동안 저장소 메서드 · 파일 시스템 호출 · 소켓 연결 0건, 일정 빌더는 D120에서 1회 |
-| A2-02 | `test_evaluation_contract.py::test_a2_02_*` (얕은 복사면 실패하는 대조 포함), `test_evaluation_snapshot.py::test_a2_02_*` |
+| A2-02 | `test_evaluation_contract.py::test_a2_02_*` (얕은 복사면 실패하는 대조 포함) · `test_the_content_id_*` · `test_a_snapshot_is_built_once_and_stays_in_its_process`, `test_evaluation_snapshot.py::test_a2_02_*` |
 | A2-03 | `test_evaluation_contract.py::test_a2_03_*`, `test_evaluation_snapshot.py::test_a2_03_*` |
 | A2-04 | `test_a2_04_assumptions_replaced_after_the_capture`, `test_a2_04_the_mine_is_gone_and_the_snapshot_still_evaluates` |
 | A2-05 | `test_a2_05_a_capture_that_is_not_of_one_state_is_not_handed_out`, `test_a2_05_a_live_request_whose_mine_becomes_b_while_it_computes_a_is_a_409[what-if · sensitivity]` |
 | A2-06 | `test_a2_06_*[legacy_shaft · layout_shaft]` — 관찰 파일 14개를 하나씩(같은 바이트 재기록 · 삭제 · 생성 · 경제 가정 동내용 재게시), 캡처와 실시간 요청 양쪽에서 |
-| A2-07 | `test_a2_07_*` 3건 — 구버전 · 신버전 · 손상 문서, 같은 ID의 다른 문서, 데모, PER_CUT_V1 |
+| A2-07 | `test_evaluation_snapshot.py::test_a2_07_*` 3건 — 구버전 · 신버전 · 손상 문서, 같은 ID의 다른 문서, 데모, PER_CUT_V1; `test_evaluation_contract.py::test_a2_07_read_bound_*` 2건 — 결합 읽기 자체(없는 ID, 디렉터리, 데모, 읽는 중 교체) |
 | A2-08 | `test_a2_08_every_factor_set_is_the_existing_calculation[5개 광산]` — 9개 배수 조합 × (스냅샷 평가 = 기존 계산기 = 실시간 API) |
 | A2-09 | `test_evaluation_contract.py::test_a2_09_*`, `test_evaluation_snapshot.py::test_a2_09_*` |
 | A2-10 | `test_a2_10_*` 2건 |
 | A2-11 | `test_a2_11_*` (PANEL_LIFT_V2 결함 6종 + 재일정 · E2 보존). B1 재조회 회귀는 기존 프런트엔드 시험과 브라우저 게이트가 그대로 실행한다 |
 | A2-12 | `test_module_boundaries.py::test_a2_12_*` (실제 모듈에 금지 접근 6종 주입, 가상 실험 모듈), 위 대조 · 성능 |
 
-새 시험은 백엔드 118건(FAST 84건: 경계 59 · 계약 9 · 스크립트 16, FULL `e2e` 34건: 무변경 6 · 스냅샷 28), 프런트엔드 35건(FULL 프런트엔드 Vitest)이다. FAST에는 프런트엔드 검사가 들어가지 않는다. 실제 광산 6개(Longhole · C&F V1 · V2 · R&P, 수갱이 있는 LEGACY · LAYOUT_V2)는 세션 픽스처 하나로 한 번만 만들고 바꾸지 않으며, 세션이 끝날 때 만든 직후의 상태와 대조한다.
+새 시험은 백엔드 123건(FAST 88건: 경계 59 · 계약 13 · 스크립트 16, FULL `e2e` 35건: 무변경 6 · 스냅샷 29), 프런트엔드 35건(FULL 프런트엔드 Vitest)이다. FAST에는 프런트엔드 검사가 들어가지 않는다. 실제 광산 6개(Longhole · C&F V1 · V2 · R&P, 수갱이 있는 LEGACY · LAYOUT_V2)는 세션 픽스처 하나로 한 번만 만들고 바꾸지 않으며, 세션이 끝날 때 만든 직후의 상태와 대조한다.
 
 ### 24.6 하지 않은 것 · 남은 판단 · 되돌리기
 

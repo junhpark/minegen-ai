@@ -2619,8 +2619,11 @@ end of a live request. An evaluation never looks.
   outcome fresh, so no two evaluations share a factor object, an intermediate
   or a result — any order, any number of threads, a failed case in between;
 - `content_id()` identifies what was captured by content (sorted keys, list
-  order kept, absence marked; no revision, path or time) and `is_intact()`
-  recomputes it — a reproducibility handle for 24A, part of no response;
+  order kept, absence marked; no file revision, path or time — the stat
+  revision the Effective Ramp contract stamps on a LEGACY ramp document is
+  left out, the provenance records it) and `is_intact()` recomputes it — a
+  reproducibility handle for 24A, part of no response. A snapshot is not
+  serialized: to keep one, persist `inputs()` and `provenance`;
 - one grid is not 55 mines: every case reads the same inputs and the same
   verified baseline (`sensitivity.VerifiedBase`, the consistency checks the
   calculator ran once per CASE before and now runs once per input set); only
@@ -2633,7 +2636,10 @@ through `ScenarioStore.read_bound` instead — the current-version document
 and the revision of the very bytes it was parsed from, decided on those bytes
 and not on a second read — and an older document is refused with
 `ScenarioUpgradeRequiredError` before anything is written (a newer one with
-the existing `UnsupportedSchemaVersionError`). A demo is captured in place.
+the existing `UnsupportedSchemaVersionError`; a missing document, or a path
+that is not a file, with `ScenarioNotFoundError` before any per-scenario lock
+is created). A demo is captured in place; an older demo is refused with the
+remedy that applies to a demo — a re-bake.
 The error is internal: no route raises it and the wire catalogue is
 unchanged. `read_bound` is the second function of the package that reads
 `scenario.json` directly and is named as such, beside `get`, in the literal

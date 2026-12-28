@@ -54,7 +54,7 @@ import hashlib
 import json
 import threading
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from minegen.analysis.economics import canonical_json
@@ -141,8 +141,10 @@ class EvaluationProvenance:
 
 
 def _canonical(value: Any) -> str:
+    # ``allow_nan``: an identifier is total — it never raises on a document
+    # the capture accepted (a non-finite literal is written as its token)
     return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=True
     )
 
 
@@ -151,10 +153,17 @@ def _model(model: Any) -> str:
 
 
 def _content_id(inputs: SensitivityInputs) -> str:
-    """SHA-256 over what an evaluation actually reads, and over what is NOT
-    there. Keys are sorted, so two documents that differ only in the order
-    their keys were written are the same content; lists keep their order, so
-    two task lists in another order are not. No revision, no path, no time."""
+    """SHA-256 over the captured content, and over what is NOT there. Keys
+    are sorted, so two documents that differ only in the order their keys
+    were written are the same content; lists keep their order, so two task
+    lists in another order are not. No file revision, no path, no time: the
+    same bytes written again, or copied somewhere else, are the same content.
+
+    One key is left out for that reason: the Effective Ramp contract stamps
+    the ramp document with ``sourceRevision`` — for a LEGACY ramp the stat
+    revision of the file it was read from (``services/effective_ramp``). It
+    says where the document came from, the reschedule never reads it, and the
+    provenance records the same revision."""
     a = inputs.analysis
     digest = hashlib.sha256()
 
@@ -173,8 +182,11 @@ def _content_id(inputs: SensitivityInputs) -> str:
     ):
         put(f"{label}.raw", None if read is None else _canonical(read.raw))
         put(f"{label}.model", None if read is None else _model(read.model))
+    ramp = inputs.ramp_payload
+    if ramp is not None:
+        ramp = {key: value for key, value in ramp.items() if key != "sourceRevision"}
     for label, document in (
-        ("ramp", inputs.ramp_payload),
+        ("ramp", ramp),
         ("levels", inputs.levels_payload),
         ("levelAccesses", inputs.accesses_payload),
         ("shafts", inputs.shafts_payload),
@@ -219,6 +231,8 @@ class EvaluationSnapshot:
         return snapshot
 
     def _take(self, inputs: SensitivityInputs, provenance: EvaluationProvenance) -> None:
+        # the record is immutable whatever sequence the caller built it with
+        provenance = replace(provenance, files=tuple(provenance.files))
         for name, value in (
             ("_inputs", inputs),
             ("_provenance", provenance),
@@ -239,6 +253,13 @@ class EvaluationSnapshot:
 
     def __deepcopy__(self, memo: dict[int, Any]) -> EvaluationSnapshot:
         return self
+
+    def __reduce__(self) -> Any:
+        raise TypeError(
+            "an EvaluationSnapshot is not serialized: it lives in the process that captured "
+            "it. To keep one, persist inputs() and provenance (and content_id()), and build "
+            "a snapshot from validated documents again"
+        )
 
     def __repr__(self) -> str:
         p = self._provenance
@@ -273,9 +294,9 @@ class EvaluationSnapshot:
 
     def content_id(self) -> str:
         """What was captured, as one identifier (see ``_content_id``): equal
-        for two snapshots exactly when an evaluation reads the same from
-        both. Computed on first use — the live requests never ask for it —
-        and not part of any response."""
+        for two snapshots whenever their captured content is equal, whatever
+        file, time or place it was read from. Computed on FIRST use — the live
+        requests never ask for it — and not part of any response."""
         if self._content is None:
             with self._lock:
                 if self._content is None:
@@ -285,9 +306,11 @@ class EvaluationSnapshot:
 
     def is_intact(self) -> bool:
         """Whether the data is still what ``content_id()`` identified when it
-        was first read: the identifier computed again from the data as it is
-        NOW, compared. An evaluation never changes the data — this is how the
-        tests hold that after every kind of evaluation."""
+        was FIRST read: the identifier computed again from the data as it is
+        NOW, compared. It says nothing about the time before that first read —
+        read ``content_id()`` right after the capture to pin it. An evaluation
+        never changes the data; this is how the tests hold that after every
+        kind of evaluation."""
         return self.content_id() == _content_id(self._inputs)
 
     def verify(self) -> None:
@@ -316,7 +339,10 @@ def evaluate_case(snapshot: EvaluationSnapshot, factors: WhatIfFactors) -> WhatI
     that is not there, FAILED when the in-memory reschedule fails — each with
     its reason and ``schedule_rebuilt``. Out-of-range factors raise the
     ``pydantic.ValidationError`` the request body would."""
-    own = WhatIfFactors.model_validate(factors.model_dump())
+    # the fields the caller set, validated again into an object of our own:
+    # a value assigned after construction is checked here, and the outcome
+    # records the same set of explicit fields the caller's object had
+    own = WhatIfFactors.model_validate(factors.model_dump(exclude_unset=True))
     return evaluate_what_if(snapshot._inputs, own, snapshot._base())
 
 
