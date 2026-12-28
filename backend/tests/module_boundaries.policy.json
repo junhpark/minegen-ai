@@ -1,0 +1,469 @@
+{
+  "package": "minegen",
+  "baselineCommit": "60c47e3835736e030fbe639f924a345bf87ddc23",
+  "owners": [
+    {
+      "owner": "core",
+      "role": "core",
+      "include": ["__init__.py", "config.py", "core/**", "geometry/**"],
+      "what": "contracts, enums, revisions, the publication primitive and numerics every layer shares"
+    },
+    {
+      "owner": "world",
+      "role": "domain",
+      "include": ["world/**"],
+      "what": "synthetic geology: terrain, orebody, rock quality, faults, the block model"
+    },
+    {
+      "owner": "design",
+      "role": "domain",
+      "include": ["design/**"],
+      "what": "ramp search, smoothing, sweep and mesh generation, the cost field"
+    },
+    {
+      "owner": "layout",
+      "role": "domain",
+      "include": ["layout/**"],
+      "what": "layout-v2 candidates, sections, certification and search"
+    },
+    {
+      "owner": "levels",
+      "role": "domain",
+      "include": ["levels/**"],
+      "what": "level development centerlines"
+    },
+    {
+      "owner": "mining",
+      "role": "domain",
+      "include": ["mining/**"],
+      "what": "mining methods, production volumes, fill cycles"
+    },
+    {"owner": "network", "role": "domain", "include": ["network/**"], "what": "MineNetwork"},
+    {
+      "owner": "scheduling",
+      "role": "domain",
+      "include": ["scheduling/**"],
+      "what": "the precedence-only timeline builder and its integrity checks"
+    },
+    {"owner": "shafts", "role": "domain", "include": ["shafts/**"], "what": "shaft planning"},
+    {
+      "owner": "capability",
+      "role": "domain",
+      "include": ["capability/**"],
+      "what": "the capability graph"
+    },
+    {
+      "owner": "assessment",
+      "role": "domain",
+      "include": ["assessment/**"],
+      "what": "the read-only design assessment"
+    },
+    {
+      "owner": "infrastructure",
+      "role": "domain",
+      "include": ["infrastructure/**"],
+      "what": "communication and sensor placement"
+    },
+    {
+      "owner": "analysis",
+      "role": "domain",
+      "include": ["analysis/**"],
+      "what": "read-only analysis: quantities, economics, sensitivity, capacity"
+    },
+    {
+      "owner": "legacy",
+      "role": "domain",
+      "include": ["legacy/**"],
+      "what": "frozen read-side models of earlier artifact shapes"
+    },
+    {"owner": "export", "role": "domain", "include": ["export/**"], "what": "the scene manifest"},
+    {
+      "owner": "simulation",
+      "role": "domain",
+      "include": ["simulation/**"],
+      "what": "reserved (haulage, ventilation)"
+    },
+    {
+      "owner": "exchange",
+      "role": "exchange",
+      "include": ["exchange/**"],
+      "what": "MineExchange bundle and formats"
+    },
+    {
+      "owner": "adapters",
+      "role": "adapter",
+      "include": ["adapters/**"],
+      "what": "external tool packages built from a MineExchange bundle"
+    },
+    {
+      "owner": "results",
+      "role": "result",
+      "include": ["results/**"],
+      "what": "MineResult import, normalization and store"
+    },
+    {
+      "owner": "services",
+      "role": "service",
+      "include": ["services/**"],
+      "what": "stores, readers and the orchestration of generation, reads and writes"
+    },
+    {
+      "owner": "api",
+      "role": "api",
+      "include": ["api/**"],
+      "exclude": ["api/deps.py"],
+      "what": "HTTP routers and their request / response wiring"
+    },
+    {
+      "owner": "composition",
+      "role": "composition",
+      "include": ["api/deps.py"],
+      "what": "the service providers the routers depend on"
+    },
+    {
+      "owner": "app",
+      "role": "assembly",
+      "include": ["main.py"],
+      "what": "the FastAPI application entry"
+    },
+    {
+      "owner": "demos",
+      "role": "tool",
+      "include": ["demos/**"],
+      "what": "the demo baker (a tool that drives the application)"
+    },
+    {
+      "owner": "regression",
+      "role": "tool",
+      "include": ["regression/**"],
+      "what": "the golden-scenario regression CLI"
+    },
+    {
+      "owner": "experiments",
+      "role": "experiment",
+      "include": ["experiments/**"],
+      "what": "reserved for 24A: experiment runs over the public evaluation entry"
+    },
+    {
+      "owner": "optimization",
+      "role": "optimization",
+      "include": ["optimization/**"],
+      "what": "reserved: optimizers over the experiment contract"
+    }
+  ],
+  "publicEvaluation": [],
+  "evaluation": {
+    "modules": [
+      "analysis/builder.py", "analysis/capacity/builder.py", "analysis/sensitivity.py",
+      "analysis/timeseries.py"
+    ],
+    "forbidden": [
+      "adapters/**", "api/**", "core/publication.py", "core/revision.py", "demos/**", "exchange/**",
+      "main.py", "regression/**", "results/**", "services/**"
+    ],
+    "forbiddenSymbols": {"analysis/economics.py": ["economics_path", "observe_economics", "write_economics"]},
+    "reason": "the calculators work on the data a service hands them: no file, no store, no artifact reader, no API. analysis/economics.py holds the economics models and rates (used here) beside the three functions that read and write economics.json (never reached from here)"
+  },
+  "exceptions": [
+    {
+      "rule": "BE-02",
+      "from": "analysis/economics.py",
+      "to": "services/artifact_errors.py",
+      "kind": "eager",
+      "symbols": ["ArtifactMalformedError"],
+      "reason": "observe_economics answers a present-but-unusable economics.json with the reader's typed 409",
+      "since": "60c47e3",
+      "resolveWhen": "observe_economics / write_economics / economics_path move to the service layer; EconomicsConfig, the rates and CostBreakdown stay in analysis"
+    },
+    {
+      "rule": "BE-02",
+      "from": "analysis/economics.py",
+      "to": "services/scenario_service.py",
+      "kind": "eager",
+      "symbols": ["ScenarioStore"],
+      "reason": "observe_economics and write_economics take the store for the scenario directory and its lock; the calculation in the same file (rates, CostBreakdown) does not use it",
+      "since": "60c47e3",
+      "resolveWhen": "observe_economics / write_economics / economics_path move to the service layer; EconomicsConfig, the rates and CostBreakdown stay in analysis"
+    },
+    {
+      "rule": "BE-03",
+      "from": "demos/bake.py",
+      "to": "api/deps.py",
+      "kind": "eager",
+      "symbols": [
+        "get_adapter_service", "get_analysis_service", "get_design_service", "get_exchange_service",
+        "get_infrastructure_service", "get_job_service", "get_result_service", "get_scenario_store",
+        "get_world_service"
+      ],
+      "reason": "the demo baker runs the application's own routes in-process on its own store and overrides these nine providers to do so",
+      "since": "60c47e3",
+      "resolveWhen": "the baker receives the application and its service providers from its caller instead of importing the composition root"
+    },
+    {
+      "rule": "BE-03",
+      "from": "demos/bake.py",
+      "to": "main.py",
+      "kind": "lazy",
+      "symbols": ["create_app"],
+      "reason": "the baker builds the application inside the function that bakes, never at import",
+      "since": "60c47e3",
+      "resolveWhen": "the baker receives the application and its service providers from its caller instead of importing the composition root"
+    },
+    {
+      "rule": "BE-03",
+      "from": "services/demo_materializer.py",
+      "to": "demos/bake.py",
+      "kind": "lazy",
+      "symbols": [
+        "DEMO_RECIPES", "DemoBaker", "git_commit", "realize_recipe", "write_index"
+      ],
+      "reason": "the start-up materializer (PR #54 review B1) bakes the missing demos with the baker, imported inside its functions so nothing bakes at import",
+      "since": "60c47e3",
+      "resolveWhen": "the composition root hands the materializer a baker"
+    },
+    {
+      "rule": "BE-04",
+      "from": "results/store.py",
+      "to": "services/scenario_service.py",
+      "kind": "eager",
+      "symbols": ["ScenarioStore"],
+      "reason": "ResultStore finds, locks and write-guards a scenario directory through ScenarioStore",
+      "since": "60c47e3",
+      "resolveWhen": "the directory / lock / write-guard contract ResultStore needs is a core protocol"
+    }
+  ],
+  "lazyCycles": [
+    {
+      "members": [
+        "api/adapters.py", "api/analysis.py", "api/demo_guard.py", "api/demos.py", "api/deps.py",
+        "api/design.py", "api/exchange.py", "api/infrastructure.py", "api/jobs.py", "api/network.py",
+        "api/results.py", "api/scenarios.py", "api/world.py", "demos/bake.py", "main.py",
+        "services/demo_materializer.py"
+      ],
+      "edges": [
+        ["api/adapters.py", "api/deps.py"],
+        ["api/analysis.py", "api/deps.py"],
+        ["api/demo_guard.py", "api/deps.py"],
+        ["api/demos.py", "api/deps.py"],
+        ["api/deps.py", "services/demo_materializer.py"],
+        ["api/design.py", "api/deps.py"],
+        ["api/exchange.py", "api/deps.py"],
+        ["api/infrastructure.py", "api/deps.py"],
+        ["api/jobs.py", "api/deps.py"],
+        ["api/network.py", "api/deps.py"],
+        ["api/results.py", "api/deps.py"],
+        ["api/scenarios.py", "api/deps.py"],
+        ["api/world.py", "api/deps.py"],
+        ["demos/bake.py", "api/deps.py"],
+        ["demos/bake.py", "main.py"],
+        ["main.py", "api/adapters.py"],
+        ["main.py", "api/analysis.py"],
+        ["main.py", "api/demo_guard.py"],
+        ["main.py", "api/demos.py"],
+        ["main.py", "api/deps.py"],
+        ["main.py", "api/design.py"],
+        ["main.py", "api/exchange.py"],
+        ["main.py", "api/infrastructure.py"],
+        ["main.py", "api/jobs.py"],
+        ["main.py", "api/network.py"],
+        ["main.py", "api/results.py"],
+        ["main.py", "api/scenarios.py"],
+        ["main.py", "api/world.py"],
+        ["main.py", "services/demo_materializer.py"],
+        ["services/demo_materializer.py", "demos/bake.py"]
+      ],
+      "reason": "the demo baker builds the application (main, lazily), the application's routers depend on the composition root, the composition root provides the demo materializer, and the materializer bakes with the baker (lazily)",
+      "since": "60c47e3",
+      "resolveWhen": "with the three demo exceptions of BE-03: the baker and the materializer are handed what they need"
+    },
+    {
+      "members": ["design/glb_writer.py", "design/tunnel_mesh.py"],
+      "edges": [
+        ["design/glb_writer.py", "design/tunnel_mesh.py"],
+        ["design/tunnel_mesh.py", "design/glb_writer.py"]
+      ],
+      "reason": "tunnel_mesh writes its GLB through glb_writer inside the function; glb_writer imports the mesh model",
+      "since": "60c47e3",
+      "resolveWhen": "the mesh model moves to a module both import"
+    },
+    {
+      "members": ["exchange/builder.py", "exchange/bundle.py"],
+      "edges": [
+        ["exchange/builder.py", "exchange/bundle.py"],
+        ["exchange/bundle.py", "exchange/builder.py"]
+      ],
+      "reason": "the builder packs through bundle inside the function; bundle imports the builder's model",
+      "since": "60c47e3",
+      "resolveWhen": "the bundle model moves to a module both import"
+    },
+    {
+      "members": ["world/orebody.py", "world/warped_vein.py"],
+      "edges": [
+        ["world/orebody.py", "world/warped_vein.py"],
+        ["world/warped_vein.py", "world/orebody.py"]
+      ],
+      "reason": "build_orebody dispatches to the warped-vein implementation inside the function; warped_vein imports the base",
+      "since": "60c47e3",
+      "resolveWhen": "the orebody factory moves out of orebody.py"
+    }
+  ],
+  "conditionalWriters": [
+    "services/scenario_service.py::ScenarioStore.get",
+    "services/world_service.py::WorldService._migrate_legacy_artifacts"
+  ],
+  "writeAuthority": [
+    {
+      "file": "analysis/economics.py",
+      "functions": ["write_economics"],
+      "target": "economics.json",
+      "reason": "write_economics is the storage half of this file (see the BE-02 exceptions); no other function of the analysis package writes"
+    },
+    {
+      "file": "api/analysis.py",
+      "functions": ["put_economics_config"],
+      "target": "economics.json",
+      "reason": "PUT …/analysis/economics-config — the only writing analysis route"
+    },
+    {
+      "file": "api/design.py",
+      "functions": [
+        "activate_layout_candidate", "generate_capability_graph", "generate_decline",
+        "generate_development_mesh", "generate_layout_v2", "generate_levels", "generate_production",
+        "generate_shaft_mesh", "generate_shafts", "generate_stopes", "generate_targets",
+        "generate_timeline", "generate_tunnel", "reset_stage", "select_layout_candidate",
+        "set_ramp_source", "smooth_decline"
+      ],
+      "target": "derived/ of a scenario",
+      "reason": "the design stage routes (generate, select, activate, reset, ramp source)"
+    },
+    {
+      "file": "api/infrastructure.py",
+      "functions": ["generate_communication", "generate_sensors"],
+      "target": "derived/communication.json, derived/sensors.json",
+      "reason": "the infrastructure routes"
+    },
+    {
+      "file": "api/network.py",
+      "functions": ["generate_network"],
+      "target": "derived/network.json",
+      "reason": "the network route"
+    },
+    {
+      "file": "api/results.py",
+      "functions": ["_import", "delete_result", "import_anylogic", "import_ventsim"],
+      "target": "results/<id>/ of a scenario",
+      "reason": "the MineResult import and delete routes"
+    },
+    {
+      "file": "api/scenarios.py",
+      "functions": ["create_scenario", "replace_scenario"],
+      "target": "scenario.json; derived state on replace",
+      "reason": "create and replace"
+    },
+    {
+      "file": "api/world.py",
+      "functions": ["generate_world"],
+      "target": "arrays.npz and the world commit record",
+      "reason": "world generation"
+    },
+    {
+      "file": "demos/bake.py",
+      "functions": ["DemoBaker.bake", "write_index"],
+      "target": "the demos directory and its index",
+      "reason": "the demo baker"
+    },
+    {
+      "file": "regression/__main__.py",
+      "functions": ["<module>", "main"],
+      "target": "a temporary regression store; reports under backend/golden/",
+      "reason": "the regression CLI"
+    },
+    {
+      "file": "regression/bench.py",
+      "functions": ["<module>", "main", "run"],
+      "target": "a temporary regression store",
+      "reason": "the regression benchmark"
+    },
+    {
+      "file": "regression/golden.py",
+      "functions": ["run_case", "run_suite"],
+      "target": "a temporary regression store",
+      "reason": "the golden-scenario harness"
+    },
+    {
+      "file": "results/store.py",
+      "functions": ["ResultStore.delete", "ResultStore.publish"],
+      "target": "results/<id>/ of a scenario",
+      "reason": "the result store owns its directory"
+    },
+    {
+      "file": "services/analysis_service.py",
+      "functions": ["AnalysisService.put_economics_config"],
+      "target": "economics.json",
+      "reason": "the ONE write of the analysis service: the user's economics assumptions (PUT). what_if, sensitivity, capacity, analyze and timeseries are not here and must never be"
+    },
+    {
+      "file": "services/demo_materializer.py",
+      "functions": [
+        "DemoMaterializer._publish", "DemoMaterializer._run", "DemoMaterializer.bake_missing"
+      ],
+      "target": "the demos directory and its index",
+      "reason": "baking missing demos at start-up"
+    },
+    {
+      "file": "services/design_service.py",
+      "functions": [
+        "DesignService._invalidate_downstream", "DesignService.activate_layout_candidate",
+        "DesignService.generate_capability_graph", "DesignService.generate_decline",
+        "DesignService.generate_development_mesh", "DesignService.generate_layout_v2",
+        "DesignService.generate_levels", "DesignService.generate_network",
+        "DesignService.generate_production", "DesignService.generate_shaft_mesh",
+        "DesignService.generate_shafts", "DesignService.generate_smoothed",
+        "DesignService.generate_stopes", "DesignService.generate_targets",
+        "DesignService.generate_timeline", "DesignService.generate_tunnel",
+        "DesignService.reset_from", "DesignService.select_layout_candidate",
+        "DesignService.set_ramp_source", "_commit_mesh"
+      ],
+      "target": "derived/*.json, the meshes (*.glb with their commit records), the layout selection; downstream derived files on reset",
+      "reason": "every design stage publishes its own artifact and invalidates what depends on it"
+    },
+    {
+      "file": "services/effective_ramp.py",
+      "functions": ["write_ramp_source"],
+      "target": "derived/ramp_source.json",
+      "reason": "the ramp-source switch"
+    },
+    {
+      "file": "services/infrastructure_service.py",
+      "functions": [
+        "InfrastructureService.generate_communication", "InfrastructureService.generate_sensors"
+      ],
+      "target": "derived/communication.json, derived/sensors.json",
+      "reason": "infrastructure placement"
+    },
+    {
+      "file": "services/result_service.py",
+      "functions": ["ResultService.delete_result", "ResultService.import_result"],
+      "target": "results/<id>/ of a scenario",
+      "reason": "MineResult import and deletion"
+    },
+    {
+      "file": "services/scenario_service.py",
+      "functions": [
+        "ScenarioStore._write", "ScenarioStore.clear_derived", "ScenarioStore.create",
+        "ScenarioStore.delete", "ScenarioStore.get", "ScenarioStore.replace"
+      ],
+      "target": "scenario.json; arrays.npz and every file under derived/ (clear_derived); the scenario directory (delete)",
+      "reason": "the scenario store: create / replace write the document, clear_derived and delete remove derived state. ScenarioStore.get is a CONDITIONAL writer: a document of another schema version is migrated on read — rewritten, and derived state cleared"
+    },
+    {
+      "file": "services/world_service.py",
+      "functions": [
+        "WorldService._migrate_legacy_artifacts", "WorldService._save", "WorldService.generate",
+        "WorldService.invalidate", "WorldService.replace_scenario"
+      ],
+      "target": "arrays.npz and the world commit record; derived/ through invalidate",
+      "reason": "world generation and the one replace-and-invalidate section. _migrate_legacy_artifacts is a CONDITIONAL writer: a scene read removes artifacts of a recognized earlier model"
+    }
+  ]
+}

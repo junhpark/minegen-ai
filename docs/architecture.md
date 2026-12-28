@@ -166,6 +166,17 @@ Layering (CLAUDE.md rule 5): `core` ← algorithms (`world`, `design`, …) ←
 `services` ← `api`. Algorithms never import FastAPI. The API never
 implements numerics.
 
+**Checked, not only described (A1, rule 235).** The layering above and the
+frontend's below are held by two tests that read the source text —
+`backend/tests/test_module_boundaries.py` and
+`frontend/src/moduleBoundaries.test.ts` — against one owner per file, the
+direction rules BE-01 … BE-05 and FE-00 … FE-03, the recorded exceptions and
+cycles, the table of functions that may reach a write, and the evaluation
+boundary of the calculators (EV-01). The owners, the rules, every existing
+exception with the condition that ends it, the write-authority table and the
+limits of a static scan are in
+[`docs/architecture/module-boundaries.md`](architecture/module-boundaries.md).
+
 ## Frontend module map
 
     src/

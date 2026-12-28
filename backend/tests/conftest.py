@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -81,6 +82,9 @@ MODULE_MARKERS: dict[str, tuple[str, ...]] = {
     # E2 (rule 234): four real method chains (Longhole, Cut & Fill V1 / V2,
     # Room & Pillar) under the capacity endpoints
     "test_capacity_api": ("e2e",),
+    # A1-09: every read-only analysis request, accepted and refused, against
+    # the files of real mines (the session's ``evaluation_mines``)
+    "test_read_only_requests": ("e2e",),
     # E2: the capacity comparison script run for real through its command line
     # on the small mine (four rows × thirteen cases, a reference-held rerun
     # and a failing row: about a minute)
@@ -267,6 +271,20 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             marks.add("canary")
         for name in sorted(marks):
             item.add_marker(getattr(pytest.mark, name))
+
+
+@pytest.fixture(scope="session")
+def evaluation_mines(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Any]:
+    """The real mines of ``tests.evaluation_support`` — each built through the
+    API on first use, shared by the whole session and NEVER changed: a test
+    that has to change a file works on ``copy_of``. Leaving a shared mine
+    other than it was built fails here, at the end of the session."""
+    from tests.evaluation_support import Mines
+
+    mines = Mines(lambda name: tmp_path_factory.mktemp(name))
+    yield mines
+    changed = mines.close()
+    assert changed == [], f"a test changed the shared mines {changed}"
 
 
 @pytest.fixture
