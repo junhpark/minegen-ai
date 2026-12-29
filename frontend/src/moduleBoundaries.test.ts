@@ -20,7 +20,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import {
   check,
   cycles,
@@ -32,6 +32,14 @@ import {
   type Exception,
   type Policy,
 } from './moduleBoundaries.support'
+
+// A test that names the real tree reads all of `src` with the TypeScript
+// compiler, once or twice: about 0.6 s a reading on an idle machine, and
+// three times that beside the rest of the suite on a loaded runner (measured:
+// 3.7 s for two readings). The runner's default of 5 s is no measure of that
+// — this is the time budget of this file. It bounds a hang; no test asserts
+// on time.
+vi.setConfig({ testTimeout: 30_000 })
 
 const SRC = dirname(fileURLToPath(import.meta.url))
 const POLICY = JSON.parse(readFileSync(join(SRC, 'moduleBoundaries.policy.json'), 'utf8')) as Policy
@@ -739,20 +747,28 @@ describe('R3 (PR #68 review) — what a comparison may not do, however it is wri
       .sort((a, b) => a.line - b.line)
       .map(({ key, line }) => `FE-02: ${file}:${line} ${of(key)[1]} — ${of(key)[2]}`)
 
+  const PANEL = 'components/panels/CapacityPanel.tsx'
+
   it('in the comparison panel of the real tree: every way of writing it is reported', () => {
-    const panel = 'components/panels/CapacityPanel.tsx'
     const keys = Object.keys(R3_PLANTED)
     const root = copyOfSrc()
     expect(check(root, POLICY).problems).toEqual([])
-    append(root, panel, planted(keys))
-    expect(check(root, POLICY).problems).toEqual(expected(root, panel, keys))
-    // each one alone is reported too (not only in the company of the others)
-    for (const key of ['destructured', 'selector', 'alias']) {
-      const alone = copyOfSrc()
-      append(alone, panel, of(key)[0])
-      expect(check(alone, POLICY).problems, key).toEqual(expected(alone, panel, [key]))
-    }
+    append(root, PANEL, planted(keys))
+    expect(check(root, POLICY).problems).toEqual(expected(root, PANEL, keys))
   })
+
+  // each of the review's three alone is reported too (not only in the company
+  // of the others). A test of its own each: one test reads the whole tree
+  // once or twice — five readings in one test passed here and ran past the
+  // 5 s limit on the CI runner (PR #68, `1cb5724`)
+  it.each(['destructured', 'selector', 'alias'])(
+    'in the comparison panel of the real tree: "%s" alone is reported too',
+    (key) => {
+      const alone = copyOfSrc()
+      append(alone, PANEL, of(key)[0])
+      expect(check(alone, POLICY).problems).toEqual(expected(alone, PANEL, [key]))
+    },
+  )
 
   it('in an experiment module (reserved): the same', () => {
     const file = 'experiments/whatIfRun.ts'
