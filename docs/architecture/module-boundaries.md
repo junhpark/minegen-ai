@@ -70,6 +70,17 @@ more reference (the entry imports the artifact NAMES of `core/artifacts.py`:
 930, 912 eager), the same 18 / 6, 4 and 80, and no exception added on either
 side.
 
+Phase 24 PR 1 (rule 237) is the first change that ADDS owners' code on
+purpose: ten product files (the `experiments` package — in use now, no longer
+reserved — `services/experiment_service.py`, `services/experiment_store.py`,
+`api/experiments.py`): 228 backend files, 26 owners in use, 976 internal
+references (958 eager), the same 18 violations on 6 file pairs and **no new
+exception**, the same 4 recorded cycles (the demo cycle has one more member:
+the new router), and 101 writers — the 80 that were there and 21 that are
+named one function at a time below ("Experiments"). The evaluation boundary
+is as it was (166 functions in 24 files, 0 findings). The frontend is
+untouched.
+
 | | backend (`backend/src/minegen`) | frontend (`frontend/src`) |
 | --- | ---: | ---: |
 | product source files | 217 | 218 |
@@ -109,7 +120,11 @@ flowchart TD
     domain --> core["core · core/, geometry/, config.py"]
     interchange --> core
     services --> core
-    experiments["experiments (reserved, 24A)"] -. public evaluation entry only .-> domain
+    services --> experiments["experiments (Phase 24)"]
+    api --> experiments
+    composition --> experiments
+    experiments -. public evaluation entry only .-> domain
+    experiments --> core
     optimization["optimization (reserved)"] -.-> experiments
 ```
 
@@ -161,7 +176,7 @@ top of the file, or the same import in a neighbouring file is a new violation.
 | `world/orebody.py` ↔ `world/warped_vein.py` | `build_orebody` importing the warped-vein implementation inside the function |
 | `design/tunnel_mesh.py` ↔ `design/glb_writer.py` | the mesh writing its GLB inside the function |
 | `exchange/builder.py` ↔ `exchange/bundle.py` | the builder packing inside the function |
-| 16 modules: `demos/bake.py` → `main.py` → the routers → `api/deps.py` → `services/demo_materializer.py` → `demos/bake.py` | the three demo exceptions above |
+| 17 modules: `demos/bake.py` → `main.py` → the routers (`api/experiments.py` among them since Phase 24) → `api/deps.py` → `services/demo_materializer.py` → `demos/bake.py` | the three demo exceptions above |
 
 A recorded cycle is pinned member for member and edge for edge: a module that
 joins it, a new import inside it, and the on-demand import moved to the top of
@@ -220,6 +235,38 @@ found the same 80 functions (`ResultStore.delete` is now a writer by the
 | `results/<id>/` | the MineResult import and delete routes | `ResultService.import_result`, `delete_result` | `ResultStore.publish` (`publish_bytes`), `ResultStore.delete` (`rmtree`) | store lock; compatibility with the current snapshot | its own directory | `test_results_api.py`, `test_results_e2e.py` |
 | demos directory and index | application start (missing demos), `scripts/bake_demos.py` | `DemoMaterializer.bake_missing`, `DemoBaker.bake`, `write_index` | `publish_text`, `rmtree` of a failed bake | the materializer's own single run | a demo is read-only afterwards (`demo_guard`) | `test_demo_materializer.py`, `test_demos_api.py` |
 | regression stores and reports | `python -m minegen.regression` | `regression/*` | temporary stores; reports under `backend/golden/` | — | — | not on any API path |
+
+**Experiments (Phase 24, rule 237).** The experiment root is a new write
+target with its own writers, and nothing else of the application is one of
+them:
+
+| target | external entry | service function(s) | final write | lock · check | held by |
+| --- | --- | --- | --- | --- | --- |
+| `<data>/experiments/**` (kept input bytes, snapshot / experiment / run / case / final records, request keys) | `POST /scenarios/{id}/experiments`, `POST /experiments/{id}/runs`, `POST …/runs/{runId}/cancel`; application start and stop (`create_app.lifespan`) | `ExperimentService.create`, `._keep`, `.start_run`, `.cancel_run`, `.start`, `._owner`, `._recover` | `ExperimentStore._publish` / `._appear` → `publish_bytes` (through `put_blob`, `publish_snapshot`, `claim_key`, `publish_experiment`, `create_run`, `write_progress`, `publish_case`, `publish_final`) | one owner process (`.owner.lock`); identifiers checked before a path exists; no symbolic link on the way; results and final records once | `test_experiment_store.py`, `test_experiments_api.py::test_a05_*`, `test_module_boundaries.py::test_a05_*` |
+
+`ExperimentService.get`, `.list`, `.get_run`, `.restore` and `.wait`, the
+three `GET` routes and every function of the `experiments` package are NOT in
+the table: looking at an experiment writes nothing, and the package reaches a
+store only through the `RunStore` interface it is handed (`RunExecution` holds
+it as an attribute typed as a `Protocol`; the scan does not follow that call,
+so the run's own `publish_case` / `publish_final` are counted where they land
+— in the store — and not in the package).
+
+What this scan does NOT say is stated and pinned
+(`test_a05_what_the_static_check_says_about_where_a_writer_writes`): the table
+names WHO may reach a write, not WHERE the write lands — a function that is
+already a writer of the experiment store and comes to write a scenario's
+assumptions inline is not a new writer, and nothing static is left to say; and
+a store reached as the attribute of a declared parameter (`service.store.…`)
+is not followed. Both are held by the running half instead: a write watch
+over a whole life (`WrittenPaths`: every `os` / `open` / `shutil` write of
+define → run → refuse → cancel → restart → run again must be below the
+experiment root), the files of the mine compared before and after, and a
+control in which the store leaks on purpose and both notice
+(`test_experiments_api.py::test_a05_*`). The two older static proofs name the
+store too, one function each way: `_bytes` is its one raw read
+(`test_no_raw_artifact_reads.py`) and `_open_owner_lock` its one `open`
+(`test_publication.py`).
 
 What this means for the read-only analyses: **`what_if`, `sensitivity`,
 `capacity`, `capacity_baseline`, `analyze`, `timeseries` and
@@ -388,6 +435,12 @@ fails.
   writers). The policy then gained exactly two lines for A2 — the new module
   in the evaluation boundary, and the same module as the one
   `publicEvaluation` entry of BE-05 — and no exception.
+- Phase 24 changed three things in the policy and the checker, all additive
+  and none an exception: the `experiments` owner is described as in use; the
+  role table lets `services`, `api` and the composition root import it (an
+  experiment still imports `core`, itself and the public evaluation entry
+  only); and the write-authority table gained the 21 functions above. The
+  recorded demo cycle gained the new router as a member with its two edges.
 
 ## Acceptance tests
 
@@ -408,3 +461,4 @@ fails.
 | R2 a file function under any name planted in the real entry; module / function / local aliases, star imports, modules loaded by name; a path object replaced or renamed; `str.replace`, `dataclasses.replace` and a local `replace` stay allowed; one classification for both checks | `test_module_boundaries.py::test_r2_*` |
 | R3 a comparison changing what it compares through a destructured state, a selector, a local alias and 20 more spellings, in the comparison panel and in a virtual experiment module; reads, strings, comments and the editing screen stay allowed | `moduleBoundaries.test.ts` "R3 (PR #68 review)" |
 | R4 an internal of the calculation imported from the public entry or reached as a member of it; the `__all__` as the one criterion; the public names and the direct import of the calculator as before | `test_module_boundaries.py::test_r4_*` |
+| A05 (Phase 24) the real `experiments` package imports `core`, itself and the public entry only; nine imports planted one at a time in the real tree — the calculator behind the entry (directly, and as a non-public name of the entry), a type of it, the scenario store, the experiment store, the composition root, and the other direction: two domain packages and `core` importing an experiment; a write outside the table in the run, in the service and in a view; the evaluation entry coming to know the store; what the scan does not say | `test_module_boundaries.py::test_a05_*` (FAST); the running half: `test_experiment_store.py::test_a05_*` (FAST), `test_experiments_api.py::test_a05_*` (FULL) |

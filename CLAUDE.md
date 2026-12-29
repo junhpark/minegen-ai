@@ -3971,3 +3971,169 @@ code, the code and the rule win and the map is corrected.
          response field (the content identifier of a snapshot is part of no
          response), a global cache, and any merge of the E2 capacity
          comparison with the evaluator.
+237. Experiments: ONE capture, kept; runs on what was kept (Phase 24 PR 1 —
+     24A fixed inputs and kept runs, 24B batches and run control;
+     `docs/architecture.md` "Experiments").
+     (a) THREE OWNERS, and the original mine is none of theirs to write.
+         `minegen.experiments` decides what an experiment IS (the normalized
+         definition and its case identities), what a run does and in which
+         order, and what is recorded — it opens no file, reaches no store and
+         no service, sends no request and calculates nothing of a mine
+         (BE-05: of the engines it imports the names of
+         `analysis/evaluation.__all__` and nothing else).
+         `services/experiment_store.py` is the ONE writer and the ONE reader
+         of the experiment root (`<data>/experiments/`, beside the scenarios,
+         never inside one). `services/experiment_service.py` connects them
+         to a mine: it captures, keeps, restores and hands a run its
+         snapshot. An experiment NEVER writes a scenario, a demo, a derived
+         artifact, the assumptions or the active selection, takes no job slot
+         of the scenario and holds none of its locks while a run computes.
+     (b) THE ARCHIVE IS THE CAPTURE'S OBSERVATION; THE RESTORE IS THE
+         CAPTURE'S OWN PURE HALF. `capture_evaluation_record` returns the
+         snapshot AND what it was built from: the scenario document, the
+         world record and every file of the read set AS THEY WERE READ
+         (present or absent, with its revision), and the validated
+         assumptions in the canonical form `write_economics` writes (its
+         SHA-256 is the assumption content revision). Those bytes are kept by
+         content (`blobs/<aa>/<sha256>`); `restore_evaluation(observation)`
+         runs the SAME validation the capture ran, on the kept bytes, and
+         reads no mine.
+         No second parser, no pickle, no object of a process, no path into
+         the original. A restore is accepted only when every kept file still
+         hashes to its name AND the restored snapshot has the recorded
+         `content_id()` AND its provenance is the recorded provenance — else
+         `EXPERIMENT_INPUTS_DAMAGED`, and the current mine is NEVER used
+         instead. No GLB is kept (an evaluation reads none).
+     (c) CONTENT IDENTITY AND PROVENANCE ARE TWO RECORDS. Two captures of the
+         same content share the kept bytes and each keeps its own snapshot
+         record (which file, which revision, when). Bytes that are kept
+         already are verified and reused — the first publication stands.
+     (d) THE EXPECTED REVISION IS PART OF THE REQUEST.
+         `expectedScenarioRevision` is required; another revision on disk, a
+         file that moved during the capture, or an `expectedSources` entry
+         that is not what was captured is 409 `READ_SNAPSHOT_CHANGED` and
+         NOTHING is kept. The capture never migrates: a document of an older
+         schema is 409 `SCENARIO_UPGRADE_REQUIRED` on this route only (the
+         existing routes keep their contract). A demo is refused by the
+         existing demo guard.
+     (e) A DEFINITION IS DECIDED BEFORE ANY MINE IS READ, its SIZE before any
+         of its values (more axes than factors, or more cases than the limit
+         — at most 9999, the four digits of a case file — are refused in time
+         that does not grow with the request). Only the nine
+         `WhatIfFactors` keys, each a JSON number in (0, 10] (`true` and
+         `"1.2"` are not numbers here), a factor left out is 1. Either an
+         explicit `cases` list or `axes` (their product, the RIGHT-most axis
+         fastest), never both. Exactly one baseline (all nine factors 1) must
+         be IN the request — it is never added. Duplicate axes, values or
+         cases, an empty list, an unknown key, and more cases than the limit
+         are 422, the limit decided from the sizes before the product is
+         made. `caseId` = the kind and the nine numbers, nothing else: not
+         the label, not the position, not the time — it is stable across
+         retries and restarts and it is STORED, so the function may not
+         drift.
+     (f) THREE STATUSES THAT ARE NOT EACH OTHER. A run is QUEUED → RUNNING →
+         SUCCEEDED / PARTIAL / FAILED / CANCELLED. An evaluation is
+         AVAILABLE / NOT_AVAILABLE / FAILED (the `WhatIfOutcome`, stored
+         whole, null for null). A case the RUN could not evaluate is
+         `execution: ERROR` with an exception code and a stage — no outcome
+         is ever made up, and the next case still runs. The counts of a final
+         record add up to the number of cases. All AVAILABLE → SUCCEEDED,
+         some → PARTIAL, none → FAILED / NO_VALID_RESULT; an IRR that is
+         NOT_DEFINED inside an AVAILABLE outcome is a valid result. The
+         outcome's own deltas are the single evaluation's; the difference
+         against the experiment's baseline is a SEPARATE field (plain
+         subtraction of two stored numbers, null with a reason when either
+         is missing).
+     (g) ORDER OF PUBLICATION. A run is registered on disk BEFORE it is
+         accepted (202). A case result is published (once, atomically)
+         BEFORE it is counted; `final.json` is published LAST and is what
+         "ended" means. A cancellation and the final record meet in ONE lock:
+         a waiting run ends at once with zero evaluations, a running one
+         before its next case, what is published stays, and a run that has
+         ended is returned as it ended — a cancellation never changes a
+         final record. A run is looked at in ONE look (`RunExecution.state`:
+         its progress OR its final record, under the lock), never in two.
+     (g2) A RUN ALWAYS ENDS, AND ENDS AS WHAT A RESTART WILL FIND. A final
+         record that cannot be published makes the run FAILED /
+         STORAGE_FAILED for this process too, with its published cases —
+         never SUCCEEDED here and FAILED after the next start. That record is
+         offered to the store again (`settle`) after a run, before the next
+         request that changes something and when the service stops — never
+         because an experiment is looked at; a record that IS on disk is the
+         final record and is adopted. A defect of the runner itself is FAILED
+         / INTERNAL_ERROR; a run whose worker could not end it at all is
+         dropped from this process (it holds no place in the queue, says so
+         when it is asked for, and is ended as interrupted by the next owner).
+         A difference that is not a finite number is absent, never an error.
+     (h) ONE PROCESS OWNS THE STORE (`.owner.lock`, an advisory lock held
+         until the process ends however it ends). The owner ends, when it
+         takes the store, every run a dead process left without a final
+         record: FAILED / PROCESS_INTERRUPTED with the published cases kept.
+         Nothing is resumed, nothing is run twice, a run with a final record
+         is what it was. A process that is not the owner reads and refuses
+         to create, start or cancel (503 `EXPERIMENT_STORE_UNAVAILABLE`) —
+         and asks for the store again at its next such request, so it takes
+         over when the owner is gone. "Held by another process" is ONE answer
+         of the lock: a lock that cannot be asked for (no advisory locks on
+         the platform or the file system, a lock file that cannot be opened)
+         is 500 `EXPERIMENT_STORAGE_FAILED` for THAT request and is tried
+         again by the next — never ownership without a lock, never a
+         permanent refusal, and never a reason for the application not to
+         start (the lifespan logs it and serves every other route). A
+         service that was closed stays closed; nothing is registered by a
+         process that is giving the store up; an application closes only the
+         service it made. Recovery does not give up on a dead run because its
+         progress record cannot be read, and goes on at the next start after
+         a file-system error. Runs execute one at a time on one worker
+         thread.
+     (i) A REQUEST KEY IS ONE RESOURCE. `Idempotency-Key` + the normalized
+         request is recorded BEFORE the resource is made: the same key and
+         content answer the first resource (200, nothing captured or run
+         again — also after a restart, also when the first run has ended),
+         the same key with other content is 409
+         `EXPERIMENT_REQUEST_KEY_CONFLICT`. A retry (`retryOf`) is a NEW run
+         of every case on the SAME kept inputs and definition; the run it
+         names must have ended and stays as it is.
+     (j) LOOKING NEVER COMPUTES AND NEVER WRITES. `GET` reads the experiment
+         store and stats the mine: `source.relation` is SAME / CHANGED /
+         DELETED / UNKNOWN over EVERY observed file (never stored, never a
+         reason to re-run), `inputs.state` says whether the kept bytes are
+         there. Sound results beside damaged inputs are served with a
+         warning and a new run is refused; a result that is not what the
+         final record names (size, SHA-256, identity) is `DAMAGED` and shows
+         no number.
+     (k) THREE VERSIONS THAT MOVE FOR THREE REASONS: the store format
+         (`experiment-store-v1`), the evaluation contract
+         (`EVALUATION_CONTRACT = "evaluation-v1"`, raised when the MEANING of
+         an evaluation changes) and the engine commit (`MINEGEN_ENGINE_SHA`,
+         else the commit of a checkout that TRACKS the package and in which
+         the package is unmodified, else null — a result never claims a
+         commit the running code is not; asking writes nothing, not even the
+         index of that checkout). A record of a format this build does not
+         know is refused as it is and never rewritten.
+     (l) THE STORE GUARDS ITS OWN ROOT: every path is built from checked
+         identifiers below the root, no component may be a symbolic link
+         (reading or writing), a record is installed as a new file (a hard
+         link to a file outside is not written through), results and final
+         records are published once. The A1 write-authority table names the
+         store's writers one function at a time; the two older static proofs
+         (`test_publication.py`, `test_no_raw_artifact_reads.py`) name its
+         ONE raw read (`_bytes`) and its ONE lock-file open
+         (`_open_owner_lock`). The running half is a write watch over a whole
+         life (`WrittenPaths`) with a control that leaks on purpose.
+     (m) NOT IN THIS RULE'S SCOPE, deliberately: a design re-generation per
+         candidate and the experiment screen (PR 2 — 24C, 24D), an export,
+         ranking / recommendation / optimization, the E2 capacity limits as
+         factors, more than one worker, a database or a broker, and deleting
+         anything from the store (no record is ever deleted; an interrupted
+         publication can leave an unreferenced blob or `.tmp-*` directory
+         that no reader matches).
+     (n) A STATED LIMIT, NOT YET A DECISION: a factor is any number in
+         (0, 10], as in the existing what-if. A schedule-rate factor far
+         below 1 makes ONE evaluation long — the cost grows as 1 / factor
+         (reference Longhole mine: `miningRate` 1e-4 1.7 s, 1e-5 16 s) — in
+         the existing single route as well. In a run that case
+         cannot be interrupted (a cancellation and a stop are honoured
+         BETWEEN cases) and holds the one worker. Bounding it (a floor for
+         rate factors, or a budget inside the evaluator) changes a contract
+         that is not this rule's to change.

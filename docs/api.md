@@ -798,6 +798,182 @@ is not a schedule artifact and no other endpoint returns it. `GET
 both exports are the baseline's, before and after. Limits at or above
 `baselineMaxConcurrent` return the baseline unchanged.
 
+### Experiments (Phase 24 PR 1, rule 237)
+
+Several what-if cases on ONE captured input set, kept on disk, run
+asynchronously and opened again later. Only the first route names a scenario;
+the others answer from the experiment store (`<data>/experiments/`) whether
+the scenario still exists or not. No route here writes a scenario.
+
+| request | answer |
+| --- | --- |
+| `POST /api/v1/scenarios/{id}/experiments` | check the definition, capture the scenario ONCE at `expectedScenarioRevision`, keep what was captured → 201 `ExperimentView`. Nothing is evaluated yet |
+| `GET /api/v1/experiments?scenarioId=&limit=&cursor=` | the kept experiments, newest first, `limit` 1 – 100 (default 20) → `{items[], nextCursor}` |
+| `GET /api/v1/experiments/{experimentId}` | definition, the record of the capture, run history, `inputs.state`, and `source.relation` — how the scenario compares NOW |
+| `POST /api/v1/experiments/{experimentId}/runs` | register a run of every case on the kept inputs → 202 `RunView` (poll the next route). Body optional: `{"retryOf": "<runId>"}` runs an ENDED run again in full as a new run |
+| `GET /api/v1/experiments/{experimentId}/runs/{runId}` | state, counts and every case with what is stored for it. Evaluates nothing |
+| `POST /api/v1/experiments/{experimentId}/runs/{runId}/cancel` | cooperative cancel → 200 `RunView`. Safe to repeat; a run that has ended is returned as it ended |
+
+`Idempotency-Key` (optional header, 1 – 200 characters) on the two `POST`s
+that make something: the same key with the same request answers the resource
+the first request made — **200** instead of 201 / 202, nothing captured or run
+again, also after a restart and after the first run has ended; the same key
+with another request is 409 `EXPERIMENT_REQUEST_KEY_CONFLICT`. The key is
+scoped to the scenario (create) or to the experiment (run).
+
+**Definition.** Either an explicit list or axes — never both. Replace
+`<revision>` with `sources.scenarioRevision` of `GET …/analysis`.
+
+```json
+{
+  "kind": "WHAT_IF",
+  "expectedScenarioRevision": "<revision>",
+  "cases": [
+    {"label": "BASE", "factors": {}},
+    {"label": "D120", "factors": {"developmentRate": 1.2}}
+  ]
+}
+```
+
+```json
+{
+  "kind": "WHAT_IF",
+  "expectedScenarioRevision": "<revision>",
+  "axes": [
+    {"key": "developmentRate", "values": [0.8, 1.0, 1.2]},
+    {"key": "miningRate", "values": [0.8, 1.0, 1.2]}
+  ]
+}
+```
+
+- `factors` / `key`: only the nine keys of `WhatIfFactors` —
+  `grossRevenuePerMinedTonne`, `developmentCost`, `miningCost`,
+  `processingCost`, `backfillCost`, `initialCapital`, `discountRate`,
+  `developmentRate`, `miningRate`. A factor is a JSON number in (0, 10]; one
+  left out is 1. They mean what they mean in `POST …/analysis/what-if`
+  (a discount rate of 8 % × 1.2 is 9.6 %; `miningRate` scales stoping and
+  mucking together). A capacity limit or a design variable is not a factor.
+- Axes: the product of the values, the RIGHT-most axis fastest — the second
+  example is `(0.8, 0.8), (0.8, 1.0), (0.8, 1.2), (1.0, 0.8), …`: the baseline
+  is case 5 and D120 is case 8. `unit` may be given and must be `"FACTOR"`.
+- Exactly one case with all nine factors 1 (the baseline) must be in the
+  request. It is not added for you.
+- Optional: `name` (1 – 120 characters); `label` per case (never an
+  identity); `expectedSources` — any of `networkRevision`,
+  `productionRevision`, `timelineRevision`, `economicsRevision` that is given
+  is held against the capture (`null` says "there is none").
+- `caseId` (`case_` + 16 hex digits) is the kind and the nine numbers and
+  nothing else: the same case has the same id in every experiment, retry and
+  restart. `ordinal` (from 1) is the order of every result list.
+
+| refused | answer |
+| --- | --- |
+| both / neither of `cases` and `axes`, an empty list, no baseline, a duplicate axis, value or case (a factor left out is 1), an unknown key, a factor outside (0, 10] | 422 `EXPERIMENT_DEFINITION_INVALID` — decided before the scenario is read; nothing is kept |
+| a factor that is not a JSON number (`true`, `"1.2"`, `null`), a missing `expectedScenarioRevision`, another `kind` or `unit`, an extra key | 422 `VALIDATION_ERROR` |
+| more cases than the limit (100; from the SIZES of the axes — the product is not generated and no value is looked at first), more axes than there are factors | 422 `EXPERIMENT_LIMIT_EXCEEDED` with `requested`, `limit` / `EXPERIMENT_DEFINITION_INVALID` |
+| another `scenario.json` revision than the expected one, a file that moved during the capture, an `expectedSources` entry that is not what was captured | 409 `READ_SNAPSHOT_CHANGED` — nothing is kept |
+| a scenario document of an earlier schema version | 409 `SCENARIO_UPGRADE_REQUIRED` with `foundVersion`, `currentVersion` (this route never migrates; open the scenario once in the application) |
+| a demo | 409 `DEMO_READ_ONLY` |
+| unknown scenario | 404 `SCENARIO_NOT_FOUND` |
+| a present source that cannot be used (a malformed timeline, a broken assumption file) | the existing typed error of that source (409 `ARTIFACT_MALFORMED` …) |
+| less free space than the kept inputs need plus the reserve (64 MiB) | 507 `EXPERIMENT_STORAGE_INSUFFICIENT` with `freeBytes`, `neededBytes`, `reserveBytes` |
+| a retry of a run that has not ended | 409 `EXPERIMENT_RUN_NOT_FINISHED` |
+| a new run when the kept inputs are missing or changed | 409 `EXPERIMENT_INPUTS_DAMAGED` (stored results stay readable) |
+| more than 8 runs waiting or running | 429 `EXPERIMENT_QUEUE_FULL` with `pending`, `limit` |
+| an experiment or run that does not exist — including a run of ANOTHER experiment and an identifier that is not one | 404 `EXPERIMENT_NOT_FOUND` / `EXPERIMENT_RUN_NOT_FOUND` |
+| a record that does not parse, validate or name its own identifier; a record of an unknown store format | 409 `EXPERIMENT_RECORD_DAMAGED` (never repaired from a scenario) |
+| create / run / cancel on a server process that does not own the store, or that is stopping | 503 `EXPERIMENT_STORE_UNAVAILABLE` (reads still answer; the process asks for the store again at its next such request and takes over when the owner is gone) |
+| the store cannot be taken or written at all (a lock file that cannot be opened, no advisory locks, no space for a record) | 500 `EXPERIMENT_STORAGE_FAILED` — for this request; the next one tries again, and no other route of the application is affected |
+
+A scenario without assumptions or without a schedule is captured as it is:
+the cases then answer `planningNpv: null` or `status: "NOT_AVAILABLE"` exactly
+as the single what-if does, and the run ends by its results.
+
+**`ExperimentView`** (camelCase):
+
+| field | meaning |
+| --- | --- |
+| `experimentId`, `scenarioId`, `createdAt` | 16 hex digits; UTC, ISO 8601, milliseconds |
+| `definition` | `definitionVersion` (`experiment-definition-v1`), `kind`, `name`, `axes` (as given, `null` for a list), `cases[]` (`caseId`, `ordinal`, `label`, all nine `factors`, `baseline`), `baselineCaseId` |
+| `units` | `time: "d"`, `currency` (the assumptions' ISO code, `null` without assumptions), `irr: "FRACTION_PER_YEAR"`, `factor: "MULTIPLIER"` |
+| `limits` | `maxCases`, `caseCount`, `inputBytes` (what was kept for this capture), `estimatedRunBytes` (the bound a run is checked against) |
+| `contracts` | `storeFormat` (`experiment-store-v1`), `evaluationContract` (`evaluation-v1`), `engineSha` (`null`: not known) |
+| `snapshot` | the record of the capture: `snapshotId`, `capturedAt`, `contentId` (WHAT was evaluated — equal for two captures of an unchanged scenario), `inputsDigest`, `totalBytes`, `provenance` (the scenario / arrays / world-record revisions, every observed derived file `{name, present, revision}`, the assumption FILE and CONTENT revisions, `activeRampSource`), `sources` (the five revisions a response shows), `scenario` (`name`, `seed`, `schemaVersion`, `miningMethod`, `fillCycleMode`), `currencyCode`, `files[]` (`name`, `kind` SCENARIO / WORLD_RECORD / DERIVED / ECONOMICS, `present`, `revision`, `size`, `sha256`) |
+| `source` | computed when asked, never stored: `relation` SAME / CHANGED / DELETED / UNKNOWN, `differences[]` (`file`, `recorded`, `current`), `reason`, `observedAt`. UNKNOWN means the scenario could not be observed — not that it changed |
+| `inputs` | `state` OK / DAMAGED, `checked: "PRESENCE_AND_SIZE"`, `problems[]` (the SHA-256 is checked when a run restores) |
+| `runs[]` | `runId`, `status`, `reasonCode`, `createdAt`, `startedAt`, `finishedAt`, `parentRunId`, `counts` |
+
+**`RunView`**:
+
+| field | meaning |
+| --- | --- |
+| `status` | QUEUED → RUNNING → SUCCEEDED (every case AVAILABLE) / PARTIAL (some) / FAILED / CANCELLED |
+| `reasonCode`, `reason` | `CANCELLED_BY_REQUEST`, `NO_VALID_RESULT`, `INPUTS_DAMAGED`, `PROCESS_INTERRUPTED` (the server process ended before the run did), `SERVER_STOPPED`, `STORAGE_FAILED` (a record of the run — a case result, a progress record or the FINAL record — could not be published), `INTERNAL_ERROR` (the run stopped on an error of the runner itself); `null` for SUCCEEDED / PARTIAL |
+| `counts` | `total = available + notAvailable + evaluationFailed + executionErrors + notRun`. While a run has not ended, `notRun` counts the cases still ahead |
+| `evaluations` | how often the evaluation was called by this run (`null`: the process that ran it ended before it could say) |
+| `cancelRequested`, `cancelRequestedAt`, `parentRunId`, `createdAt`, `startedAt`, `finishedAt`, `baselineCaseId`, `contracts` | as named |
+| `cases[]` | in definition order: `caseId`, `ordinal`, `label`, `factors`, `baseline`, `execution`, `outcome`, `error`, `difference`, `startedAt`, `finishedAt`, `problem` |
+| `cases[].execution` | COMPLETED (there is an `outcome`), ERROR (the RUN could not evaluate it: `error.code`, `error.stage` — no outcome is made up), NOT_RUN (the run ended first), PENDING (the run has not come to it), DAMAGED (the stored result is not what was published: `problem` says why and no number is shown) |
+| `cases[].outcome` | the `WhatIfOutcome` of `POST …/analysis/what-if` for these factors on the kept inputs, whole. Its `status` (AVAILABLE / NOT_AVAILABLE / FAILED) is the EVALUATION's and its `npvDelta` … are the single evaluation's own (`null` here) |
+| `cases[].difference` | this case minus the baseline OF THE SAME RUN (`basis: "CASE_MINUS_BASELINE"`): `planningNpv`, `undiscountedNetCashflow`, `mineDurationDays`, `firstProductionDay`, `endDay`, `planningIrrAnnualRate` — `null` where a side has no number, with `reason` when no difference can be taken at all |
+| `warnings[]` | what a reader has to know first: the kept inputs are damaged (the results are what was stored and cannot be computed again); the final record of the run is not on disk yet (it is offered again before the next change); the run is not, or no longer, held by this server process |
+
+The run of the first example on the reference Longhole mine (abridged):
+
+```json
+{
+  "status": "SUCCEEDED",
+  "counts": {"total": 2, "available": 2, "notAvailable": 0, "evaluationFailed": 0, "executionErrors": 0, "notRun": 0},
+  "evaluations": 2,
+  "baselineCaseId": "case_0c6608cf40a01c99",
+  "contracts": {"storeFormat": "experiment-store-v1", "evaluationContract": "evaluation-v1", "engineSha": "<commit>"},
+  "cases": [
+    {"caseId": "case_0c6608cf40a01c99", "ordinal": 1, "label": "BASE", "baseline": true, "execution": "COMPLETED",
+     "outcome": {"status": "AVAILABLE", "scheduleRebuilt": false, "planningNpv": 170961788.1424735,
+                 "planningIrr": {"status": "NOT_DEFINED", "annualRate": null, "reason": "MULTIPLE_SIGN_CHANGES"},
+                 "endDay": 1095.037728049466, "npvDelta": null},
+     "difference": {"baselineCaseId": "case_0c6608cf40a01c99", "basis": "CASE_MINUS_BASELINE", "planningNpv": 0.0, "endDay": 0.0}},
+    {"caseId": "case_9a6e53fb46de150e", "ordinal": 2, "label": "D120", "baseline": false, "execution": "COMPLETED",
+     "outcome": {"status": "AVAILABLE", "scheduleRebuilt": true, "planningNpv": 179155585.0914563,
+                 "endDay": 925.1732177659813, "npvDelta": null},
+     "difference": {"baselineCaseId": "case_0c6608cf40a01c99", "basis": "CASE_MINUS_BASELINE",
+                    "planningNpv": 8193796.948982805, "endDay": -169.86451028348472, "planningIrrAnnualRate": null}}
+  ],
+  "warnings": []
+}
+```
+
+**What a run does, and what survives.** A run is registered on disk before
+it is accepted. Cases are evaluated one after another on one worker of the
+server process; each result is published before it is counted and the final
+record is published last. A cancellation ends a waiting run at once (zero
+evaluations) and a running one before its next case; published results stay.
+A case that is being evaluated is finished first — a cancellation is not
+honoured inside one evaluation, and a schedule-rate factor far below 1 makes
+a single evaluation very long (as it does in `POST …/analysis/what-if`).
+A final record that cannot be published makes the run FAILED /
+`STORAGE_FAILED` with its published cases; the record is offered to the
+store again before the next change.
+When the server process ends while a run has no final record, the next
+process that takes the store ends that run as FAILED / `PROCESS_INTERRUPTED`
+with its published cases — nothing is resumed and nothing runs by itself; a
+retry is an explicit request. Changing, regenerating or deleting the scenario
+changes no stored result and no later run: a run evaluates the kept inputs,
+and a new capture is a new experiment.
+
+```bash
+python scripts/phase24_restart_demo.py --store "$E2_RUN/store" --row L --log demo.log
+```
+
+runs all of the above against real server processes (`uvicorn
+minegen.main:app`), one of them killed with `SIGKILL` in the middle of a run.
+
+Settings (`MINEGEN_…`): `EXPERIMENTS_MAX_CASES` (100; at most 9999),
+`EXPERIMENTS_MAX_PENDING_RUNS` (8), `EXPERIMENTS_MIN_FREE_BYTES` (64 MiB),
+`ENGINE_SHA` (unset: the commit of a checkout that tracks the package and in
+which it is unmodified, else `null`). The
+store is `<MINEGEN_DATA_DIR>/experiments`.
+
 ## Reading a persisted artifact (AC-01F)
 
 Every persisted derived artifact is read through ONE validated read authority

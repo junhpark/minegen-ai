@@ -179,6 +179,50 @@ six small mines built through the API on first use, never changed — a test
 that changes a file works on a copy that keeps every modification time — and
 compared with their built state when the session ends.
 
+## Experiments (Phase 24 PR 1, rule 237)
+
+No new gate, marker or authority rule: every test below is collected by the
+existing tiers. Acceptance IDs (A01 … A05, B01 … B06) are in the test names.
+
+| what | where | tier |
+|---|---|---|
+| a definition: the nine factors, numbers as written, axes right-most fastest, one baseline that is never added, duplicates, the limit before the product, case identity (pinned), request digest | `backend/tests/test_experiment_definitions.py` | FAST |
+| a run: state, order of publication, cancel against the final record in one lock, counts, differences, a case that cannot be evaluated, a store that fails (an in-memory store; no mine) | `backend/tests/test_experiment_runner.py` | FAST |
+| the store: every write below the root, identifiers, symbolic and hard links (written and read), once, whole or not at all, READ ≠ TRUST, request keys, one owner process, the engine commit | `backend/tests/test_experiment_store.py` | FAST |
+| who may import and write what (A05, static): the real package, nine planted imports, a write outside the table, and what the scan does not follow | `backend/tests/test_module_boundaries.py::test_a05_*` | FAST |
+| the 40-evaluation comparison's own rules, on the fixture that needs no attachment | `backend/tests/test_phase24_reference_script.py` | FAST |
+| A01 … A05 through the API on real mines: define, run, restart, open, run again; assumptions re-saved / changed / removed; refusals that keep nothing; kept inputs that are not what was kept; the write watch and its leaking control | `backend/tests/test_experiments_api.py` | FULL (`e2e`) |
+| B01 … B06 through the API: 3 × 3 and the economics control on four mines against the live single route and the base-commit fixture; refusals, keys, eight concurrent requests; cancel waiting / running / at the last result / after the end; statuses; recovery; no space, a failed publication, shared inputs, the original mine during a run | `backend/tests/test_experiment_runs_api.py` | FULL (`e2e`) |
+| real server processes: a second process opens and re-runs what the first kept; the process killed (`SIGKILL`) right after a run is registered, after the third result, before and after the final record; a second process while the first owns the store | `backend/tests/test_experiment_process.py` | FULL (`e2e`) |
+
+```bash
+# repository root, pinned environment
+(cd backend && python -m pytest tests/test_experiment_definitions.py tests/test_experiment_runner.py \
+    tests/test_experiment_store.py tests/test_phase24_reference_script.py \
+    tests/test_module_boundaries.py tests/test_publication.py tests/test_no_raw_artifact_reads.py)
+(cd backend && python -m pytest tests/test_experiments_api.py tests/test_experiment_runs_api.py \
+    tests/test_experiment_process.py)          # real mines and real processes, about a minute and a half
+
+# the 40 reference evaluations (four mines × (3 × 3 + one economics control)) on the
+# reference mines of scripts/e2_compare_capacity.py — never written: every request is on a copy
+python scripts/phase24_reference.py single      --store "$E2_RUN/store" --output "$OUT/single.json"   # any commit
+python scripts/phase24_reference.py experiments --store "$E2_RUN/store" --output "$OUT/exp.json"      # a commit with Phase 24
+python scripts/phase24_reference.py compare  "$OUT/single.json" "$OUT/exp.json"    # exit 0 = EQUAL, exactly
+python scripts/phase24_reference.py table    "$OUT/exp.json"                       # the three evaluations the directive prints
+python scripts/phase24_reference.py selftest "$OUT/single.json"                    # the comparison must fail on what it is for
+python scripts/phase24_reference.py reference "$OUT/exp.json" path/to/MineGen_AI_Phase24_Reference.json
+```
+
+`single` at the base commit is run with that commit's `backend/src` on
+`PYTHONPATH` (the script reads the application; it is not part of it). The
+small fixture `backend/tests/fixtures/phase24/session_reference.json` is the
+same 40 evaluations on the four SESSION mines, collected through the existing
+single route at the base commit `6780472` before any Phase 24 code existed;
+`test_b01_*` holds every experiment result against it (numbers within relative
+1e-9 or absolute 1e-6, everything else exactly) and against the live single
+route of the same process (exactly). It is never regenerated from the output
+of the code it checks.
+
 ## Release authority (AC-01A)
 
 `fullAuthority` is a JUDGEMENT over the whole run, not "the mode was full and
