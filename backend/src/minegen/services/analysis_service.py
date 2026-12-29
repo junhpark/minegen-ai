@@ -4,6 +4,13 @@ persisted or invalidated; ``economics.json`` is the only file this service
 ever writes, and it is a user-authored assumption document beside
 ``scenario.json`` (never a derived artifact, never a fingerprint input).
 
+Evaluation boundary (A2, rule 236): the what-if and the sensitivity are
+CAPTURE → EVALUATE → RE-OBSERVE. This service captures (reads, validates,
+builds an ``EvaluationSnapshot``) and re-observes the files afterwards; the
+evaluation itself is ``minegen.analysis.evaluation`` and reads the snapshot
+alone. ``capture_evaluation`` hands the snapshot out for evaluations that are
+not a live request, through a read that cannot write.
+
 Snapshot consistency (directive §10; PR #48 review blocker): the scenario
 document is read through the ONE bound read (``ScenarioStore.get_bound``,
 stat → get → re-stat) and the artifact snapshot is taken with
@@ -42,19 +49,23 @@ from minegen.analysis.economics import (
     observe_economics,
     write_economics,
 )
+from minegen.analysis.evaluation import (
+    EvaluationProvenance,
+    EvaluationSnapshot,
+    ObservedFile,
+    evaluate_case,
+    evaluate_sensitivity,
+)
 from minegen.analysis.layout_comparison import (
     LayoutComparisonPayload,
     build_layout_comparison,
 )
 from minegen.analysis.models import MineAnalysisPayload
 from minegen.analysis.sensitivity import (
-    DEFAULT_PERTURBATIONS_PCT,
     SensitivityInputs,
     SensitivityPayload,
     WhatIfFactors,
     WhatIfOutcome,
-    build_sensitivity,
-    evaluate_what_if,
 )
 from minegen.analysis.timeseries import DEFAULT_BUCKET_DAYS, TimeseriesPayload, build_timeseries
 from minegen.assessment.builder import CatalogueShapeError
@@ -69,6 +80,8 @@ from minegen.core.artifacts import (
     STOPES_ARTIFACT,
     TIMELINE_ARTIFACT,
 )
+from minegen.core.models import Scenario
+from minegen.core.world_record import WORLD_RECORD_FILE
 from minegen.services.artifact_errors import (
     ArtifactMalformedError,
     ReadSnapshotChangedError,
@@ -176,9 +189,22 @@ class AnalysisService:
         self, scenario_id: str, artifacts: tuple[str, ...] = ANALYSIS_ARTIFACTS
     ) -> tuple[AnalysisInputs, Any, EconomicsObservation]:
         """The ONE bound read + artifact snapshot + economics observation every
-        analysis projection starts from (``analyze`` / ``timeseries`` /
-        ``sensitivity``)."""
+        analysis projection starts from (``timeseries`` / the capacity
+        comparison; ``analyze`` spells it out)."""
         scenario, scenario_revision = self.store.get_bound(scenario_id)
+        return self._inputs_at(scenario_id, scenario, scenario_revision, artifacts)
+
+    def _inputs_at(
+        self,
+        scenario_id: str,
+        scenario: Scenario,
+        scenario_revision: str,
+        artifacts: tuple[str, ...],
+    ) -> tuple[AnalysisInputs, ArtifactSnapshot, EconomicsObservation]:
+        """The artifact snapshot AT the revision the document was bound to,
+        the economics observation and the three typed sources. The bound read
+        is the caller's: ``get_bound`` for a live request, ``read_bound`` for
+        a capture that may not write."""
         snapshot = self._reader.snapshot(
             scenario_id, artifacts, expect_scenario_revision=scenario_revision
         )
@@ -212,11 +238,26 @@ class AnalysisService:
         what: str,
         artifacts: tuple[str, ...] = ANALYSIS_ARTIFACTS,
     ) -> None:
+        self._verify_fingerprint(
+            scenario_id,
+            self._fingerprint(snapshot, economics),
+            f"the {what} was computed",
+            artifacts,
+        )
+
+    def _verify_fingerprint(
+        self, scenario_id: str, fingerprint: Any, while_what: str, artifacts: tuple[str, ...]
+    ) -> None:
+        """Observe the same files again and compare EVERYTHING that was
+        observed — the scenario document, the world arrays and commit record,
+        every derived file of ``artifacts`` (present or not, with its
+        revision) and the assumption FILE — never the five revisions of a
+        response alone."""
         after = self._reader.snapshot(scenario_id, artifacts)
         after_economics = observe_economics(self.store, scenario_id)
-        if self._fingerprint(after, after_economics) != self._fingerprint(snapshot, economics):
+        if self._fingerprint(after, after_economics) != fingerprint:
             raise ReadSnapshotChangedError(
-                scenario_id, f"analysis sources changed while the {what} was computed"
+                scenario_id, f"analysis sources changed while {while_what}"
             )
 
     def timeseries(self, scenario_id: str, bucket_days: float | None = None) -> TimeseriesPayload:
@@ -236,20 +277,34 @@ class AnalysisService:
         self._verify_unmoved(scenario_id, snapshot, economics, "time series")
         return payload
 
-    def _sensitivity_inputs(
-        self, scenario_id: str
-    ) -> tuple[SensitivityInputs, Any, EconomicsObservation]:
-        """The analysis inputs plus the owning-centerline documents of the
-        in-memory reschedule, from ONE snapshot. A missing optional document
-        is ``None`` (the what-if answers NOT_AVAILABLE); a present unusable one
-        raises its typed read error."""
-        inputs, snapshot, economics = self._bound_inputs(scenario_id, SENSITIVITY_ARTIFACTS)
+    # -- evaluation: capture → evaluate → re-observe (A2, rule 236) ----------- #
+
+    def _evaluation_at(
+        self, scenario_id: str, scenario: Scenario, scenario_revision: str
+    ) -> tuple[EvaluationSnapshot, Any]:
+        """Everything a what-if reads, from ONE artifact snapshot at the bound
+        revision — the analysis sources plus the owning-centerline documents
+        of the in-memory reschedule (the Effective Ramp of the ACTIVE source
+        with its pair checks, the levels, the level accesses of a LAYOUT_V2
+        ramp, the shafts) — as an :class:`EvaluationSnapshot`, and the
+        fingerprint of what was observed. A missing optional document is
+        ``None`` (the evaluation answers NOT_AVAILABLE); a present unusable
+        one raises its typed read error.
+
+        Every object handed to the snapshot is parsed here, from the bytes
+        this call observed, and referenced by nothing else once this returns:
+        the snapshot adopts them (no second parse, no copy of the mine)."""
+        inputs, snapshot, economics = self._inputs_at(
+            scenario_id, scenario, scenario_revision, SENSITIVITY_ARTIFACTS
+        )
         ramp: dict[str, Any] | None = None
         levels: dict[str, Any] | None = None
         accesses: dict[str, Any] | None = None
         shafts: dict[str, Any] | None = None
+        active_source: str | None = None
         if inputs.world_generated:
             resolution = resolve_effective_ramp(snapshot, self._reader)
+            active_source = resolution.active_source
             ramp = resolution.payload
             levels_read = self._optional_read(snapshot, LEVELS_ARTIFACT)
             levels = None if levels_read is None else levels_read.raw
@@ -258,7 +313,27 @@ class AnalysisService:
                 accesses = None if accesses_read is None else accesses_read.raw
             shafts_read = self._optional_read(snapshot, SHAFTS_ARTIFACT)
             shafts = None if shafts_read is None else shafts_read.raw
-        return (
+        provenance = EvaluationProvenance(
+            # the id the captured DOCUMENT carries: the store keeps a scenario
+            # under its own id, and a snapshot refuses a record of another mine
+            scenario_id=scenario.id,
+            scenario_revision=scenario_revision,
+            arrays_revision=snapshot.arrays_revision,
+            world_record=ObservedFile(
+                WORLD_RECORD_FILE, snapshot.world_record.present, snapshot.world_record.revision
+            ),
+            files=tuple(
+                ObservedFile(name, obs.present, obs.revision)
+                for name, obs in sorted(snapshot.files.items())
+            ),
+            economics_file_revision=economics.file_revision,
+            economics_revision=economics.revision,
+            world_generated=inputs.world_generated,
+            active_ramp_source=active_source,
+        )
+        fingerprint = self._fingerprint(snapshot, economics)
+        assert provenance.fingerprint() == fingerprint  # ONE definition of "moved"
+        captured = EvaluationSnapshot.adopting(
             SensitivityInputs(
                 analysis=inputs,
                 ramp_payload=ramp,
@@ -266,9 +341,52 @@ class AnalysisService:
                 accesses_payload=accesses,
                 shafts_payload=shafts,
             ),
-            snapshot,
-            economics,
+            provenance,
         )
+        return captured, fingerprint
+
+    def capture_evaluation(
+        self, scenario_id: str, expected_scenario_revision: str | None = None
+    ) -> EvaluationSnapshot:
+        """The fixed inputs of a what-if for evaluations that are NOT a live
+        request (``analysis.evaluation.evaluate_case`` /
+        ``evaluate_sensitivity``): captured once, evaluated as often as
+        needed, unaffected by anything that happens to the mine afterwards.
+
+        NEVER WRITES. The scenario document is read through
+        ``ScenarioStore.read_bound``: a document of an earlier schema version
+        is refused with ``ScenarioUpgradeRequiredError`` BEFORE anything is
+        written — the migration-on-read of the live routes is not performed
+        here — and a demo is read in place.
+
+        ``expected_scenario_revision`` is the ``scenario.json`` revision the
+        caller means (``sources.scenarioRevision`` of a response it is looking
+        at): another revision on disk is ``ReadSnapshotChangedError`` and no
+        snapshot is returned.
+
+        In this order: the bound document read; ONE artifact snapshot at that
+        revision with the assumptions beside it; every source validated (a
+        missing optional source is absent in the snapshot, a present unusable
+        one raises its own typed error — never rewritten as a conflict); the
+        analysis's consistency checks; and, as the LAST thing before the
+        snapshot is handed out, every observed file observed again and
+        compared (``ReadSnapshotChangedError`` when one moved)."""
+        scenario, scenario_revision = self.store.read_bound(scenario_id)
+        if (
+            expected_scenario_revision is not None
+            and scenario_revision != expected_scenario_revision
+        ):
+            raise ReadSnapshotChangedError(
+                scenario_id,
+                f"scenario.json is at revision {scenario_revision}, "
+                f"not the expected {expected_scenario_revision}",
+            )
+        captured, fingerprint = self._evaluation_at(scenario_id, scenario, scenario_revision)
+        captured.verify()
+        self._verify_fingerprint(
+            scenario_id, fingerprint, "the evaluation inputs were captured", SENSITIVITY_ARTIFACTS
+        )
+        return captured
 
     def sensitivity(
         self, scenario_id: str, perturbations_pct: tuple[float, ...] | None = None
@@ -276,19 +394,26 @@ class AnalysisService:
         """Hardening PR-2 H3 §8.3: the finite what-if grid (nine declared
         parameters × the perturbations) over the current authoritative
         quantities and timing; schedule parameters rerun the timeline builder
-        in memory. Read-only — nothing persisted, nothing invalidated."""
-        inputs, snapshot, economics = self._sensitivity_inputs(scenario_id)
-        payload = build_sensitivity(
-            inputs, perturbations_pct if perturbations_pct else DEFAULT_PERTURBATIONS_PCT
+        in memory. Read-only — nothing persisted, nothing invalidated.
+
+        ONE capture for the base and every case; the files are observed again
+        after the grid is computed (409 ``READ_SNAPSHOT_CHANGED``)."""
+        scenario, scenario_revision = self.store.get_bound(scenario_id)
+        captured, fingerprint = self._evaluation_at(scenario_id, scenario, scenario_revision)
+        payload = evaluate_sensitivity(captured, perturbations_pct)
+        self._verify_fingerprint(
+            scenario_id, fingerprint, "the sensitivity was computed", SENSITIVITY_ARTIFACTS
         )
-        self._verify_unmoved(scenario_id, snapshot, economics, "sensitivity", SENSITIVITY_ARTIFACTS)
         return payload
 
     def what_if(self, scenario_id: str, factors: WhatIfFactors) -> WhatIfOutcome:
         """One explicit what-if override (same contract as ``sensitivity``)."""
-        inputs, snapshot, economics = self._sensitivity_inputs(scenario_id)
-        outcome = evaluate_what_if(inputs, factors)
-        self._verify_unmoved(scenario_id, snapshot, economics, "what-if", SENSITIVITY_ARTIFACTS)
+        scenario, scenario_revision = self.store.get_bound(scenario_id)
+        captured, fingerprint = self._evaluation_at(scenario_id, scenario, scenario_revision)
+        outcome = evaluate_case(captured, factors)
+        self._verify_fingerprint(
+            scenario_id, fingerprint, "the what-if was computed", SENSITIVITY_ARTIFACTS
+        )
         return outcome
 
     def capacity_baseline(self, scenario_id: str) -> CapacityBaselinePayload:

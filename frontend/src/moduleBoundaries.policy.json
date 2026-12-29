@@ -1,0 +1,266 @@
+{
+  "baselineCommit": "60c47e3835736e030fbe639f924a345bf87ddc23",
+  "owners": [
+    {
+      "owner": "types",
+      "role": "shared",
+      "include": ["types/**"],
+      "what": "API and scene types shared by every layer"
+    },
+    {
+      "owner": "utils",
+      "role": "shared",
+      "include": ["utils/**", "geometry/**"],
+      "what": "pure helpers: formatting, colours, coordinate and slice geometry"
+    },
+    {
+      "owner": "i18n",
+      "role": "shared",
+      "include": ["i18n/**"],
+      "what": "the Korean dictionary, the locale store and tr()"
+    },
+    {
+      "owner": "api",
+      "role": "client",
+      "include": ["api/**"],
+      "what": "the one HTTP client"
+    },
+    {
+      "owner": "stores",
+      "role": "state",
+      "include": ["stores/**"],
+      "what": "the application's zustand stores"
+    },
+    {
+      "owner": "timeline",
+      "role": "logic",
+      "include": ["timeline/**"],
+      "what": "evaluation of the backend's timeline contract"
+    },
+    {
+      "owner": "infrastructure",
+      "role": "logic",
+      "include": ["infrastructure/**"],
+      "what": "views over communication and sensor results"
+    },
+    {
+      "owner": "results",
+      "role": "logic",
+      "include": ["results/**"],
+      "what": "MineResult overlays"
+    },
+    {
+      "owner": "scenario",
+      "role": "logic",
+      "include": ["scenario/**"],
+      "what": "scenario drafts, demos and opening a mine"
+    },
+    {
+      "owner": "scene",
+      "role": "view",
+      "include": ["scene/**"],
+      "what": "the 3D scene"
+    },
+    {
+      "owner": "walkthrough",
+      "role": "view",
+      "include": ["walkthrough/**"],
+      "what": "the first-person walkthrough"
+    },
+    {
+      "owner": "components",
+      "role": "screen",
+      "include": ["components/**"],
+      "what": "panels, layout, the 4D controls and UI parts"
+    },
+    {
+      "owner": "app",
+      "role": "assembly",
+      "include": ["App.tsx", "Root.tsx", "main.tsx", "vite-env.d.ts"],
+      "what": "the entry and the application shell"
+    },
+    {
+      "owner": "experiments",
+      "role": "screen",
+      "include": ["experiments/**"],
+      "what": "reserved for 24A: experiment views and their own state"
+    }
+  ],
+  "allowed": {
+    "shared": {
+      "rule": "FE-01",
+      "roles": ["shared"]
+    },
+    "client": {
+      "rule": "FE-01",
+      "roles": ["shared", "client"]
+    },
+    "state": {
+      "rule": "FE-01",
+      "roles": ["shared", "client", "state", "logic"]
+    },
+    "logic": {
+      "rule": "FE-01",
+      "roles": ["shared", "client", "state", "logic"]
+    },
+    "view": {
+      "rule": "FE-01",
+      "roles": ["shared", "client", "state", "logic", "view"]
+    },
+    "screen": {
+      "rule": "FE-01",
+      "roles": ["shared", "client", "state", "logic", "view", "screen"]
+    }
+  },
+  "comparison": {
+    "modules": [
+      "components/panels/CapacityPanel.tsx",
+      "components/panels/capacityRun.ts",
+      "stores/capacityStore.ts"
+    ],
+    "reserved": ["experiments/**"],
+    "mountedBy": ["components/panels/AnalysisPanel.tsx"],
+    "mayNotBeImportedBy": [
+      "components/timeline/**",
+      "timeline/**",
+      "scene/**",
+      "walkthrough/**",
+      "results/**",
+      "components/panels/ExportPanel.tsx",
+      "components/panels/ExportContents.tsx",
+      "components/panels/exportContents.ts",
+      "components/panels/SchedulePanel.tsx",
+      "stores/scenarioStore.ts",
+      "stores/timelineStore.ts",
+      "stores/scenarioSession.ts"
+    ]
+  },
+  "forbiddenCalls": [
+    {
+      "kind": "method",
+      "of": "api",
+      "names": "^(put|delete|patch)[A-Z]\\w*$",
+      "why": "a comparison never writes through the API"
+    },
+    {
+      "kind": "method",
+      "of": "api",
+      "names": "^post[A-Z]\\w*$",
+      "except": ["postCapacity"],
+      "why": "the one POST of a comparison is the read-only capacity POST"
+    },
+    {
+      "kind": "store",
+      "of": "useScenarioStore",
+      "module": "stores/scenarioStore.ts",
+      "why": "a comparison never replaces the active scenario or the baseline scene"
+    },
+    {
+      "kind": "store",
+      "of": "useTimelineStore",
+      "module": "stores/timelineStore.ts",
+      "why": "a comparison never moves the baseline 4D"
+    },
+    {
+      "kind": "method",
+      "of": "*",
+      "names": "^setQueryData$",
+      "why": "a comparison is never written into a cache another view reads"
+    },
+    {
+      "kind": "global",
+      "names": ["localStorage", "sessionStorage", "indexedDB"],
+      "why": "a comparison is never persisted"
+    },
+    {
+      "kind": "global",
+      "names": ["fetch", "XMLHttpRequest", "WebSocket", "EventSource"],
+      "why": "a comparison reaches the server through the API client only"
+    }
+  ],
+  "entry": "main.tsx",
+  "deferredPackages": ["@react-three/rapier", "@dimforge/rapier3d-compat", "recharts"],
+  "exceptions": [
+    {
+      "rule": "FE-01",
+      "from": "stores/capacityStore.ts",
+      "to": "components/panels/capacityRun.ts",
+      "kind": "static",
+      "symbols": ["capacityRunReducer", "initialCapacityRun"],
+      "reason": "the comparison's one in-memory store runs the panel's own state machine (rule 234 g)",
+      "since": "60c47e3",
+      "resolveWhen": "capacityRun.ts moves beside its store"
+    },
+    {
+      "rule": "FE-01",
+      "from": "stores/viewerStore.ts",
+      "to": "components/layout/workflow.ts",
+      "kind": "static",
+      "symbols": ["analysisTabFor", "designTabFor", "modeForStage", "systemsTabFor"],
+      "reason": "the viewer store derives the tab and the mode of a workflow stage",
+      "since": "60c47e3",
+      "resolveWhen": "the stage → tab mapping moves below the stores"
+    },
+    {
+      "rule": "FE-01",
+      "from": "stores/viewerStore.ts",
+      "to": "walkthrough/cameraView.ts",
+      "kind": "static",
+      "symbols": ["DEFAULT_WALK_CAMERA_VIEW", "toggleCameraView"],
+      "reason": "the viewer store keeps the walk camera view",
+      "since": "60c47e3",
+      "resolveWhen": "the walk defaults and the temporal identity the viewer store keeps move to a module below the stores"
+    },
+    {
+      "rule": "FE-01",
+      "from": "stores/viewerStore.ts",
+      "to": "walkthrough/temporalPlan.ts",
+      "kind": "static",
+      "symbols": ["temporalSessionIdentity"],
+      "reason": "the viewer store keeps the identity of a temporal walk session",
+      "since": "60c47e3",
+      "resolveWhen": "the walk defaults and the temporal identity the viewer store keeps move to a module below the stores"
+    },
+    {
+      "rule": "FE-01",
+      "from": "stores/viewerStore.ts",
+      "to": "walkthrough/vehicle.ts",
+      "kind": "static",
+      "symbols": ["DEFAULT_VEHICLE_PRESET"],
+      "reason": "the viewer store keeps the chosen vehicle preset",
+      "since": "60c47e3",
+      "resolveWhen": "the walk defaults and the temporal identity the viewer store keeps move to a module below the stores"
+    },
+    {
+      "rule": "FE-01",
+      "from": "timeline/excavationReveal.ts",
+      "to": "walkthrough/temporalPlan.ts",
+      "kind": "static",
+      "symbols": ["rampOwningArtifact"],
+      "reason": "the 4D reveal and the temporal walk resolve the ramp's owning artifact with one function (rule 113)",
+      "since": "60c47e3",
+      "resolveWhen": "that resolution moves into timeline/"
+    },
+    {
+      "rule": "FE-01",
+      "from": "walkthrough/WalkRuntimeNotice.tsx",
+      "to": "components/ui/chunkFailure.ts",
+      "kind": "static",
+      "symbols": ["PART_FAILED_TEXT", "RELOAD_HINT_TEXT", "RETRY_FAILED_TEXT", "reloadPage"],
+      "reason": "the walk runtime's failure notice uses the shared chunk-failure wording",
+      "since": "60c47e3",
+      "resolveWhen": "chunkFailure.ts moves to a module below the views"
+    },
+    {
+      "rule": "FE-01",
+      "from": "walkthrough/lazyRuntime.ts",
+      "to": "components/ui/chunkFailure.ts",
+      "kind": "static",
+      "symbols": ["failureDetail"],
+      "reason": "the walk runtime loader reports a failed chunk like every other lazy part",
+      "since": "60c47e3",
+      "resolveWhen": "chunkFailure.ts moves to a module below the views"
+    }
+  ],
+  "cycles": []
+}
