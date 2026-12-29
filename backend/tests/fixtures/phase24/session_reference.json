@@ -1,0 +1,1673 @@
+{
+ "collectedAt": {
+  "commit": "6780472797bc98d2d686e08a4aedac643d58de65",
+  "dirty": false,
+  "route": "POST /api/v1/scenarios/{id}/analysis/what-if"
+ },
+ "rows": {
+  "cut_fill_v1": {
+   "cases": [
+    {
+     "expected": {
+      "endDay": 16411.061815931,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 0.8,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 0.8,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 378.4729893389812,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 16411.061815931,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 30272.270536259162,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 253044.3030338469
+     },
+     "request": {
+      "developmentRate": 0.8,
+      "miningRate": 0.8
+     }
+    },
+    {
+     "expected": {
+      "endDay": 14548.750714097981,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 0.8,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 378.4729893389812,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 14548.750714097981,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 42014.34666274943,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 271667.41405217675
+     },
+     "request": {
+      "developmentRate": 0.8
+     }
+    },
+    {
+     "expected": {
+      "endDay": 13307.209979542937,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 0.8,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.2,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 378.4729893389812,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 13307.209979542937,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 51399.089926392255,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 284082.82139772736
+     },
+     "request": {
+      "developmentRate": 0.8,
+      "miningRate": 1.2
+     }
+    },
+    {
+     "expected": {
+      "endDay": 16335.267218063202,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 0.8,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 305.17839147118497,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 16335.267218063202,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 31728.545067220264,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 253802.24901252473
+     },
+     "request": {
+      "miningRate": 0.8
+     }
+    },
+    {
+     "expected": {
+      "endDay": 14472.956116230185,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 305.17839147118497,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 14472.956116230185,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 43696.9519535482,
+      "reason": null,
+      "scheduleRebuilt": false,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 272425.36003085505
+     },
+     "request": {}
+    },
+    {
+     "expected": {
+      "endDay": 13231.415381675139,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.2,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 305.17839147118497,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 13231.415381675139,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 53271.03120157693,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 284840.7673764052
+     },
+     "request": {
+      "miningRate": 1.2
+     }
+    },
+    {
+     "expected": {
+      "endDay": 16284.737486151338,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.2,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 0.8,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 256.3153262259875,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 16284.737486151338,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 32752.088424874473,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 254307.5463316436
+     },
+     "request": {
+      "developmentRate": 1.2,
+      "miningRate": 0.8
+     }
+    },
+    {
+     "expected": {
+      "endDay": 14422.426384318322,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.2,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 256.3153262259875,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 14422.426384318322,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 44855.34273131901,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 272930.65734997345
+     },
+     "request": {
+      "developmentRate": 1.2
+     }
+    },
+    {
+     "expected": {
+      "endDay": 13180.885649763275,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.2,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.2,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 256.3153262259875,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 13180.885649763275,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 54553.30864157091,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 285346.06469552405
+     },
+     "request": {
+      "developmentRate": 1.2,
+      "miningRate": 1.2
+     }
+    }
+   ],
+   "economicControl": {
+    "expected": {
+     "endDay": 14472.956116230185,
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.2,
+      "developmentRate": 1.0,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 1.0,
+      "processingCost": 1.0
+     },
+     "firstProductionDay": 305.17839147118497,
+     "firstProductionDeltaDays": null,
+     "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+     "mineDurationDays": 14472.956116230185,
+     "mineDurationDeltaDays": null,
+     "npvDelta": null,
+     "planningIrr": {
+      "annualRate": null,
+      "bracket": [
+       -0.99,
+       10.0
+      ],
+      "convention": "MID_BUCKET_MIDPOINT",
+      "name": "Planning IRR",
+      "reason": "MULTIPLE_SIGN_CHANGES",
+      "status": "NOT_DEFINED"
+     },
+     "planningNpv": 39379.766585117,
+     "reason": null,
+     "scheduleRebuilt": false,
+     "status": "AVAILABLE",
+     "undiscountedNetCashflow": 267842.42470848095
+    },
+    "request": {
+     "developmentCost": 1.2
+    }
+   }
+  },
+  "cut_fill_v2": {
+   "cases": [
+    {
+     "expected": {
+      "endDay": 13765.061815930987,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 0.8,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 0.8,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 378.4729893389812,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 13765.061815930987,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 49849.246272370285,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 279504.3030338469
+     },
+     "request": {
+      "developmentRate": 0.8,
+      "miningRate": 0.8
+     }
+    },
+    {
+     "expected": {
+      "endDay": 11902.750714098007,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 0.8,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 378.4729893389812,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 11902.750714098007,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 66259.54023761881,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 298127.41405217675
+     },
+     "request": {
+      "developmentRate": 0.8
+     }
+    },
+    {
+     "expected": {
+      "endDay": 10661.20997954292,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 0.8,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.2,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 378.4729893389812,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 10661.20997954292,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 79644.14403876978,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 310542.82139772736
+     },
+     "request": {
+      "developmentRate": 0.8,
+      "miningRate": 1.2
+     }
+    },
+    {
+     "expected": {
+      "endDay": 13689.267218063189,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 0.8,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 305.17839147118497,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 13689.267218063189,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 51704.77759908512,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 280262.2490125247
+     },
+     "request": {
+      "miningRate": 0.8
+     }
+    },
+    {
+     "expected": {
+      "endDay": 11826.956116230213,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 305.17839147118497,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 11826.956116230213,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 68433.88815594846,
+      "reason": null,
+      "scheduleRebuilt": false,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 298885.3600308546
+     },
+     "request": {}
+    },
+    {
+     "expected": {
+      "endDay": 10585.415381675124,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.2,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 305.17839147118497,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 10585.415381675124,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 82091.88535543368,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 311300.76737640565
+     },
+     "request": {
+      "miningRate": 1.2
+     }
+    },
+    {
+     "expected": {
+      "endDay": 13638.737486151324,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.2,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 0.8,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 256.3153262259875,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 13638.737486151324,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 52944.13377764253,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 280767.5463316436
+     },
+     "request": {
+      "developmentRate": 1.2,
+      "miningRate": 0.8
+     }
+    },
+    {
+     "expected": {
+      "endDay": 11776.426384318349,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.2,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 256.3153262259875,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 11776.426384318349,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 69895.66913079172,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 299390.65734997345
+     },
+     "request": {
+      "developmentRate": 1.2
+     }
+    },
+    {
+     "expected": {
+      "endDay": 10534.885649763259,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.2,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.2,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 256.3153262259875,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 10534.885649763259,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 83727.44882648218,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 311806.06469552405
+     },
+     "request": {
+      "developmentRate": 1.2,
+      "miningRate": 1.2
+     }
+    }
+   ],
+   "economicControl": {
+    "expected": {
+     "endDay": 11826.956116230213,
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.2,
+      "developmentRate": 1.0,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 1.0,
+      "processingCost": 1.0
+     },
+     "firstProductionDay": 305.17839147118497,
+     "firstProductionDeltaDays": null,
+     "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+     "mineDurationDays": 11826.956116230213,
+     "mineDurationDeltaDays": null,
+     "npvDelta": null,
+     "planningIrr": {
+      "annualRate": null,
+      "bracket": [
+       -0.99,
+       10.0
+      ],
+      "convention": "MID_BUCKET_MIDPOINT",
+      "name": "Planning IRR",
+      "reason": "MULTIPLE_SIGN_CHANGES",
+      "status": "NOT_DEFINED"
+     },
+     "planningNpv": 64116.702787517264,
+     "reason": null,
+     "scheduleRebuilt": false,
+     "status": "AVAILABLE",
+     "undiscountedNetCashflow": 294302.4247084805
+    },
+    "request": {
+     "developmentCost": 1.2
+    }
+   }
+  },
+  "longhole": {
+   "cases": [
+    {
+     "expected": {
+      "endDay": 603.8428627564747,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 0.8,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 0.8,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 368.9729893389812,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 603.8428627564747,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 677409.5030183475,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 775839.6196433641
+     },
+     "request": {
+      "developmentRate": 0.8,
+      "miningRate": 0.8
+     }
+    },
+    {
+     "expected": {
+      "endDay": 592.6689961454775,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 0.8,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 368.9729893389812,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 592.6689961454775,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 680039.5556203724,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 775951.3583094741
+     },
+     "request": {
+      "developmentRate": 0.8
+     }
+    },
+    {
+     "expected": {
+      "endDay": 585.2197517381462,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 0.8,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.2,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 368.9729893389812,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 585.2197517381462,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 681718.2074470441,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 776025.8507535474
+     },
+     "request": {
+      "developmentRate": 0.8,
+      "miningRate": 1.2
+     }
+    },
+    {
+     "expected": {
+      "endDay": 500.47919679709,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 0.8,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 296.17839147118497,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 500.47919679709,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 694062.5077247068,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 776873.2563029579
+     },
+     "request": {
+      "miningRate": 0.8
+     }
+    },
+    {
+     "expected": {
+      "endDay": 489.305330186093,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 296.17839147118497,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 489.305330186093,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 697172.9880322252,
+      "reason": null,
+      "scheduleRebuilt": false,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 776984.9949690679
+     },
+     "request": {}
+    },
+    {
+     "expected": {
+      "endDay": 481.85608577876155,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.2,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 296.17839147118497,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 481.85608577876155,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 698576.0354465016,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 777059.4874131412
+     },
+     "request": {
+      "miningRate": 1.2
+     }
+    },
+    {
+     "expected": {
+      "endDay": 431.5700861575003,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.2,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 0.8,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 247.64865955932083,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 431.5700861575003,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 705473.271792462,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 777562.3474093538
+     },
+     "request": {
+      "developmentRate": 1.2,
+      "miningRate": 0.8
+     }
+    },
+    {
+     "expected": {
+      "endDay": 420.3962195465033,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.2,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 247.64865955932083,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 420.3962195465033,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 708751.2463185199,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 777674.0860754638
+     },
+     "request": {
+      "developmentRate": 1.2
+     }
+    },
+    {
+     "expected": {
+      "endDay": 412.94697513917185,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.2,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.2,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 247.64865955932083,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 412.94697513917185,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 709643.7669034956,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 777748.5785195371
+     },
+     "request": {
+      "developmentRate": 1.2,
+      "miningRate": 1.2
+     }
+    }
+   ],
+   "economicControl": {
+    "expected": {
+     "endDay": 489.305330186093,
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.2,
+      "developmentRate": 1.0,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 1.0,
+      "processingCost": 1.0
+     },
+     "firstProductionDay": 296.17839147118497,
+     "firstProductionDeltaDays": null,
+     "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+     "mineDurationDays": 489.305330186093,
+     "mineDurationDeltaDays": null,
+     "npvDelta": null,
+     "planningIrr": {
+      "annualRate": null,
+      "bracket": [
+       -0.99,
+       10.0
+      ],
+      "convention": "MID_BUCKET_MIDPOINT",
+      "name": "Planning IRR",
+      "reason": "MULTIPLE_SIGN_CHANGES",
+      "status": "NOT_DEFINED"
+     },
+     "planningNpv": 692998.2012351593,
+     "reason": null,
+     "scheduleRebuilt": false,
+     "status": "AVAILABLE",
+     "undiscountedNetCashflow": 772556.9254248957
+    },
+    "request": {
+     "developmentCost": 1.2
+    }
+   }
+  },
+  "room_pillar": {
+   "cases": [
+    {
+     "expected": {
+      "endDay": 3060.3213990197246,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 0.8,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 0.8,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 422.8413990197386,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 3060.3213990197246,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": -42273.28718028604,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": -52740.87727509625
+     },
+     "request": {
+      "developmentRate": 0.8,
+      "miningRate": 0.8
+     }
+    },
+    {
+     "expected": {
+      "endDay": 2829.8253990197527,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 0.8,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 422.8413990197386,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 2829.8253990197527,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": -41375.99183907867,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": -50435.917275096755
+     },
+     "request": {
+      "developmentRate": 0.8
+     }
+    },
+    {
+     "expected": {
+      "endDay": 2676.161399019727,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 0.8,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.2,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 422.8413990197386,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 2676.161399019727,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": -40483.54473308432,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": -48899.27727509616
+     },
+     "request": {
+      "developmentRate": 0.8,
+      "miningRate": 1.2
+     }
+    },
+    {
+     "expected": {
+      "endDay": 2976.753119215778,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 0.8,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 339.2731192157909,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 2976.753119215778,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": -42485.194628851044,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": -51905.19447705662
+     },
+     "request": {
+      "miningRate": 0.8
+     }
+    },
+    {
+     "expected": {
+      "endDay": 2746.2571192158043,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 339.2731192157909,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 2746.2571192158043,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": -41022.691178586225,
+      "reason": null,
+      "scheduleRebuilt": false,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": -49600.23447705712
+     },
+     "request": {}
+    },
+    {
+     "expected": {
+      "endDay": 2592.5931192157796,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.2,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 339.2731192157909,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 2592.5931192157796,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": -40319.19506546332,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": -48063.59447705699
+     },
+     "request": {
+      "miningRate": 1.2
+     }
+    },
+    {
+     "expected": {
+      "endDay": 2921.0409326798135,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.2,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 0.8,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 283.5609326798258,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 2921.0409326798135,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": -42254.56379469882,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": -51348.07261169702
+     },
+     "request": {
+      "developmentRate": 1.2,
+      "miningRate": 0.8
+     }
+    },
+    {
+     "expected": {
+      "endDay": 2690.5449326798384,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.2,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 283.5609326798258,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 2690.5449326798384,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": -41100.048198211356,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": -49043.11261169752
+     },
+     "request": {
+      "developmentRate": 1.2
+     }
+    },
+    {
+     "expected": {
+      "endDay": 2536.8809326798155,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.2,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.2,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 283.5609326798258,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 2536.8809326798155,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": -40164.75640703434,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": -47506.47261169739
+     },
+     "request": {
+      "developmentRate": 1.2,
+      "miningRate": 1.2
+     }
+    }
+   ],
+   "economicControl": {
+    "expected": {
+     "endDay": 2746.2571192158043,
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.2,
+      "developmentRate": 1.0,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 1.0,
+      "processingCost": 1.0
+     },
+     "firstProductionDay": 339.2731192157909,
+     "firstProductionDeltaDays": null,
+     "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+     "mineDurationDays": 2746.2571192158043,
+     "mineDurationDeltaDays": null,
+     "npvDelta": null,
+     "planningIrr": {
+      "annualRate": null,
+      "bracket": [
+       -0.99,
+       10.0
+      ],
+      "convention": "MID_BUCKET_MIDPOINT",
+      "name": "Planning IRR",
+      "reason": "MULTIPLE_SIGN_CHANGES",
+      "status": "NOT_DEFINED"
+     },
+     "planningNpv": -45104.76445993828,
+     "reason": null,
+     "scheduleRebuilt": false,
+     "status": "AVAILABLE",
+     "undiscountedNetCashflow": -53927.76713403687
+    },
+    "request": {
+     "developmentCost": 1.2
+    }
+   }
+  }
+ }
+}

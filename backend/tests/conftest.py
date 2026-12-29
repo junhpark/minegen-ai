@@ -89,6 +89,16 @@ MODULE_MARKERS: dict[str, tuple[str, ...]] = {
     # same real mines — Longhole, Cut & Fill V1 / V2, Room & Pillar, and the
     # LEGACY and LAYOUT_V2 chains with a shaft
     "test_evaluation_snapshot": ("e2e",),
+    # Phase 24 (rule 237): experiments on the same real mines, through the
+    # API — kept inputs, runs, restarts (the definitions, the order of a run
+    # and the store are unit tests in the FAST tier)
+    "test_experiments_api": ("e2e",),
+    "test_experiment_runs_api": ("e2e",),
+    # PR #69 review 69-02 / 69-03 / 69-04 and the run budget, on the same
+    # real mines: records that do not belong together are never evaluated
+    "test_experiment_records_api": ("e2e",),
+    # … and through REAL server processes that are killed and started again
+    "test_experiment_process": ("e2e",),
     # E2: the capacity comparison script run for real through its command line
     # on the small mine (four rows × thirteen cases, a reference-held rerun
     # and a failing row: about a minute)

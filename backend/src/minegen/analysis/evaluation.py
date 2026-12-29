@@ -68,12 +68,14 @@ import json
 import threading
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, Final
 
 from minegen.analysis.economics import canonical_json, config_revision
 from minegen.analysis.models import AnalysisSources
 from minegen.analysis.sensitivity import (
     DEFAULT_PERTURBATIONS_PCT,
+    EvaluationBudget,
+    EvaluationBudgetExceededError,
     SensitivityInputs,
     SensitivityPayload,
     VerifiedBase,
@@ -99,6 +101,9 @@ from minegen.core.artifacts import (
 #: three request / result types are re-exported so that a caller of the entry
 #: needs no other module of the analysis.
 __all__ = [
+    "EVALUATION_CONTRACT",
+    "EvaluationBudget",
+    "EvaluationBudgetExceededError",
     "EvaluationProvenance",
     "EvaluationProvenanceMismatchError",
     "EvaluationSnapshot",
@@ -109,6 +114,15 @@ __all__ = [
     "evaluate_case",
     "evaluate_sensitivity",
 ]
+
+#: The version of WHAT AN EVALUATION MEANS — which quantities an outcome
+#: carries, their units, how a status is decided and what a factor multiplies.
+#: A stored result names the contract it was computed under (Phase 24, rule
+#: 237), so a number computed under one meaning is never read as a number of
+#: another. It moves ONLY with such a change: a refactoring, a faster
+#: evaluation or a new field elsewhere leaves it alone, and the commit of the
+#: code is recorded separately by whoever stores a result.
+EVALUATION_CONTRACT: Final = "evaluation-v1"
 
 
 @dataclass(frozen=True)
@@ -494,18 +508,30 @@ class EvaluationSnapshot:
         return self._verified
 
 
-def evaluate_case(snapshot: EvaluationSnapshot, factors: WhatIfFactors) -> WhatIfOutcome:
+def evaluate_case(
+    snapshot: EvaluationSnapshot,
+    factors: WhatIfFactors,
+    *,
+    budget: EvaluationBudget | None = None,
+) -> WhatIfOutcome:
     """ONE case on the captured inputs: the base (every factor 1) or an
     override. Exactly what ``POST …/analysis/what-if`` answers for the same
     mine and factors (deltas ``null``): AVAILABLE, NOT_AVAILABLE for a source
     that is not there, FAILED when the in-memory reschedule fails — each with
     its reason and ``schedule_rebuilt``. Out-of-range factors raise the
-    ``pydantic.ValidationError`` the request body would."""
+    ``pydantic.ValidationError`` the request body would.
+
+    ``budget`` (Phase 24): the most cashflow buckets this case may build its
+    ledger with. A case that needs more raises
+    :class:`EvaluationBudgetExceededError` before the ledger is allocated;
+    one that is within it answers exactly what it answers without a budget.
+    Absent — every caller before Phase 24, and both live routes — nothing is
+    limited."""
     # the fields the caller set, validated again into an object of our own:
     # a value assigned after construction is checked here, and the outcome
     # records the same set of explicit fields the caller's object had
     own = WhatIfFactors.model_validate(factors.model_dump(exclude_unset=True))
-    return evaluate_what_if(snapshot._inputs, own, snapshot._base())
+    return evaluate_what_if(snapshot._inputs, own, snapshot._base(), budget)
 
 
 def evaluate_sensitivity(

@@ -2693,3 +2693,226 @@ no file) and is the one `publicEvaluation` entry an experiment may import
 (BE-05) — `test_module_boundaries.py::test_a2_12_*` plants each forbidden
 access into a copy of the real module and passes a virtual experiment that
 uses the entry, with no exception added.
+
+## Experiments — one capture, kept; runs on what was kept (Phase 24 PR 1, rule 237)
+
+A2 made a mine evaluable from memory. Phase 24 PR 1 (24A + 24B) gives that an
+owner that outlives the process: an **experiment** is an ordered list of
+what-if cases on ONE captured input set, kept on disk, run asynchronously,
+cancelled, run again, and opened another day — while the mine it came from is
+changed, regenerated or deleted. Nothing here writes that mine.
+
+```mermaid
+flowchart TD
+    R["POST /scenarios/{id}/experiments"] --> N["experiments.definitions.normalize — no mine involved"]
+    N --> C["AnalysisService.capture_evaluation_record(expected revision) — a read that cannot write"]
+    C --> K["ExperimentStore: blobs by SHA-256 · snapshot record · experiment record LAST"]
+    S["POST /experiments/{id}/runs"] --> G["run.json + progress.json registered on disk → 202"]
+    G --> W["ONE worker thread: RunExecution"]
+    W --> T["ExperimentService.restore: kept bytes → restore_evaluation → content id + provenance checked"]
+    T --> E["analysis.evaluation.evaluate_case, case after case"]
+    E --> P["cases/NNNN-caseId.json published once → progress → … → final.json LAST"]
+    V["GET /experiments · /experiments/{id} · …/runs/{runId}"] --> D["reads the experiment store; stats the mine for source.relation"]
+    X["POST …/runs/{runId}/cancel"] --> L["one lock with the final record"]
+    L --> W
+```
+
+| owner | what it owns | what it may not do |
+| --- | --- | --- |
+| `minegen.experiments` (`definitions`, `records`, `runner`, `ports`, `views`, `errors`) | what a request means (cases, their order, their identity, the one baseline), what a run does and in which order, every record and every view | open a file, know a directory, reach a store or a service, send a request, calculate anything of a mine — of the engines it imports `analysis/evaluation.__all__` and nothing else (BE-05) |
+| `services/experiment_service.py` | capture through the analysis service, keep, restore and verify, hand a run its snapshot, the worker, the request keys, recovery when the store is taken | write a scenario, switch a storage path, copy a formula |
+| `services/experiment_store.py` | the ONE writer and reader of `<data>/experiments/`: atomic publication through `core/publication.py`, identifiers checked before a path exists, no symbolic link on the way, results and final records once | touch a scenario root, a demo, a path a record names, or an existing result |
+| `api/experiments.py` | six routes, the `Idempotency-Key` header, the error mapping | anything else |
+
+```
+<data>/experiments/
+    .owner.lock                        held by the server process that owns the store
+    blobs/<aa>/<sha256>                kept input bytes, by content — shared, immutable
+    snapshots/<snapshotId>.json        ONE capture: where each file came from, what is kept
+    keys/<sha256>.json                 a request key and the request it was first used for
+    experiments/<experimentId>/
+        experiment.json                the definition on one snapshot
+        runs/<runId>/
+            run.json                   the run as registered
+            progress.json              where it is, while it has not ended (replaced)
+            cases/<nnnn>-<caseId>.json one case result, published once
+            final.json                 how it ended — published LAST
+```
+
+**The archive is the capture's observation; the restore is the capture's own
+pure half.** `AnalysisService._capture` was already "observe, then build": the
+artifact reader's `read()`, `require_world` and `resolve_effective_ramp` are
+pure functions of an `ArtifactSnapshot`. `capture_evaluation_record` returns
+the snapshot together with that observation (`EvaluationObservation`: the raw
+`scenario.json` bytes, the world record, each file of the read set present or
+absent with its revision and bytes; and the validated assumptions in their
+canonical form — what `write_economics` writes, so their SHA-256 is the
+assumption content revision).
+`restore_evaluation(observation)` rebuilds the `ArtifactSnapshot` from those
+bytes and runs the SAME validation — no second parser, no serialized object,
+no path into the original. The store keeps each file under its SHA-256; a
+restore is accepted when every file still hashes to its name, the restored
+snapshot has the recorded `content_id()` and its provenance equals the
+recorded one. Anything else is `EXPERIMENT_INPUTS_DAMAGED`; the mine as it is
+today is never read in its place. What is kept is the read set of the live
+what-if, file for file (13 entries): `scenario.json`, the world commit record
+`world.json`, `network.json`, `stopes.json`, `timeline.json`, the Effective
+Ramp resolution files of both sources (`decline_smoothed.json`,
+`layout_v2.json`, `layout_v2_selected.json`, `level_accesses.json`,
+`ramp_source.json`), `levels.json`, `shafts.json` and `economics.json` — as
+they were, and recorded as absent when they were absent. No GLB and no array:
+an evaluation reads neither.
+
+**Content and provenance are two records.** `contentId` says WHAT was
+evaluated (two captures of an unchanged mine share it and share every kept
+byte); the snapshot record says WHERE each file came from (scenario id, every
+observed file with its presence and revision, the assumption file and content
+revisions, the active ramp source, seed, schema version, mining method, fill
+cycle mode, capture time). Both are kept; neither replaces the other.
+
+**How a run ends is decided from what it published** (`runner.build_final`,
+pure): interrupted (the process ended, the server stopped, a record could not
+be published, the inputs could not be restored) → FAILED with that reason and
+whatever was published; a requested cancellation that left a case unrun →
+CANCELLED; otherwise every case AVAILABLE → SUCCEEDED, some → PARTIAL, none →
+FAILED / NO_VALID_RESULT. `available + notAvailable + evaluationFailed +
+executionErrors + notRun = total` in every final record. The outcome of a
+case is the `WhatIfOutcome` of the single evaluation, stored whole; the
+difference against the experiment's baseline is a separate
+`difference` (`CASE_MINUS_BASELINE`, null with a reason when a side has no
+number).
+
+**One order for "cancelled" and "finished".** `RunExecution._lock` is taken
+for every change of state, every progress record and the final record: a
+cancellation that arrives first leaves the remaining cases unrun, one that
+arrives after the final record returns that record unchanged. A reader gets
+the progress OR the final record in one look (`state()`), so a run that has
+just ended is never shown as waiting.
+
+**A run always ends, and ends as what a restart will find.** "Ended" means
+`final.json` is published. When it cannot be, the run is FAILED /
+STORAGE_FAILED for the running process as well — with every published case —
+and that record is offered again (`settle`: after a run, before the next
+change, at shut-down; a record that is on disk by then is adopted). If the
+process ends first, the next owner ends the run FAILED / PROCESS_INTERRUPTED:
+failed both times, never a success that a restart takes back. An error of the
+runner itself is FAILED / INTERNAL_ERROR with the published cases.
+
+**One process, one worker, no resumption.** `ExperimentStore.acquire_ownership`
+takes an advisory lock on `.owner.lock` (released by the operating system
+when the process ends, however it ends). The owner ends every run without a
+final record as FAILED / PROCESS_INTERRUPTED, keeping its published cases —
+when the application starts and a store exists, or before the first request
+that changes something. A process that does not own the store asks again at
+each such request and takes over once the owner is gone. A store that cannot
+be taken at all is an error of that one request (and is logged at start-up):
+the application serves everything else and the next request tries again. A
+request that only reads never takes the store and never writes. Runs execute
+one after another on one thread of the server
+process; the scenario's job slot (`JobService`) is not used and no lock of
+the scenario is held while a case is evaluated.
+
+**Which records belong together is decided in one place** (PR #69 review
+69-02 / 69-03 / 69-04). The store reads a record back checked — format,
+schema, the identifier of its path. That says a record IS a record, not that
+it is the record another record MEANS: an experiment whose `snapshotId` was
+set to the sound capture of another mine read SAME / OK and a retry ran the
+other mine under it; a definition changed under an unchanged `caseId` was
+shown beside the numbers of the old one and then run. So a reference is never
+an identifier alone:
+
+| reference | held by | found when it does not hold |
+| --- | --- | --- |
+| experiment → capture | `snapshotDigest` (SHA-256 of the canonical capture record), and `scenarioId`, `contentId`, the currency and the kept size against that record | another mine's capture, this mine's at another revision, a second capture of equal content, an edited capture record |
+| experiment → its definition | `definitionDigest`, and `definitions.verify` on what is stored: every `caseId` recomputed from the nine numbers, positions, duplicates, the one baseline, the product of the axes (its size before its values) | a factor changed under an unchanged identifier, cases swapped, removed or doubled, a moved baseline |
+| run → what it computed | a COPY of the definition with its digest; `scenarioId`, `snapshotId` + digest, `contentId` | a run of another definition, capture or content than the experiment holds now |
+| result → its case | the run's own case: position, factors, baseline flag, and `outcome.factors` | a result of other factors, at another position, or an outcome computed with other factors — also when the final record was made to agree with it |
+| record → this build | `contracts.evaluationContract` ∈ `SUPPORTED_EVALUATION_CONTRACTS`, `storeFormat` | a contract this build does not evaluate (the engine commit is not one) |
+
+`experiments/integrity.py` is pure — records in, a list of what is wrong out
+— and `ExperimentService._bound` is the one path every request about an
+experiment takes to it. What follows from a broken reference is the same
+everywhere: the record is shown as it is stored with `integrity: DAMAGED`,
+NOTHING is derived from a capture that is not established as the
+experiment's own (no comparison with a mine, no check of kept bytes), a run
+or a retry is refused before a run record, a place in the queue or an
+evaluation exists, and a run that is stored is read from its OWN records —
+`run_view` takes no experiment at all, so the factors beside a number are the
+factors it was computed with. A contract that is not evaluated makes an
+experiment read-only; another engine commit under the same contract does not.
+Recovery of a dead run needs the run's records only. Nothing is repaired.
+
+**A run computes within a budget** (PR #69 review; Park's decision: keep the
+factor range, bound the work). The one quantity of an evaluation that grows
+without bound with a factor is the number of cashflow buckets — a
+schedule-rate factor far below 1 stretches the mine's life, and the ledger,
+the discounting and the IRR search are each linear in the buckets that life
+is cut into. That number is known before the ledger is allocated, so the
+limit is decided THERE (`EvaluationBudget.charge` in `evaluate_what_if`, just
+before `economics_ledger`): no clock, no thread left computing, the same
+answer on every machine. A run is registered with `{perCase, perRun}`
+(`MINEGEN_EXPERIMENTS_CASE_BUDGET` 20,000, `…_RUN_BUDGET` 500,000) and each
+case gets `min(perCase, what is left of perRun)`; a case that needs more is
+an ERROR with `EVALUATION_BUDGET_EXCEEDED`, what it needed and what it was
+allowed, and the run goes on. Measured on the four reference mines (cashflow
+buckets a case): Longhole 37 at the baseline, 46 over the 3 × 3 grid, 356
+with both schedule rates at 0.1; Cut & Fill V1 1,095 / 1,143 / 2,821; V2
+475 / 523 / 2,202; Room & Pillar 1,378 / 1,459 / 4,314 — and about 0.13 ms a
+bucket (184 → 0.10 s, 1,525 → 0.23 s, 14,934 → 2.0 s). 20,000 is 4.6 × the
+largest of these and about three seconds of one core; `miningRate` 1e-5 on
+the Longhole mine needs 149,020 and is refused in 0.09 s. The evaluation
+without a budget — both live routes — is unchanged, and so is
+`EVALUATION_CONTRACT`.
+
+**One service per process, also for its first requests** (69-01).
+`api/deps.get_experiment_service` builds the service under a lock and looks
+again inside it; `lru_cache` ran its function for every caller that found the
+cache empty, and the instance that was not kept could take the store. The
+lifespan stops THE instance of the process (`close_experiment_service`).
+
+**What the original mine notices.** One capture when an experiment is created
+(the same lock-held read an analysis request makes) and a `stat` of its files
+when an experiment is opened (`observe_evaluation_sources` → `source.relation`
+SAME / CHANGED / DELETED / UNKNOWN, over every observed file, with the files
+that differ). Its files are compared before and after every acceptance test —
+path list, size, `mtime_ns`, content hash.
+
+**Limits that are stated, not hidden.**
+- A run shares the interpreter with the requests of the same process: a
+  CPU-bound request is slower while a case is being evaluated (measured in
+  `docs/hardening-plan.md` §25.5). More than one worker, or a worker process,
+  is not in this PR.
+- Single ownership is an advisory `fcntl` lock: it holds between processes
+  on one host and file system, not across hosts sharing a network volume.
+- Nothing is deleted from the store. A publication that was interrupted can
+  leave a `.tmp-*` directory or a blob no record refers to; no reader matches
+  either, and there is no collector yet. `progress.json` stays beside
+  `final.json` and is not read once the final record exists.
+- `inputs.state` on a GET checks presence and size; the SHA-256 is checked
+  when a run restores (a same-size change is found then, and the run ends
+  FAILED / INPUTS_DAMAGED without an evaluation).
+- The static write-authority table names WHO may reach a write, not WHERE
+  the write lands, and does not follow a store reached as the attribute of a
+  declared parameter (`service.store.…`). Both are pinned as limits
+  (`test_a05_what_the_static_check_says_about_where_a_writer_writes`) and
+  held by the running write watch and the before / after comparison of the
+  mine's files instead.
+- The engine commit is the deployment's word (`MINEGEN_ENGINE_SHA`) or the
+  commit of a checkout that tracks the package and in which it is unmodified;
+  otherwise it is recorded as unknown. In a development checkout it is read
+  when the experiment service is first built, not when the process started.
+- The record checks (`experiments/integrity.py`) find records that do not
+  belong together. They are not a signature: whoever rewrites the experiment
+  record, its digests and its identifiers consistently has made another
+  experiment — it then runs as itself, and the runs that were registered
+  before are told apart from it and are not retried.
+- The record format changed inside PR #69 (the digests, the run's copy of
+  the definition, the budget, the work units) and is still
+  `experiment-store-v1`: no build with the earlier shape was ever merged. A
+  store written by an earlier commit of the PR does not validate and answers
+  409 `EXPERIMENT_RECORD_DAMAGED`.
+- The budget bounds the cashflow ledger of a case — the part of an
+  evaluation that grows without bound with a schedule-rate factor. The
+  in-memory reschedule before it is bounded by the mine (its task count), not
+  by a factor, and is not counted. The live what-if has no budget: a
+  schedule-rate factor far below 1 is as long there as it always was.

@@ -115,19 +115,44 @@ ALLOWED: dict[str, tuple[str, frozenset[str]]] = {
     "exchange": ("BE-04", frozenset({"core", "domain", "exchange", "adapter", "result"})),
     "adapter": ("BE-04", frozenset({"core", "exchange", "adapter", "result"})),
     "result": ("BE-04", frozenset({"core", "exchange", "adapter", "result"})),
+    # Phase 24: the service layer captures, keeps and restores the inputs of
+    # an experiment and hands them to ``experiments`` (which defines what a
+    # run is); the routers and the composition root wire it. The engines
+    # below never import an experiment (BE-02)
     "service": (
         "BE-03",
-        frozenset({"core", "domain", "exchange", "adapter", "result", "service"}),
+        frozenset({"core", "domain", "exchange", "adapter", "result", "service", "experiment"}),
     ),
     "api": (
         "BE-03",
         frozenset(
-            {"core", "domain", "exchange", "adapter", "result", "service", "api", "composition"}
+            {
+                "core",
+                "domain",
+                "exchange",
+                "adapter",
+                "result",
+                "service",
+                "api",
+                "composition",
+                "experiment",
+            }
         ),
     ),
     "composition": (
         "BE-03",
-        frozenset({"core", "domain", "exchange", "adapter", "result", "service", "composition"}),
+        frozenset(
+            {
+                "core",
+                "domain",
+                "exchange",
+                "adapter",
+                "result",
+                "service",
+                "composition",
+                "experiment",
+            }
+        ),
     ),
     "tool": (
         "BE-03",

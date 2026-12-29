@@ -128,8 +128,24 @@ READ_AUTHORITY = "artifact_reader.py"
 #: read through ``ArtifactReader`` like everywhere else. Named one function
 #: at a time, so any other read added to the scenario store still fails this
 #: proof.
+#:
+#: Phase 24 (rule 237): ``services/experiment_store.py`` is the ONE reader of
+#: the experiment store under ``data/experiments/`` — its own root BESIDE the
+#: scenarios, never inside one: no registry entry, no fingerprint role, no
+#: cascade, never deleted or written by a mine operation. It reads NO file of
+#: a scenario; the inputs of an experiment reach it as bytes that the capture
+#: observed through ``ArtifactReader`` and ``ScenarioStore.read_bound``. Two
+#: functions, named one at a time: ``_bytes`` is the single raw read of that
+#: module (every record, every kept input, every case result — and it refuses
+#: a symbolic link), and ``_open_owner_lock`` opens the empty ``.owner.lock``
+#: the single-owner ``flock`` is taken on (never read; the detector cannot
+#: tell that ``os.open`` from a read). Its reads are READ ≠ TRUST (format,
+#: schema, identity, size and SHA-256 → EXPERIMENT_RECORD_DAMAGED /
+#: EXPERIMENT_INPUTS_DAMAGED). Any other read added to that module still
+#: fails this proof.
 ALLOWED_FILE_READS: dict[str, tuple[str, ...]] = {
     "core/publication.py": ("_open_temp", "_fsync_directory"),
+    "services/experiment_store.py": ("_bytes", "_open_owner_lock"),
     "services/scenario_service.py": ("get", "read_bound"),
     "services/demo_service.py": ("read_demo_index",),
     "analysis/economics.py": ("observe_economics",),

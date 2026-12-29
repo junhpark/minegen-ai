@@ -1330,6 +1330,23 @@ def test_be_05_the_public_entry_must_exist(tmp_path: Path) -> None:
 # A2-12 — the REAL evaluation entry: inside the boundary, and the one door
 # --------------------------------------------------------------------------- #
 ENTRY = "analysis/evaluation.py"
+#: Phase 24 (rule 237): the experiment store has its own writers — in these
+#: three files and nowhere else. The 80 of the tree before it are the same 80.
+EXPERIMENT_FILES = (
+    "api/experiments.py",
+    "services/experiment_service.py",
+    "services/experiment_store.py",
+)
+#: … and the application's lifespan, which starts and stops that service
+LIFESPAN = "main.py::create_app.lifespan"
+
+
+def _writers_before_experiments(report: mb.Report) -> list[mb.Writer]:
+    return [
+        w
+        for w in report.writers
+        if w.function.split("::")[0] not in EXPERIMENT_FILES and w.function != LIFESPAN
+    ]
 
 
 def test_a2_12_the_real_entry_is_public_inside_the_boundary_and_needed_no_exception(
@@ -1339,9 +1356,11 @@ def test_a2_12_the_real_entry_is_public_inside_the_boundary_and_needed_no_except
     assert ENTRY in policy["evaluation"]["modules"]
     assert real.problems == []
     # what A2 added is held against what A1 recorded: the same six exceptions,
-    # four cycles and eighty writers — none of them names the new module
+    # four cycles and eighty writers — none of them names the new module.
+    # Phase 24 added twenty writers of the experiment store beside them, and
+    # the lifespan that starts the service
     assert len(policy["exceptions"]) == 6 and len(policy["lazyCycles"]) == 4
-    assert len(real.writers) == 80
+    assert len(_writers_before_experiments(real)) == 80 and len(real.writers) == 101
     named = json.dumps([policy["exceptions"], policy["lazyCycles"], policy["writeAuthority"]])
     assert ENTRY not in named
     assert not any(v.source == ENTRY or v.target == ENTRY for v in real.violations)
@@ -1519,7 +1538,7 @@ def test_a2_12_an_experiment_uses_the_real_entry_and_nothing_behind_it(
 ) -> None:
     root = copy_of_src(tmp_path)
     experiments = root / "minegen" / "experiments"
-    experiments.mkdir()
+    experiments.mkdir(exist_ok=True)  # the package exists since Phase 24
     (experiments / "__init__.py").write_text("", encoding="utf-8")
     run = experiments / "run.py"
     allowed = dedent(
@@ -2037,7 +2056,7 @@ def test_r2_the_real_tree_keeps_its_writers_and_the_normal_edit(
     authority table (no entry added for it), and the two things that were
     allowed stay allowed: a wrapper is followed, the assumptions are edited
     by the function the table names."""
-    assert real.problems == [] and len(real.writers) == 80
+    assert real.problems == [] and len(_writers_before_experiments(real)) == 80
     assert len(policy["exceptions"]) == 6 and len(policy["conditionalWriters"]) == 2
     writing = {w.function: w.chain for w in real.writers}
     # the replacement of a file is now SEEN where it happens …
@@ -2167,7 +2186,7 @@ def test_r2_what_the_resolution_still_does_not_follow(tmp_path: Path) -> None:
 def _experiment(tmp_path: Path, text: str) -> tuple[Path, Path]:
     root = copy_of_src(tmp_path)
     experiments = root / "minegen" / "experiments"
-    experiments.mkdir()
+    experiments.mkdir(exist_ok=True)  # the package exists since Phase 24
     (experiments / "__init__.py").write_text("", encoding="utf-8")
     run = experiments / "run.py"
     run.write_text(dedent(text), encoding="utf-8")
@@ -2188,6 +2207,9 @@ def test_r4_the_public_names_are_the_entry_s_all_and_each_is_importable(
 ) -> None:
     public = _declared_all(SRC / "minegen" / ENTRY)
     assert public == [
+        "EVALUATION_CONTRACT",
+        "EvaluationBudget",
+        "EvaluationBudgetExceededError",
         "EvaluationProvenance",
         "EvaluationProvenanceMismatchError",
         "EvaluationSnapshot",
@@ -2508,3 +2530,331 @@ def test_the_checker_is_not_part_of_the_product() -> None:
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module.split(".")[0])
     assert "networkx" in imported and "minegen" not in imported
+
+
+# --------------------------------------------------------------------------- #
+# Phase 24 (rule 237) — A05, the static half: the REAL experiments package,
+# the experiment store and who may write
+# --------------------------------------------------------------------------- #
+EXPERIMENTS = "experiments/"
+STORE = "services/experiment_store.py"
+SERVICE = "services/experiment_service.py"
+ROUTER = "api/experiments.py"
+
+
+def test_a05_the_real_experiments_package_knows_the_public_entry_and_core_only(
+    policy: dict[str, Any], real: mb.Report
+) -> None:
+    graph = real.graph
+    files = sorted(f for f in graph.files if f.startswith(EXPERIMENTS))
+    assert files == [
+        "experiments/__init__.py",
+        "experiments/definitions.py",
+        "experiments/errors.py",
+        "experiments/integrity.py",
+        "experiments/ports.py",
+        "experiments/records.py",
+        "experiments/runner.py",
+        "experiments/views.py",
+    ]
+    assert {real.owners[f] for f in files} == {"experiments"}
+    inside = [e for e in graph.edges if e.source.startswith(EXPERIMENTS) and e.internal]
+    assert inside, "the scan saw no import of the experiments package"
+    public = set(graph.exports[ENTRY] or ())
+    through_the_entry = [e for e in inside if e.target == ENTRY or ENTRY in e.via]
+    for edge in inside:
+        if edge in through_the_entry:
+            # of the engines: the entry, and only what its __all__ lists (a
+            # name the entry re-exports is recorded where it is defined, with
+            # the entry as the module it came through)
+            assert edge.symbol in public, edge
+        else:
+            assert edge.target.startswith((EXPERIMENTS, "core/")), edge
+    used = sorted({e.symbol for e in through_the_entry})
+    assert used == [
+        "EVALUATION_CONTRACT",
+        "EvaluationBudget",
+        "EvaluationBudgetExceededError",
+        "EvaluationProvenance",
+        "EvaluationSnapshot",
+        "ObservedFile",
+        "WhatIfFactors",
+        "WhatIfOutcome",
+        "evaluate_case",
+    ]
+    assert all(e.target == ENTRY or e.via == (ENTRY,) for e in through_the_entry), (
+        "an engine was reached past the entry"
+    )
+    # it touches no file and no process: not one call of it is a file access
+    for file in files:
+        for function, calls in graph.calls.get(file, {}).items():
+            assert [mb.spelled(c) for c in calls if mb.file_access(c)] == [], (file, function)
+    assert not [w for w in real.writers if w.function.startswith(EXPERIMENTS)]
+    # and nothing below the service layer knows it
+    importers = sorted({e.source for e in graph.edges if e.target.startswith(EXPERIMENTS)})
+    assert [f for f in importers if not f.startswith(EXPERIMENTS)] == [ROUTER, SERVICE, STORE]
+    assert real.problems == []
+    assert not any(
+        EXPERIMENTS in json.dumps(e) or "experiment" in json.dumps(e) for e in policy["exceptions"]
+    )
+
+
+def test_a05_who_may_write_the_experiment_store_and_who_only_reads(real: mb.Report) -> None:
+    writing = {w.function: w.chain for w in real.writers}
+    ours = sorted(f for f in writing if f.split("::")[0] in EXPERIMENT_FILES or f == LIFESPAN)
+    assert ours == [
+        "api/experiments.py::cancel_run",
+        "api/experiments.py::create_experiment",
+        "api/experiments.py::start_run",
+        LIFESPAN,
+        "services/experiment_service.py::ExperimentService._keep",
+        "services/experiment_service.py::ExperimentService._owner",
+        "services/experiment_service.py::ExperimentService._recover",
+        "services/experiment_service.py::ExperimentService.cancel_run",
+        "services/experiment_service.py::ExperimentService.create",
+        "services/experiment_service.py::ExperimentService.start",
+        "services/experiment_service.py::ExperimentService.start_run",
+        "services/experiment_store.py::ExperimentStore._appear",
+        "services/experiment_store.py::ExperimentStore._publish",
+        "services/experiment_store.py::ExperimentStore.claim_key",
+        "services/experiment_store.py::ExperimentStore.create_run",
+        "services/experiment_store.py::ExperimentStore.publish_case",
+        "services/experiment_store.py::ExperimentStore.publish_experiment",
+        "services/experiment_store.py::ExperimentStore.publish_final",
+        "services/experiment_store.py::ExperimentStore.publish_snapshot",
+        "services/experiment_store.py::ExperimentStore.put_blob",
+        "services/experiment_store.py::ExperimentStore.write_progress",
+    ]
+    # every write of the service and of the routes goes THROUGH the store
+    for function in ours:
+        if not function.startswith(STORE):
+            assert any(
+                link.startswith(f"{STORE}::ExperimentStore.") for link in writing[function]
+            ), (
+                function,
+                writing[function],
+            )
+    # the store publishes through the shared primitive or makes a directory appear
+    for function in ("ExperimentStore._publish", "ExperimentStore._appear"):
+        assert writing[f"{STORE}::{function}"][-1].startswith(("publish_bytes()", "os.rename()"))
+    # looking at an experiment is not on the list — the three GET routes, the
+    # readers of the service, the restore of kept inputs
+    for reader in (
+        "api/experiments.py::get_experiment",
+        "api/experiments.py::get_run",
+        "api/experiments.py::list_experiments",
+        "services/experiment_service.py::ExperimentService.get",
+        "services/experiment_service.py::ExperimentService.get_run",
+        "services/experiment_service.py::ExperimentService.list",
+        "services/experiment_service.py::ExperimentService.restore",
+        "services/experiment_service.py::ExperimentService.wait",
+        "services/experiment_store.py::ExperimentStore.read_blob",
+        "services/experiment_store.py::ExperimentStore.read_cases",
+        "services/analysis_service.py::AnalysisService.capture_evaluation_record",
+        "services/analysis_service.py::AnalysisService.restore_evaluation",
+        "services/analysis_service.py::AnalysisService.observe_evaluation_sources",
+    ):
+        assert reader not in writing, reader
+    # the store names no scenario: it imports no scenario store and no reader
+    store_imports = sorted({e.target for e in real.graph.edges if e.source == STORE and e.internal})
+    assert store_imports == [
+        "core/models.py",
+        "core/publication.py",
+        "experiments/errors.py",
+        "experiments/ports.py",
+        "experiments/records.py",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("file", "planted", "expected"),
+    [
+        (
+            "experiments/runner.py",
+            "from minegen.analysis.sensitivity import evaluate_what_if as _inner\n",
+            "BE-05: experiments/runner.py:{n} → analysis/sensitivity.py (evaluate_what_if)"
+            " [eager] — "
+            "experiments (experiment) → analysis (domain)",
+        ),
+        (
+            "experiments/runner.py",
+            "from minegen.analysis.evaluation import verified_base as _base\n",
+            "BE-05: experiments/runner.py:{n} → analysis/evaluation.py (verified_base) [eager] — "
+            + NOT_PUBLIC,
+        ),
+        (
+            "experiments/records.py",
+            "from minegen.analysis.sensitivity import SensitivityInputs as _Inputs\n",
+            "BE-05: experiments/records.py:{n} → analysis/sensitivity.py (SensitivityInputs)"
+            " [eager] — "
+            "experiments (experiment) → analysis (domain)",
+        ),
+        (
+            "experiments/definitions.py",
+            "from minegen.services.scenario_service import ScenarioStore as _Store\n",
+            "BE-05: experiments/definitions.py:{n} → services/scenario_service.py (ScenarioStore) "
+            "[eager] — experiments (experiment) → services (service)",
+        ),
+        (
+            "experiments/runner.py",
+            "from minegen.services.experiment_store import ExperimentStore as _Files\n",
+            "BE-05: experiments/runner.py:{n} → services/experiment_store.py (ExperimentStore) "
+            "[eager] — experiments (experiment) → services (service)",
+        ),
+        (
+            "experiments/views.py",
+            "from minegen.api.deps import get_experiment_service as _provider\n",
+            "BE-05: experiments/views.py:{n} → api/deps.py (get_experiment_service) [eager] — "
+            "experiments (experiment) → composition (composition)",
+        ),
+        (
+            "analysis/sensitivity.py",
+            "from minegen.experiments.runner import difference as _difference\n",
+            "BE-02: analysis/sensitivity.py:{n} → experiments/runner.py (difference) [eager] — "
+            "analysis (domain) → experiments (experiment)",
+        ),
+        (
+            "scheduling/builder.py",
+            "from minegen.experiments.records import RunFinal as _Final\n",
+            "BE-02: scheduling/builder.py:{n} → experiments/records.py (RunFinal) [eager] — "
+            "scheduling (domain) → experiments (experiment)",
+        ),
+        (
+            "core/models.py",
+            "from minegen.experiments.errors import ExperimentError as _Error\n",
+            "BE-01: core/models.py:{n} → experiments/errors.py (ExperimentError) [eager] — "
+            "core (core) → experiments (experiment)",
+        ),
+    ],
+)
+def test_a05_an_import_across_the_experiment_boundary_fails_in_the_real_tree(
+    policy: dict[str, Any], tmp_path: Path, file: str, planted: str, expected: str
+) -> None:
+    root = copy_of_src(tmp_path)
+    assert problems(root, policy) == []
+    append(root, file, planted)
+    n = len((root / "minegen" / file).read_text(encoding="utf-8").splitlines())
+    found = problems(root, policy)
+    assert expected.format(n=n) in found, found
+    # nothing else is reported but the cycle such an import may close
+    rules = {p.split(":")[0] for p in found}
+    cycles = {"CYCLE-NEW", "CYCLE-EAGER", "CYCLE-GREW", "CYCLE-GONE"}
+    assert rules <= {"BE-01", "BE-02", "BE-05"} | cycles, found
+
+
+def test_a05_a_write_outside_the_table_fails_wherever_it_is_put(
+    policy: dict[str, Any], tmp_path: Path
+) -> None:
+    """Three plantings in the real tree, each a function that is NOT in the
+    write-authority table coming to write: the run itself publishing with the
+    shared primitive, a reader of the service keeping bytes, and the evaluation
+    entry reaching the experiment store."""
+    for file, planted, function, via in (
+        (
+            "experiments/runner.py",
+            """
+            from minegen.core.publication import publish_bytes as _publish
+
+
+            def keep_beside(path, data):
+                return _publish(path, data)
+            """,
+            "experiments/runner.py::keep_beside",
+            "publish_bytes() line",
+        ),
+        (
+            "services/experiment_service.py",
+            """
+            def peek(store: ExperimentStore, data: bytes) -> str:
+                return store.put_blob(data)[0]
+            """,
+            "services/experiment_service.py::peek",
+            "services/experiment_store.py::ExperimentStore.put_blob line",
+        ),
+        (
+            "experiments/views.py",
+            """
+            import os as _files
+
+
+            def tidy(path):
+                _files.remove(path)
+            """,
+            "experiments/views.py::tidy",
+            "_files.remove() [os.remove] line",
+        ),
+    ):
+        root = copy_of_src(tmp_path / file.replace("/", "_"))
+        append(root, file, planted)
+        found = problems(root, policy)
+        assert len(found) == 1, found
+        assert found[0].startswith(
+            f"WRITE-UNAUTHORIZED: {function} reaches a write or a deletion: {via}"
+        ), found
+    # … and the evaluation boundary may not come to know the store at all
+    root = copy_of_src(tmp_path / "entry")
+    append(
+        root,
+        ENTRY,
+        "from minegen.services.experiment_store import ExperimentStore as _Kept\n",
+    )
+    found = problems(root, policy)
+    assert any(p.startswith("BE-02: analysis/evaluation.py:") for p in found), found
+    assert any(p.startswith("EV-01: analysis/evaluation.py") for p in found), found
+
+
+def test_a05_what_the_static_check_says_about_where_a_writer_writes(
+    policy: dict[str, Any], tmp_path: Path
+) -> None:
+    """Said, not hidden: the table pins WHO may reach a write, not WHERE the
+    write lands. A function that is already a writer of the experiment store
+    coming to write a scenario's assumptions is not a new writer — the static
+    check passes, and it is the running half that sees it
+    (``test_experiments_api.py``: every written path is below the experiment
+    root, and the mine is byte for byte what it was)."""
+    root = copy_of_src(tmp_path)
+    text = (root / "minegen" / SERVICE).read_text(encoding="utf-8")
+    marker = "    def _require_space(self, needed: int) -> None:\n"
+    assert text.count(marker) == 1
+    planted = text.replace(
+        marker,
+        "    def _keep_elsewhere(self, scenario_id: str) -> None:\n"
+        "        from minegen.analysis.economics import write_economics\n\n"
+        "        write_economics(self.analysis.store, scenario_id, "
+        "None)  # type: ignore[arg-type]\n\n" + marker,
+    ).replace(
+        "            captured = self._capture(scenario_id, request)\n",
+        "            captured = self._capture(scenario_id, request)\n"
+        "            self._keep_elsewhere(scenario_id)\n",
+    )
+    assert planted != text
+    (root / "minegen" / SERVICE).write_text(planted, encoding="utf-8")
+    found = problems(root, policy)
+    # the new helper IS a new writer and is named; ``create`` — already one — is not
+    assert found == [
+        "WRITE-UNAUTHORIZED: services/experiment_service.py::ExperimentService._keep_elsewhere "
+        "reaches a write or a deletion: analysis/economics.py::write_economics line "
+        + found[0].rsplit(" line ", 2)[1]
+        + " line "
+        + found[0].rsplit(" line ", 1)[1]
+    ]
+    # put the same write INSIDE the registered writer and nothing static is left to say
+    inline = text.replace(
+        "            captured = self._capture(scenario_id, request)\n",
+        "            captured = self._capture(scenario_id, request)\n"
+        "            from minegen.analysis.economics import write_economics\n\n"
+        "            write_economics(self.analysis.store, scenario_id, "
+        "None)  # type: ignore[arg-type]\n",
+    )
+    assert inline != text
+    (root / "minegen" / SERVICE).write_text(inline, encoding="utf-8")
+    assert problems(root, policy) == []
+    # and a store reached as the ATTRIBUTE of a declared parameter is not
+    # followed (``store: ExperimentStore`` is — see the test above)
+    (root / "minegen" / SERVICE).write_text(
+        text
+        + "\n\ndef peek(service: ExperimentService, data: bytes) -> str:\n"
+        + "    return service.store.put_blob(data)[0]\n",
+        encoding="utf-8",
+    )
+    assert problems(root, policy) == []
