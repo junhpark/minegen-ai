@@ -32,7 +32,11 @@ from minegen.api import (
     world,
 )
 from minegen.api.demo_guard import refuse_demo_writes
-from minegen.api.deps import get_demo_materializer, get_experiment_service
+from minegen.api.deps import (
+    close_experiment_service,
+    get_demo_materializer,
+    get_experiment_service,
+)
 from minegen.config import get_settings
 from minegen.services.demo_materializer import DemoMaterializer
 from minegen.services.experiment_service import ExperimentService
@@ -127,10 +131,10 @@ def create_app(
         try:
             yield
         finally:
-            if get_experiment_service.cache_info().currsize:
-                get_experiment_service().close()
-                # a later application of this process gets a service of its own
-                get_experiment_service.cache_clear()
+            # the service of this process — whichever request built it — gives
+            # its worker and its lock on the store back; a later application
+            # of this process gets a service of its own
+            close_experiment_service()
 
     app = FastAPI(
         title=settings.app_name,

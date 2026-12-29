@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Any, ClassVar
 
 __all__ = [
+    "ExperimentContractUnsupportedError",
     "ExperimentDefinitionError",
     "ExperimentError",
     "ExperimentInputsDamagedError",
@@ -97,9 +98,22 @@ class ExperimentInputsDamagedError(ExperimentError):
 
 class ExperimentRecordDamagedError(ExperimentError):
     """A kept record (an experiment, a run, a result) cannot be read as what
-    it claims to be. It is not served as if it were sound."""
+    it claims to be — or is a sound record of SOMETHING ELSE than the record
+    that names it means (another capture, another definition). It is not
+    served as if it were sound, and nothing is evaluated on it."""
 
     code = "EXPERIMENT_RECORD_DAMAGED"
+    http_status = 409
+
+
+class ExperimentContractUnsupportedError(ExperimentError):
+    """The experiment, or the run a retry names, was recorded under an
+    evaluation contract (or a store format) this build does not evaluate. It
+    is READ-ONLY here: what is stored stays readable as it is, and nothing is
+    registered or evaluated — numbers of one meaning are never continued
+    under another."""
+
+    code = "EXPERIMENT_CONTRACT_UNSUPPORTED"
     http_status = 409
 
 

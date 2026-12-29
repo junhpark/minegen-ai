@@ -57,6 +57,25 @@ class Settings(BaseSettings):
             "less is 507 EXPERIMENT_STORAGE_INSUFFICIENT."
         ),
     )
+    experiments_case_budget: int = Field(
+        default=20_000,
+        ge=1,
+        description=(
+            "Phase 24 (PR #69 review): the most cashflow buckets ONE case of an experiment "
+            "run may build its ledger with. A case that needs more is not evaluated "
+            "(EVALUATION_BUDGET_EXCEEDED) and the run goes on. The largest need measured on "
+            "the four reference mines over the 3-by-3 grid and schedule-rate factors down to "
+            "0.1 is 4,314 buckets; 20,000 is about 3 s of one core."
+        ),
+    )
+    experiments_run_budget: int = Field(
+        default=500_000,
+        ge=1,
+        description=(
+            "Phase 24 (PR #69 review): the most cashflow buckets the cases of ONE "
+            "experiment run may build together."
+        ),
+    )
     engine_sha: str | None = Field(
         default=None,
         description=(

@@ -51,7 +51,8 @@ def _execution(
 ) -> tuple[RunExecution, MemoryRunStore, ExperimentRecord]:
     experiment = experiment_record(body or ECONOMIC_GRID)
     store = MemoryRunStore()
-    execution = RunExecution(experiment, run_record(experiment), store, owner="test", **kw)
+    budget: dict[str, int] = kw.pop("budget", {})
+    execution = RunExecution(run_record(experiment, **budget), store, owner="test", **kw)
     return execution, store, experiment
 
 
@@ -72,9 +73,12 @@ def _forced(
     outcome)`` returns the outcome to hand over, or raises."""
     calls: list[int] = []
 
-    def evaluating(snapshot: EvaluationSnapshot, factors: WhatIfFactors) -> WhatIfOutcome:
+    def evaluating(
+        snapshot: EvaluationSnapshot, factors: WhatIfFactors, *, budget: Any = None
+    ) -> WhatIfOutcome:
         calls.append(len(calls) + 1)
-        decided: WhatIfOutcome = decide(len(calls), evaluate_case(snapshot, factors))
+        real = evaluate_case(snapshot, factors, budget=budget)
+        decided: WhatIfOutcome = decide(len(calls), real)
         return decided
 
     monkeypatch.setattr(runner_module, "evaluate_case", evaluating)
@@ -247,7 +251,10 @@ def test_b04_a_case_the_run_could_not_evaluate_is_an_error_and_the_next_case_run
     # a code and a stage: no outcome is made up, no message, no path
     assert second.execution == "ERROR" and second.outcome is None
     assert second.error is not None
-    assert second.error.model_dump() == {"code": "RuntimeError", "stage": "EVALUATION"}
+    assert second.error.model_dump(exclude_none=True) == {
+        "code": "RuntimeError",
+        "stage": "EVALUATION",
+    }
     assert "secret" not in second.model_dump_json()
     assert final.cases[1].execution == "ERROR" and final.cases[1].evaluation_status is None
     assert final.cases[1].difference is None and final.cases[1].file is not None
@@ -596,7 +603,7 @@ def test_a_difference_that_is_not_a_number_is_missing_and_stops_nothing(
             update={"planning_npv": -huge if call == 5 else huge}
         ),
     )
-    execution, _store, experiment = _execution()
+    execution, _store, _experiment = _execution()
     final = execution.execute(_snapshot)
     assert final.status == "SUCCEEDED" and execution.final_is_published
     by_ordinal = {case.ordinal: case for case in final.cases}
@@ -605,7 +612,7 @@ def test_a_difference_that_is_not_a_number_is_missing_and_stops_nothing(
     assert other is not None and other.planning_npv is None  # 1.7e308 − (−1.7e308)
     assert other.end_day == 0.0 and other.reason is None  # every other difference is there
     # … and the view of it is built without an error
-    view = run_view(experiment, execution.run, None, final, execution.published(), {}, [])
+    view = run_view(execution.run, None, final, execution.published(), {}, [])
     assert view.cases[0].difference == other
 
 
@@ -673,7 +680,6 @@ def test_b05_the_final_record_of_an_interrupted_run_is_built_from_what_is_publis
         case_id: (result, _file(result)) for case_id, result in list(store.cases.items())[:3]
     }
     final = build_final(
-        experiment,
         run,
         published,
         started_at="2026-01-01T00:00:02.000Z",
@@ -690,7 +696,6 @@ def test_b05_the_final_record_of_an_interrupted_run_is_built_from_what_is_publis
     # every case published, and still no final record: interrupted all the same
     everything = {case_id: (result, _file(result)) for case_id, result in store.cases.items()}
     interrupted = build_final(
-        experiment,
         run,
         everything,
         started_at=None,
@@ -715,16 +720,12 @@ def test_a_run_that_is_looked_at_while_it_runs_and_after() -> None:
 
     def look() -> None:
         execution = holder[0]
-        views.append(
-            run_view(experiment, run, execution.progress(), None, execution.published(), {}, [])
-        )
+        views.append(run_view(run, execution.progress(), None, execution.published(), {}, []))
 
     store = MemoryRunStore()
-    execution = RunExecution(
-        experiment, run, store, owner="test", checkpoint=at("case_published", 6, look)
-    )
+    execution = RunExecution(run, store, owner="test", checkpoint=at("case_published", 6, look))
     holder.append(execution)
-    queued = run_view(experiment, run, execution.progress(), None, {}, {}, [])
+    queued = run_view(run, execution.progress(), None, {}, {}, [])
     assert queued.status == "QUEUED" and queued.counts.not_run == 9 and queued.evaluations is None
     assert [c.execution for c in queued.cases] == ["PENDING"] * 9
     final = execution.execute(lambda: snapshot)
@@ -740,7 +741,7 @@ def test_a_run_that_is_looked_at_while_it_runs_and_after() -> None:
     assert all(c.difference is not None and c.difference.reason is None for c in live.cases[:6])
     assert all(c.outcome is None and c.difference is None for c in live.cases[6:])
 
-    done = run_view(experiment, run, None, final, execution.published(), {}, [])
+    done = run_view(run, None, final, execution.published(), {}, [])
     assert done.status == "SUCCEEDED" and done.evaluations == 9 and done.warnings == []
     assert [c.difference for c in done.cases] == [c.difference for c in final.cases]
     assert [c.outcome for c in done.cases] == [
@@ -751,14 +752,14 @@ def test_a_run_that_is_looked_at_while_it_runs_and_after() -> None:
     results = execution.published()
     lost = experiment.definition.cases[1].case_id
     del results[lost]
-    damaged = run_view(experiment, run, None, final, results, {lost: "does not validate"}, [])
+    damaged = run_view(run, None, final, results, {lost: "does not validate"}, [])
     assert damaged.cases[1].execution == "DAMAGED" and damaged.cases[1].outcome is None
     assert damaged.cases[1].difference is None and damaged.cases[1].problem == "does not validate"
     assert damaged.cases[0].difference is not None and len(damaged.warnings) == 1
     results = execution.published()
     del results[experiment.definition.baseline_case_id]
     blind = run_view(
-        experiment, run, None, final, results, {experiment.definition.baseline_case_id: "gone"}, []
+        run, None, final, results, {experiment.definition.baseline_case_id: "gone"}, []
     )
     assert all(c.difference is None for c in blind.cases) and len(blind.warnings) == 2
     assert blind.counts == final.counts  # the record of the run is not rewritten

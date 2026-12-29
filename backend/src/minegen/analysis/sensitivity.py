@@ -37,7 +37,7 @@ from minegen.analysis.builder import (
     _schedule,
     economics_ledger,
 )
-from minegen.analysis.cashflow import build_buckets
+from minegen.analysis.cashflow import bucket_count, build_buckets
 from minegen.analysis.economics import EconomicsConfig, production_rate
 from minegen.analysis.integrity import (
     AnalysisSourceInconsistentError,
@@ -63,6 +63,8 @@ __all__ = [
     "DEFAULT_PERTURBATIONS_PCT",
     "PARAMETERS",
     "WHAT_IF_LABEL",
+    "EvaluationBudget",
+    "EvaluationBudgetExceededError",
     "SensitivityCase",
     "SensitivityInputs",
     "SensitivityPayload",
@@ -280,12 +282,57 @@ def _unavailable(factors: WhatIfFactors, reason: str, rebuilt: bool = False) -> 
     )
 
 
+class EvaluationBudgetExceededError(Exception):
+    """ONE evaluation needs more than it was allowed. Raised BEFORE anything
+    of that size is allocated; nothing was computed and nothing is left
+    behind. Not an answer of the evaluation: no outcome exists."""
+
+    def __init__(self, needed: int, limit: int) -> None:
+        self.needed = needed
+        self.limit = limit
+        super().__init__(f"this evaluation needs {needed} cashflow buckets; its budget is {limit}")
+
+
+@dataclass
+class EvaluationBudget:
+    """How much ONE evaluation may compute, in CASHFLOW BUCKETS.
+
+    The one quantity of an evaluation that grows without bound with its
+    factors: a schedule-rate factor far below 1 stretches the mine's life, and
+    the ledger, the discounting and the IRR search are each linear in the
+    number of buckets that life is cut into (on the reference Longhole mine:
+    37 buckets at factor 1, 14 934 at ``miningRate`` 0.0001). The factor range
+    itself — (0, 10] — is the what-if's contract and stays what it is; what is
+    bounded is the work one case may ask for.
+
+    The number is known before the ledger is allocated, so the limit is
+    decided THERE (:meth:`charge`): no clock, no thread left computing, and
+    the same answer on every machine. ``charged`` is what the evaluation
+    needed, whether or not it was within the limit (0: it built no ledger).
+
+    An evaluation WITHOUT a budget — the live what-if and the sensitivity
+    grid — is limited by nothing and is what it always was."""
+
+    limit: int
+    charged: int = 0
+
+    def charge(self, buckets: int) -> None:
+        self.charged = buckets
+        if buckets > self.limit:
+            raise EvaluationBudgetExceededError(buckets, self.limit)
+
+
 def evaluate_what_if(
-    inputs: SensitivityInputs, factors: WhatIfFactors, base: VerifiedBase | None = None
+    inputs: SensitivityInputs,
+    factors: WhatIfFactors,
+    base: VerifiedBase | None = None,
+    budget: EvaluationBudget | None = None,
 ) -> WhatIfOutcome:
     """ONE case. ``base`` is :func:`verified_base` of the SAME ``inputs`` when
     the caller evaluates more than one case on them (the sensitivity grid, a
-    captured snapshot); absent, it is computed here, as it always was."""
+    captured snapshot); absent, it is computed here, as it always was.
+    ``budget`` bounds the size of the cashflow ledger this case may build
+    (:class:`EvaluationBudget`); absent, nothing is bounded."""
     a = inputs.analysis
     if base is None:
         base = verified_base(inputs)
@@ -369,6 +416,10 @@ def evaluate_what_if(
     irr = not_configured_irr()
     if config is not None and production_rate(config, a.scenario.mining.method) is not None:
         scaled = scaled_economics(config, factors)
+        if budget is not None:
+            # the SIZE of the ledger, before it exists: exactly the count
+            # ``economics_ledger`` allocates for these days and this bucket
+            budget.charge(bucket_count(timeline.end_day, scaled.cashflow_bucket_days))
         ledger, breakdown = economics_ledger(
             scaled,
             network,

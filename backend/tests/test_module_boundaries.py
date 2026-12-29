@@ -2208,6 +2208,8 @@ def test_r4_the_public_names_are_the_entry_s_all_and_each_is_importable(
     public = _declared_all(SRC / "minegen" / ENTRY)
     assert public == [
         "EVALUATION_CONTRACT",
+        "EvaluationBudget",
+        "EvaluationBudgetExceededError",
         "EvaluationProvenance",
         "EvaluationProvenanceMismatchError",
         "EvaluationSnapshot",
@@ -2549,6 +2551,7 @@ def test_a05_the_real_experiments_package_knows_the_public_entry_and_core_only(
         "experiments/__init__.py",
         "experiments/definitions.py",
         "experiments/errors.py",
+        "experiments/integrity.py",
         "experiments/ports.py",
         "experiments/records.py",
         "experiments/runner.py",
@@ -2569,6 +2572,9 @@ def test_a05_the_real_experiments_package_knows_the_public_entry_and_core_only(
             assert edge.target.startswith((EXPERIMENTS, "core/")), edge
     used = sorted({e.symbol for e in through_the_entry})
     assert used == [
+        "EVALUATION_CONTRACT",
+        "EvaluationBudget",
+        "EvaluationBudgetExceededError",
         "EvaluationProvenance",
         "EvaluationSnapshot",
         "ObservedFile",

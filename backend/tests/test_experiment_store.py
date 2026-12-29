@@ -72,6 +72,7 @@ def _result(number: int, **over: Any) -> CaseResult:
             "execution": "ERROR",
             "outcome": None,
             "error": {"code": "RuntimeError", "stage": "EVALUATION"},
+            "workUnits": 0,
             "startedAt": "2026-01-01T00:00:02.000Z",
             "finishedAt": "2026-01-01T00:00:03.000Z",
             "seconds": 1.0,
@@ -164,7 +165,6 @@ def test_a05_every_write_of_a_whole_life_is_below_the_root(tmp_path: Path) -> No
         files = {r.case_id: (r, store.publish_case(r)) for r in (_result(1), _result(2))}
         store.publish_final(
             build_final(
-                EXPERIMENT,
                 RUN,
                 files,
                 started_at=None,
@@ -280,7 +280,6 @@ def test_a05_a_case_result_goes_under_the_run_it_names_or_nowhere(
 
 def _final(**over: Any) -> RunFinal:
     final = build_final(
-        EXPERIMENT,
         RUN,
         {},
         started_at=None,
@@ -599,7 +598,6 @@ def test_a_stored_result_is_held_against_the_final_record(with_run: ExperimentSt
     store = with_run
     files = {r.case_id: (r, store.publish_case(r)) for r in (_result(1), _result(2), _result(3))}
     final = build_final(
-        EXPERIMENT,
         RUN,
         files,
         started_at=None,

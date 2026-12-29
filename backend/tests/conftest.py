@@ -94,6 +94,9 @@ MODULE_MARKERS: dict[str, tuple[str, ...]] = {
     # and the store are unit tests in the FAST tier)
     "test_experiments_api": ("e2e",),
     "test_experiment_runs_api": ("e2e",),
+    # PR #69 review 69-02 / 69-03 / 69-04 and the run budget, on the same
+    # real mines: records that do not belong together are never evaluated
+    "test_experiment_records_api": ("e2e",),
     # … and through REAL server processes that are killed and started again
     "test_experiment_process": ("e2e",),
     # E2: the capacity comparison script run for real through its command line

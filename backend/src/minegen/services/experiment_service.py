@@ -29,10 +29,23 @@ and is tried again by the next one; it never stops the application.
 
 Runs execute one at a time on a worker thread of this process, in the order
 they were registered. A run is registered on disk BEFORE it is accepted.
+
+Which records belong together is decided in ONE path (``_bound`` →
+``experiments/integrity.py``; PR #69 review 69-02 / 69-03 / 69-04), and every
+request goes through it: the experiment, its definition and the capture it
+names are one experiment or they are not. When they are not, the experiment
+is shown as it is stored with ``integrity: DAMAGED``, nothing is derived from
+it, and a run or a retry is refused BEFORE it is registered — no evaluation.
+A run is read from its OWN records (the copy of the definition it was
+registered with), so an old run stays readable, with a warning, whatever
+happened to the record of its experiment. An experiment or a retry parent
+recorded under an evaluation contract this build does not evaluate is
+read-only. Nothing is ever repaired.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -41,16 +54,20 @@ import subprocess
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from minegen.analysis.evaluation import EVALUATION_CONTRACT, EvaluationSnapshot
 from minegen.core.artifacts import ARRAYS_FILE, SCENARIO_FILE
 from minegen.experiments.definitions import ExperimentRequest, normalize, request_digest
 from minegen.experiments.errors import (
+    ExperimentContractUnsupportedError,
     ExperimentError,
     ExperimentInputsDamagedError,
+    ExperimentNotFoundError,
     ExperimentQueueFullError,
+    ExperimentRecordDamagedError,
     ExperimentRequestKeyConflictError,
     ExperimentRunNotFinishedError,
     ExperimentRunNotFoundError,
@@ -59,8 +76,21 @@ from minegen.experiments.errors import (
     ExperimentStorageInsufficientError,
     ExperimentStoreUnavailableError,
 )
+from minegen.experiments.integrity import (
+    capture_problems,
+    contract_problem,
+    definition_digest,
+    definition_problems,
+    final_problems,
+    result_problem,
+    run_problems,
+    run_record_problems,
+    snapshot_digest,
+)
+from minegen.experiments.ports import PublishedFile
 from minegen.experiments.records import (
     STORE_FORMAT,
+    CaseResult,
     Contracts,
     ExperimentPage,
     ExperimentRecord,
@@ -69,8 +99,11 @@ from minegen.experiments.records import (
     FileRevision,
     InputFile,
     InputsState,
+    IntegrityState,
     Limits,
+    NewRuns,
     RequestIdentity,
+    RunBudget,
     RunFinal,
     RunProgress,
     RunRecord,
@@ -111,6 +144,9 @@ ECONOMICS_NAME = "economics.json"
 #: a published case result is about 1.5 KiB; a bound for the estimate
 CASE_RESULT_BYTES = 4096
 RUN_RECORD_BYTES = 16384
+#: a run keeps a copy of the definition it was registered with: one case of
+#: it (identifier, position, a label of at most 120 characters, nine factors)
+CASE_DEFINITION_BYTES = 1024
 
 
 def engine_revision(configured: str | None = None, *, package: Path | None = None) -> str | None:
@@ -161,6 +197,27 @@ def _digest(value: Any) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+@dataclass(frozen=True)
+class _Bound:
+    """An experiment as the store holds it NOW, held against itself: the
+    record, the record of the capture it names (``None``: that record cannot
+    be read — ``unreadable`` says why) and what is wrong between them."""
+
+    experiment: ExperimentRecord
+    snapshot: SnapshotRecord | None
+    unreadable: ExperimentError | None
+    #: the stored definition is not the definition that was recorded
+    definition: list[str]
+    #: the capture it names is not the capture it was defined on
+    capture: list[str]
+    #: why this build does not evaluate it (``None``: it does)
+    contract: str | None
+
+    @property
+    def problems(self) -> list[str]:
+        return [*self.definition, *self.capture]
+
+
 class ExperimentService:
     def __init__(
         self,
@@ -170,6 +227,8 @@ class ExperimentService:
         max_cases: int = 100,
         max_pending_runs: int = 8,
         min_free_bytes: int = 64 * 1024 * 1024,
+        case_budget: int = 20_000,
+        run_budget: int = 500_000,
         engine_sha: str | None = None,
         clock: Clock | None = None,
         checkpoint: Checkpoint | None = None,
@@ -179,6 +238,9 @@ class ExperimentService:
         self.max_cases = max_cases
         self.max_pending_runs = max_pending_runs
         self.min_free_bytes = min_free_bytes
+        #: what a run registered by this process may compute (cashflow
+        #: buckets per case, and per run) — recorded with the run
+        self.budget = RunBudget(per_case=case_budget, per_run=run_budget)
         self._clock: Clock = clock or utc_now
         self._checkpoint: Checkpoint = checkpoint or (lambda _name, _ordinal: None)
         self._contracts = Contracts(
@@ -264,8 +326,9 @@ class ExperimentService:
         except OSError:
             return False
         for experiment_id in experiment_ids:
+            # a run is ended from its OWN records: what the record of its
+            # experiment says, or whether it can be read, does not matter
             try:
-                experiment = self.store.read_experiment(experiment_id)
                 run_ids = self.store.list_run_ids(experiment_id)
             except ExperimentError:
                 continue
@@ -278,7 +341,7 @@ class ExperimentService:
                 try:
                     if self.store.read_final(experiment_id, run_id) is not None:
                         continue
-                    run = self.store.read_run(experiment_id, run_id)
+                    run = self._read_run(experiment_id, run_id)
                     try:
                         progress = self.store.read_progress(experiment_id, run_id)
                     except ExperimentError:
@@ -286,10 +349,9 @@ class ExperimentService:
                         # progress record that cannot be read does not keep a
                         # dead run from being ended
                         progress = None
-                    published, _damaged = self.store.read_cases(experiment_id, run_id, None)
+                    published, _damaged = self._cases(run, None)
                     self.store.publish_final(
                         build_final(
-                            experiment,
                             run,
                             published,
                             started_at=None if progress is None else progress.started_at,
@@ -371,8 +433,7 @@ class ExperimentService:
                     if data is not None
                     and not self.store.has_blob(hashlib.sha256(data).hexdigest(), len(data))
                 )
-                + RUN_RECORD_BYTES
-                + CASE_RESULT_BYTES * len(definition.cases)
+                + self._run_bytes(len(definition.cases))
             )
             experiment_id = claimed or new_id()
             now = timestamp(self._clock)
@@ -385,16 +446,17 @@ class ExperimentService:
                 experiment_id=experiment_id,
                 scenario_id=scenario_id,
                 snapshot_id=snapshot.snapshot_id,
+                snapshot_digest=snapshot_digest(snapshot),
                 content_id=snapshot.content_id,
                 created_at=now,
                 definition=definition,
+                definition_digest=definition_digest(definition),
                 units=Units(currency=snapshot.currency_code),
                 limits=Limits(
                     max_cases=self.max_cases,
                     case_count=len(definition.cases),
                     input_bytes=snapshot.total_bytes,
-                    estimated_run_bytes=RUN_RECORD_BYTES
-                    + CASE_RESULT_BYTES * len(definition.cases),
+                    estimated_run_bytes=self._run_bytes(len(definition.cases)),
                 ),
                 contracts=self._contracts,
                 request=RequestIdentity(
@@ -403,7 +465,13 @@ class ExperimentService:
                 ),
             )
             self.store.publish_experiment(record)
-        return self._view(record, snapshot), True
+        return self._view(self._hold(record, snapshot, None)), True
+
+    @staticmethod
+    def _run_bytes(cases: int) -> int:
+        """A bound for what one run adds: its record (with the copy of the
+        definition), its results and its final record."""
+        return RUN_RECORD_BYTES + (CASE_RESULT_BYTES + CASE_DEFINITION_BYTES) * cases
 
     def _capture(self, scenario_id: str, request: ExperimentRequest) -> CapturedEvaluation:
         try:
@@ -647,10 +715,106 @@ class ExperimentService:
             observed_at=now,
         )
 
+    # -- which records belong together ------------------------------------------------ #
+
+    @staticmethod
+    def _hold(
+        experiment: ExperimentRecord,
+        snapshot: SnapshotRecord | None,
+        unreadable: ExperimentError | None,
+    ) -> _Bound:
+        return _Bound(
+            experiment=experiment,
+            snapshot=snapshot,
+            unreadable=unreadable,
+            definition=definition_problems(experiment),
+            capture=capture_problems(experiment, snapshot),
+            contract=contract_problem(experiment.contracts),
+        )
+
+    def _bound_record(self, experiment: ExperimentRecord) -> _Bound:
+        try:
+            snapshot: SnapshotRecord | None = self.store.read_snapshot(experiment.snapshot_id)
+            unreadable: ExperimentError | None = None
+        except (ExperimentRecordDamagedError, ExperimentNotFoundError) as err:
+            # no such record, or one that does not read: the experiment names
+            # a capture that cannot be held against it
+            snapshot, unreadable = None, err
+        return self._hold(experiment, snapshot, unreadable)
+
+    def _integrity(self, record: ExperimentRecord) -> Literal["OK", "DAMAGED"]:
+        """For a listing: whether the records of an experiment still belong
+        together. What cannot be established is not OK."""
+        try:
+            return "DAMAGED" if self._bound_record(record).problems else "OK"
+        except ExperimentError:
+            return "DAMAGED"
+
+    def _bound(self, experiment_id: str) -> _Bound:
+        """THE read of an experiment: its record, the record of the capture
+        it names, and whether the two — and the definition — are still what
+        was recorded together. Every request about an experiment starts
+        here; nothing else decides what belongs to it."""
+        return self._bound_record(self.store.read_experiment(experiment_id))
+
+    def _require_runnable(self, bound: _Bound) -> SnapshotRecord:
+        """Refuse a run BEFORE anything of it exists — no run record, no
+        place in the queue, no evaluation: on records that do not belong
+        together (409 ``EXPERIMENT_RECORD_DAMAGED``, with what is wrong), and
+        on an experiment recorded under a contract this build does not
+        evaluate (409 ``EXPERIMENT_CONTRACT_UNSUPPORTED``). Returns the record
+        of the capture the run will restore."""
+        if bound.problems or bound.snapshot is None:
+            problems = bound.problems
+            raise ExperimentRecordDamagedError(
+                "the records of this experiment do not belong together; its stored runs "
+                "stay readable, a new run or a retry is refused — " + "; ".join(problems),
+                problems=problems,
+            )
+        if bound.contract is not None:
+            raise ExperimentContractUnsupportedError(
+                f"this experiment is read-only here: {bound.contract}. What is stored stays "
+                "readable; a new run or a retry is refused",
+                evaluationContract=bound.experiment.contracts.evaluation_contract,
+                storeFormat=bound.experiment.contracts.store_format,
+            )
+        return bound.snapshot
+
+    def _read_run(self, experiment_id: str, run_id: str) -> RunRecord:
+        """The record of a run that is still the record it was registered as:
+        the copy of the definition it carries is a definition, and the one
+        its digest names."""
+        run = self.store.read_run(experiment_id, run_id)
+        problems = run_record_problems(run)
+        if problems:
+            raise ExperimentRecordDamagedError(
+                f"the record of run {run_id} is not the record the run was registered with — "
+                + "; ".join(problems),
+                problems=problems,
+            )
+        return run
+
+    def _cases(
+        self, run: RunRecord, final: RunFinal | None
+    ) -> tuple[dict[str, tuple[CaseResult, PublishedFile]], dict[str, str]]:
+        """The stored results of a run that ARE results of its cases — each
+        held against the definition the run was registered with (its case,
+        its position, its factors, the factors its outcome was computed
+        with) — and the ones that are not, with what is wrong."""
+        published, damaged = self.store.read_cases(run.experiment_id, run.run_id, final)
+        sound: dict[str, tuple[CaseResult, PublishedFile]] = {}
+        for case_id, (result, file) in published.items():
+            problem = result_problem(run, result)
+            if problem is None:
+                sound[case_id] = (result, file)
+            else:
+                damaged[case_id] = problem
+        return sound, damaged
+
     # -- read ------------------------------------------------------------------------ #
 
     def _run_state(
-        self, experiment: ExperimentRecord, run: RunRecord
+        self, run: RunRecord
     ) -> tuple[RunProgress | None, RunFinal | None, dict[str, Any], dict[str, str], list[str]]:
         """Where a run is: from the process that holds it while it runs, from
         the store once it has ended (or is held by nobody here)."""
@@ -670,10 +834,18 @@ class ExperimentService:
                 )
                 return None, held_final, held_results, {}, warnings
         final = self.store.read_final(run.experiment_id, run.run_id)
+        if final is not None:
+            problems = final_problems(run, final)
+            if problems:
+                raise ExperimentRecordDamagedError(
+                    f"the final record of run {run.run_id} is not the end of that run — "
+                    + "; ".join(problems),
+                    problems=problems,
+                )
         progress = (
             None if final is not None else self.store.read_progress(run.experiment_id, run.run_id)
         )
-        published, damaged = self.store.read_cases(run.experiment_id, run.run_id, final)
+        published, damaged = self._cases(run, final)
         if final is None and progress is not None:
             warnings.append(
                 "this run is not held by this server process: it belongs to another process, "
@@ -691,18 +863,59 @@ class ExperimentService:
             warnings,
         )
 
-    def _summaries(self, experiment: ExperimentRecord) -> list[RunSummary]:
+    def _summaries(self, experiment_id: str) -> list[RunSummary]:
         out: list[RunSummary] = []
-        for run_id in self.store.list_run_ids(experiment.experiment_id):
+        for run_id in self.store.list_run_ids(experiment_id):
             try:
-                run = self.store.read_run(experiment.experiment_id, run_id)
-                progress, final, results, _damaged, _warnings = self._run_state(experiment, run)
+                run = self._read_run(experiment_id, run_id)
+                progress, final, results, _damaged, _warnings = self._run_state(run)
             except ExperimentError:
                 continue  # a damaged run is reported when it is asked for by id
-            out.append(run_summary(experiment, run, progress, final, results))
+            out.append(run_summary(run, progress, final, results))
         return sorted(out, key=lambda s: (s.created_at, s.run_id))
 
-    def _view(self, record: ExperimentRecord, snapshot: SnapshotRecord) -> ExperimentView:
+    def _new_runs(self, bound: _Bound, inputs: InputsState) -> NewRuns:
+        """What ``start_run`` would answer for this experiment NOW, as far as
+        the records decide it (a full queue or a full disk is decided when a
+        run is asked for)."""
+        code: str | None = None
+        reasons: list[str] = []
+        if bound.problems:
+            code, reasons = ExperimentRecordDamagedError.code, bound.problems
+        elif bound.contract is not None:
+            code, reasons = ExperimentContractUnsupportedError.code, [bound.contract]
+        elif inputs.state != "OK":
+            code, reasons = ExperimentInputsDamagedError.code, inputs.problems
+        return NewRuns(allowed=code is None, code=code, reasons=reasons, budget=self.budget)
+
+    def _view(self, bound: _Bound) -> ExperimentView:
+        record, snapshot = bound.experiment, bound.snapshot
+        if snapshot is None:
+            cause = bound.unreadable
+            if isinstance(cause, ExperimentRecordDamagedError):
+                raise cause
+            raise ExperimentRecordDamagedError(
+                f"the record of the capture experiment {record.experiment_id} names cannot be read"
+            )
+        if bound.capture:
+            # the capture that is named is not established as this
+            # experiment's: nothing is DERIVED from it — a comparison with
+            # "its" mine, or a check of "its" kept bytes, would be a statement
+            # about another experiment's inputs
+            not_established = (
+                "the capture this experiment names is not established as the capture it "
+                "was defined on (see integrity)"
+            )
+            source = SourceRelation(
+                relation="UNKNOWN",
+                differences=[],
+                reason=f"not compared: {not_established}",
+                observed_at=timestamp(self._clock),
+            )
+            inputs = InputsState(state="UNKNOWN", problems=[f"not checked: {not_established}"])
+        else:
+            source = self._relation(snapshot)
+            inputs = self._inputs_state(snapshot)
         return ExperimentView(
             experiment_id=record.experiment_id,
             scenario_id=record.scenario_id,
@@ -712,17 +925,103 @@ class ExperimentService:
             limits=record.limits,
             contracts=record.contracts,
             snapshot=snapshot,
-            source=self._relation(snapshot),
-            inputs=self._inputs_state(snapshot),
-            runs=self._summaries(record),
+            integrity=IntegrityState(
+                state="DAMAGED" if bound.problems else "OK", problems=bound.problems
+            ),
+            source=source,
+            inputs=inputs,
+            new_runs=self._new_runs(bound, inputs),
+            runs=self._summaries(record.experiment_id),
         )
 
     def get(self, experiment_id: str) -> ExperimentView:
-        """An experiment as it was recorded, its runs, whether its kept inputs
-        are still there, and how the mine it came from compares NOW. Reads
-        the store and stats the mine; evaluates nothing and writes nothing."""
-        record = self.store.read_experiment(experiment_id)
-        return self._view(record, self.store.read_snapshot(record.snapshot_id))
+        """An experiment as it is recorded, whether its records still belong
+        together (``integrity``), its runs, whether its kept inputs are still
+        there, how the mine it came from compares NOW, and whether a run
+        would be registered (``newRuns``). Reads the store and stats the
+        mine; evaluates nothing and writes nothing."""
+        return self._view(self._bound(experiment_id))
+
+    def _run_warnings(self, bound: _Bound | None, run: RunRecord) -> list[str]:
+        """What a reader of a stored run has to know about the experiment it
+        belongs to AS THAT IS RECORDED NOW. The run itself is shown from its
+        own records either way."""
+        own = (
+            "the results below are this run's own (the definition it was registered with, "
+            f"capture {run.snapshot_id} of scenario '{run.scenario_id}')"
+        )
+        if bound is None:
+            return [
+                f"the record of the experiment this run belongs to cannot be read: {own}, "
+                "and they cannot be computed again here"
+            ]
+        warnings: list[str] = []
+        apart = run_problems(bound.experiment, run)
+        if bound.snapshot is None and not bound.definition:
+            warnings.append(
+                "the record of the kept inputs of this experiment cannot be read: the results "
+                "below are what was stored, and they cannot be computed again"
+            )
+        elif bound.problems:
+            warnings.append(
+                "the records of this experiment do not belong together any more ("
+                + "; ".join(bound.problems)
+                + f"): {own}, and they cannot be computed again here"
+            )
+        elif apart:
+            warnings.append(
+                "this run is not a run of the experiment as it is recorded now ("
+                + "; ".join(apart)
+                + f"): {own}"
+            )
+        elif bound.snapshot is not None and self._inputs_state(bound.snapshot).state != "OK":
+            # sound results beside inputs that are gone are still results:
+            # they are shown with the warning, and what is refused is a new run
+            warnings.append(
+                "the kept inputs of this experiment are damaged: the results below are "
+                "what was stored, and they cannot be computed again"
+            )
+        if bound.contract is not None:
+            warnings.append(
+                f"this experiment is read-only here: {bound.contract}. The results below are "
+                "what was stored; a new run or a retry is refused"
+            )
+        mine = contract_problem(run.contracts)
+        if mine is not None:
+            warnings.append(
+                f"this run: {mine}. Its numbers are shown as they were stored and are not "
+                "numbers of this build's evaluation"
+            )
+        if run.parent_run_id is not None:
+            try:
+                parent = self.store.read_run(run.experiment_id, run.parent_run_id)
+            except ExperimentError:
+                parent = None
+            if parent is not None and parent.contracts.engine_sha != run.contracts.engine_sha:
+                # the same evaluation contract computed by another commit is
+                # the same evaluation — and a reader comparing the two is told
+                warnings.append(
+                    f"this run retries run {parent.run_id}, which was computed by engine commit "
+                    f"{parent.contracts.engine_sha or 'not recorded'}; this one by "
+                    f"{run.contracts.engine_sha or 'not recorded'} — the same evaluation "
+                    "contract, another commit of the code"
+                )
+        return warnings
+
+    def get_run(self, experiment_id: str, run_id: str) -> RunView:
+        """A run of THIS experiment: its state, and every case with what is
+        stored for it — from the run's OWN records, so the factors beside a
+        number are the factors it was computed with. What the record of the
+        experiment says today is told as a warning, never mixed in. Nothing
+        is evaluated — and nothing written — because a run is looked at."""
+        try:
+            bound: _Bound | None = self._bound(experiment_id)
+        except ExperimentRecordDamagedError:
+            bound = None  # the run answers for itself
+        run = self._read_run(experiment_id, run_id)
+        progress, final, results, damaged, warnings = self._run_state(run)
+        warnings.extend(self._run_warnings(bound, run))
+        return run_view(run, progress, final, results, damaged, warnings)
 
     def list(
         self, *, scenario_id: str | None = None, limit: int = 20, cursor: str | None = None
@@ -751,7 +1050,7 @@ class ExperimentService:
         page = records[:limit]
         items = []
         for record in page:
-            runs = self._summaries(record)
+            runs = self._summaries(record.experiment_id)
             items.append(
                 ExperimentSummary(
                     experiment_id=record.experiment_id,
@@ -762,6 +1061,7 @@ class ExperimentService:
                     case_count=len(record.definition.cases),
                     snapshot_id=record.snapshot_id,
                     content_id=record.content_id,
+                    integrity=self._integrity(record),
                     latest_run=runs[-1] if runs else None,
                 )
             )
@@ -770,29 +1070,6 @@ class ExperimentService:
             items=items,
             next_cursor=f"{page[-1].created_at}|{page[-1].experiment_id}" if more else None,
         )
-
-    def get_run(self, experiment_id: str, run_id: str) -> RunView:
-        """A run of THIS experiment: its state, and every case with what is
-        stored for it. Nothing is evaluated — and nothing written — because a
-        run is looked at."""
-        experiment = self.store.read_experiment(experiment_id)
-        run = self.store.read_run(experiment_id, run_id)
-        progress, final, results, damaged, warnings = self._run_state(experiment, run)
-        # sound results beside inputs that are gone are still results: they
-        # are shown with the warning, and what is refused is a new run
-        try:
-            inputs = self._inputs_state(self.store.read_snapshot(experiment.snapshot_id))
-            if inputs.state != "OK":
-                warnings.append(
-                    "the kept inputs of this experiment are damaged: the results below are "
-                    "what was stored, and they cannot be computed again"
-                )
-        except ExperimentError:
-            warnings.append(
-                "the record of the kept inputs of this experiment cannot be read: the results "
-                "below are what was stored, and they cannot be computed again"
-            )
-        return run_view(experiment, run, progress, final, results, damaged, warnings)
 
     # -- run -------------------------------------------------------------------------- #
 
@@ -805,12 +1082,17 @@ class ExperimentService:
 
         A retry (``retryOf``) is a NEW run of every case on the SAME kept
         inputs and definition; the run it names must have ended and stays as
-        it is. The mine as it is today is not involved."""
+        it is. The mine as it is today is not involved.
+
+        Refused BEFORE anything is registered (no run record, no evaluation):
+        records that do not belong together, an experiment or a retry parent
+        recorded under a contract this build does not evaluate, a retry of a
+        run that is not a run of this experiment as it is recorded now."""
         request = request or RunRequest()
         self._owner()
         self._settle()
-        experiment = self.store.read_experiment(experiment_id)
-        snapshot = self.store.read_snapshot(experiment.snapshot_id)
+        bound = self._bound(experiment_id)
+        experiment = bound.experiment
         scope = f"experiment:{experiment_id}"
         digest = _digest({"experimentId": experiment_id, "retryOf": request.retry_of})
         with self._lock:
@@ -830,11 +1112,25 @@ class ExperimentService:
                     if claim.resource_id in self.store.list_run_ids(experiment_id):
                         return self.get_run(experiment_id, claim.resource_id), False
                     claimed = claim.resource_id
+            snapshot = self._require_runnable(bound)
             if request.retry_of is not None:
-                parent = self.store.read_run(experiment_id, request.retry_of)
-                _progress, final, _results, _damaged, _warnings = self._run_state(
-                    experiment, parent
-                )
+                parent = self._read_run(experiment_id, request.retry_of)
+                apart = run_problems(experiment, parent)
+                if apart:
+                    raise ExperimentRecordDamagedError(
+                        f"run {request.retry_of} is not a run of this experiment as it is "
+                        "recorded now; it stays readable and is not retried — " + "; ".join(apart),
+                        problems=apart,
+                    )
+                unsupported = contract_problem(parent.contracts)
+                if unsupported is not None:
+                    raise ExperimentContractUnsupportedError(
+                        f"run {request.retry_of} is not retried here: {unsupported}. It stays "
+                        "readable as it was stored",
+                        evaluationContract=parent.contracts.evaluation_contract,
+                        storeFormat=parent.contracts.store_format,
+                    )
+                _progress, final, _results, _damaged, _warnings = self._run_state(parent)
                 if final is None:
                     raise ExperimentRunNotFinishedError(
                         f"run {request.retry_of} has not ended; a retry names a run that has"
@@ -852,7 +1148,7 @@ class ExperimentService:
                     pending=pending,
                     limit=self.max_pending_runs,
                 )
-            self._require_space(experiment.limits.estimated_run_bytes)
+            self._require_space(self._run_bytes(len(experiment.definition.cases)))
             run_id = claimed or new_id()
             now = timestamp(self._clock)
             if key is not None and claimed is None:
@@ -860,10 +1156,18 @@ class ExperimentService:
             run = RunRecord(
                 run_id=run_id,
                 experiment_id=experiment_id,
+                scenario_id=experiment.scenario_id,
                 snapshot_id=experiment.snapshot_id,
+                snapshot_digest=experiment.snapshot_digest,
+                content_id=experiment.content_id,
                 parent_run_id=request.retry_of,
                 created_at=now,
                 case_count=len(experiment.definition.cases),
+                # a COPY: the run is these cases, whatever is stored under the
+                # experiment afterwards
+                definition=experiment.definition.model_copy(deep=True),
+                definition_digest=experiment.definition_digest,
+                budget=self.budget,
                 contracts=self._contracts,
                 request=RequestIdentity(
                     key_digest=None if key is None else self.store.key_digest(scope, key),
@@ -871,7 +1175,6 @@ class ExperimentService:
                 ),
             )
             execution = RunExecution(
-                experiment,
                 run,
                 self.store,
                 owner=self._token,
@@ -885,6 +1188,8 @@ class ExperimentService:
         return self.get_run(experiment_id, run_id), True
 
     def _work(self, execution: RunExecution, snapshot: SnapshotRecord) -> None:
+        # ``snapshot`` is the record that was held against the experiment when
+        # the run was registered — the worker reads no record again
         restore: Callable[[], EvaluationSnapshot] = lambda: self.restore(snapshot)  # noqa: E731
         try:
             execution.execute(restore)
@@ -901,10 +1206,13 @@ class ExperimentService:
 
     def cancel_run(self, experiment_id: str, run_id: str) -> RunView:
         """Ask a run to stop. Safe to repeat. A run that has ended is returned
-        as it ended — a cancellation never changes a final record."""
+        as it ended — a cancellation never changes a final record. A run is
+        cancelled from its own record: a damaged record of its experiment
+        does not keep a run from being stopped."""
         self._owner()
         self._settle()
-        self.store.read_experiment(experiment_id)
+        with contextlib.suppress(ExperimentRecordDamagedError):
+            self.store.read_experiment(experiment_id)
         run = self.store.read_run(experiment_id, run_id)
         with self._lock:
             execution = self._executions.get(run.run_id)

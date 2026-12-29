@@ -122,7 +122,15 @@ def get_experiment(experiment_id: str, svc: Service) -> ExperimentView:
     """The definition, the record of the capture, the run history, whether
     the kept inputs are still there and how the scenario compares NOW
     (``source.relation``: SAME / CHANGED / DELETED / UNKNOWN). Answers from the
-    experiment store: it works when the scenario is gone."""
+    experiment store: it works when the scenario is gone.
+
+    ``integrity`` says whether the records still belong together — the
+    definition is the one that was recorded, the capture it names the one it
+    was defined on. ``DAMAGED``: the record is shown as it is stored, nothing
+    is derived from it (``source.relation`` and ``inputs.state`` are
+    ``UNKNOWN`` when the capture is not its own) and no run is registered.
+    ``newRuns`` says whether ``POST …/runs`` would register a run now, the
+    refusal it would answer otherwise, and the budget a run gets."""
     try:
         return svc.get(experiment_id)
     except Exception as exc:
@@ -141,10 +149,20 @@ def start_run(
     (202); poll ``GET …/runs/{runId}``. ``retryOf`` names an ENDED run to be
     run again in full as a new run — the old one stays as it is.
 
-    409 ``EXPERIMENT_INPUTS_DAMAGED`` (the kept inputs are not there any
-    more: stored results stay readable, a new run is refused), 409
+    Refused BEFORE anything is registered or evaluated: 409
+    ``EXPERIMENT_RECORD_DAMAGED`` (the experiment, its definition and the
+    capture it names do not belong together any more — or the run a retry
+    names is not a run of this experiment as it is recorded now; ``problems``
+    says what), 409 ``EXPERIMENT_CONTRACT_UNSUPPORTED`` (the experiment, or the
+    run a retry names, was recorded under an evaluation contract this build
+    does not evaluate: it is read-only), 409 ``EXPERIMENT_INPUTS_DAMAGED`` (the
+    kept inputs are not there any more: stored results stay readable), 409
     ``EXPERIMENT_RUN_NOT_FINISHED`` (a retry of a run that has not ended), 429
-    ``EXPERIMENT_QUEUE_FULL``."""
+    ``EXPERIMENT_QUEUE_FULL``.
+
+    A run computes within the budget it is registered with (``budget``, in
+    cashflow buckets): a case that needs more is ``execution: ERROR`` with
+    ``error.code: EVALUATION_BUDGET_EXCEEDED`` and the run goes on."""
     try:
         view, created = svc.start_run(experiment_id, request, key)
     except Exception as exc:
@@ -157,7 +175,11 @@ def start_run(
 @router.get("/{experiment_id}/runs/{run_id}")
 def get_run(experiment_id: str, run_id: str, svc: Service) -> RunView:
     """The state of a run of THIS experiment and every case with what is
-    stored for it. Looking at a run evaluates nothing."""
+    stored for it — from the run's own records: the factors beside a number
+    are the factors it was computed with, and ``scenarioId`` / ``snapshotId`` /
+    ``contentId`` are what the run was registered on. What the record of the
+    experiment says today is a ``warnings`` entry, never mixed in. Looking at
+    a run evaluates nothing."""
     try:
         return svc.get_run(experiment_id, run_id)
     except Exception as exc:

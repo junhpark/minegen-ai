@@ -611,11 +611,13 @@ def test_b04_a_mine_without_a_schedule_and_a_case_that_fails(
     real = evaluate_case
     calls: list[int] = []
 
-    def evaluating(snapshot: EvaluationSnapshot, factors: WhatIfFactors) -> WhatIfOutcome:
+    def evaluating(
+        snapshot: EvaluationSnapshot, factors: WhatIfFactors, *, budget: Any = None
+    ) -> WhatIfOutcome:
         calls.append(1)
         if len(calls) == 2:
             raise RuntimeError(f"{mine.root} must never reach a record")
-        outcome = real(snapshot, factors)
+        outcome = real(snapshot, factors, budget=budget)
         if len(calls) == 6:
             return outcome.model_copy(
                 update={
@@ -640,7 +642,13 @@ def test_b04_a_mine_without_a_schedule_and_a_case_that_fails(
     assert [c["execution"] for c in mixed["cases"]] == ["COMPLETED", "ERROR"] + ["COMPLETED"] * 7
     failed = mixed["cases"][1]
     assert failed["outcome"] is None and failed["difference"] is None
-    assert failed["error"] == {"code": "RuntimeError", "stage": "EVALUATION"}
+    assert failed["error"] == {
+        "code": "RuntimeError",
+        "stage": "EVALUATION",
+        "needed": None,
+        "limit": None,
+        "scope": None,
+    }
     assert str(mine.root) not in json.dumps(mixed)
     run_dir = stack.root / "experiments" / sound / "runs" / mixed["runId"]
     assert all(str(mine.root).encode() not in p.read_bytes() for p in run_dir.rglob("*.json"))

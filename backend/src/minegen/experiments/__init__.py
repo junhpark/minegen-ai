@@ -15,6 +15,11 @@ What this package owns — and it is all it owns:
   after another through the public evaluation entry, a result published
   before it is counted, the final record last, a cancellation and the final
   record in ONE order;
+* ``integrity``: which records belong TOGETHER — an experiment and the
+  capture it names, a stored definition and what it was normalized to, a run
+  and the definition it was registered with, a result and its case, a record
+  and the evaluation contract this build evaluates. Pure: records in, what is
+  wrong out;
 * ``ports``: what it needs from outside to do that — somewhere to keep
   records (``RunStore``) — as interfaces. It implements none of them.
 

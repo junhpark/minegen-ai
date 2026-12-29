@@ -17,6 +17,15 @@ as this one):
   :class:`RunFinal` — how a run ended (published LAST; a run is over exactly
   when this record exists).
 
+A record NAMES the records it belongs with, and an identifier alone is not
+proof of that (PR #69 review 69-02 / 69-03): an experiment carries the digest
+of the capture record it was defined on and of its own definition, and a run
+carries a COPY of the definition it was registered with beside the capture,
+the content and the scenario it was registered on — what a run computed is
+read from the run, never from a definition that may have changed since.
+``experiments/integrity.py`` is the one place that holds them against each
+other.
+
 Three kinds of status are kept apart everywhere: the status of a RUN
 (``RunStatus``), whether a CASE was executed (``COMPLETED`` — there is an
 outcome; ``ERROR`` — the run failed to produce one; ``NOT_RUN``), and the
@@ -53,9 +62,12 @@ __all__ = [
     "FinalCase",
     "InputFile",
     "InputsState",
+    "IntegrityState",
     "Limits",
+    "NewRuns",
     "ProvenanceRecord",
     "RequestIdentity",
+    "RunBudget",
     "RunFinal",
     "RunProgress",
     "RunRecord",
@@ -248,10 +260,16 @@ class ExperimentRecord(ApiModel):
     experiment_id: str
     scenario_id: str
     snapshot_id: str
+    #: SHA-256 of the canonical record of THAT capture: the capture this
+    #: experiment was defined on is that record and no other — not another
+    #: mine's, not this mine's at another revision, not a second capture
+    snapshot_digest: str
     #: the content identifier of that snapshot (repeated here for a listing)
     content_id: str
     created_at: str
     definition: ExperimentDefinition
+    #: SHA-256 of the canonical definition, as it was normalized
+    definition_digest: str
     units: Units
     limits: Limits
     contracts: Contracts
@@ -266,14 +284,39 @@ class RunRequest(ApiModel):
     retry_of: str | None = None
 
 
+class RunBudget(ApiModel):
+    """How much a run may compute, decided when it is registered.
+
+    The unit is the CASHFLOW BUCKET — the one quantity of an evaluation that
+    grows without bound with a schedule-rate factor, and known before the
+    ledger is built. A case that needs more than ``perCase``, or more than is
+    left of ``perRun``, is not evaluated: it is an ERROR with the reason
+    (``EVALUATION_BUDGET_EXCEEDED``) and the run goes on with the next case.
+    The factor range of a what-if — (0, 10] — is not narrowed by it."""
+
+    unit: Literal["CASHFLOW_BUCKETS"] = "CASHFLOW_BUCKETS"
+    per_case: int
+    per_run: int
+
+
 class RunRecord(ApiModel):
     format_version: Format = STORE_FORMAT
     run_id: str
     experiment_id: str
+    #: what the run was registered ON: the scenario, the capture (its
+    #: identifier and the digest of its record) and the captured content
+    scenario_id: str
     snapshot_id: str
+    snapshot_digest: str
+    content_id: str
     parent_run_id: str | None
     created_at: str
     case_count: int
+    #: the definition the run was registered WITH — a copy, never a reference:
+    #: every result of this run is a result of one of THESE cases
+    definition: ExperimentDefinition
+    definition_digest: str
+    budget: RunBudget
     contracts: Contracts
     request: RequestIdentity
 
@@ -297,7 +340,14 @@ class CaseError(ApiModel):
     a message of the exception (it may hold a path) and never a traceback."""
 
     code: str
-    stage: Literal["EVALUATION"]
+    #: BUDGET: the case was not evaluated because it needs more than the run
+    #: may compute (``code`` is ``EVALUATION_BUDGET_EXCEEDED``)
+    stage: Literal["EVALUATION", "BUDGET"]
+    #: BUDGET only: what the case needs and what it was allowed, in the unit
+    #: of the run's budget, and which of the two limits refused it
+    needed: int | None = None
+    limit: int | None = None
+    scope: Literal["CASE", "RUN"] | None = None
 
 
 class CaseResult(ApiModel):
@@ -313,6 +363,9 @@ class CaseResult(ApiModel):
     #: what the evaluation answered, as it answered it (``None`` on ERROR)
     outcome: WhatIfOutcome | None
     error: CaseError | None
+    #: what the case computed, in the unit of the run's budget (0: it built
+    #: no cashflow ledger — no assumptions, or it was refused before)
+    work_units: int
     started_at: str
     finished_at: str
     seconds: float
@@ -372,6 +425,8 @@ class RunFinal(ApiModel):
     #: how often the evaluation was called by this run (``None``: the process
     #: that ran it ended before it could say)
     evaluations: int | None
+    #: what the published cases computed together, in the unit of the budget
+    work_units: int
     counts: Counts
     baseline_case_id: str
     cases: list[FinalCase]
@@ -392,6 +447,8 @@ class CaseView(ApiModel):
     outcome: WhatIfOutcome | None
     error: CaseError | None
     difference: BaselineDifference | None
+    #: what the case computed, in the unit of the run's budget
+    work_units: int | None
     started_at: str | None
     finished_at: str | None
     #: what is wrong with a DAMAGED result
@@ -412,6 +469,11 @@ class RunSummary(ApiModel):
 class RunView(ApiModel):
     experiment_id: str
     run_id: str
+    #: what THIS RUN was registered on — from the record of the run, whatever
+    #: the record of the experiment says today
+    scenario_id: str
+    snapshot_id: str
+    content_id: str
     status: RunStatus
     reason_code: ReasonCode | None
     reason: str | None
@@ -424,6 +486,9 @@ class RunView(ApiModel):
     #: while a run has not ended, ``notRun`` counts the cases still ahead
     counts: Counts
     evaluations: int | None
+    budget: RunBudget
+    #: what the published cases computed together so far
+    work_units: int
     baseline_case_id: str
     contracts: Contracts
     cases: list[CaseView]
@@ -455,11 +520,35 @@ class SourceRelation(ApiModel):
 class InputsState(ApiModel):
     """Whether the kept inputs are still there to be evaluated again. A
     request checks presence and size; the bytes are held against their
-    SHA-256 when a run restores them."""
+    SHA-256 when a run restores them. UNKNOWN: not checked — the capture the
+    experiment names is not established as its own (``integrity``), so
+    whatever is kept under it says nothing about this experiment."""
 
-    state: Literal["OK", "DAMAGED"]
+    state: Literal["OK", "DAMAGED", "UNKNOWN"]
     checked: Literal["PRESENCE_AND_SIZE"] = "PRESENCE_AND_SIZE"
     problems: list[str]
+
+
+class IntegrityState(ApiModel):
+    """Whether the records of an experiment are still ONE experiment: the
+    definition is the one that was recorded, and the capture it names is the
+    capture it was defined on. DAMAGED: the record is shown as it is stored,
+    nothing is derived from it (no comparison with a mine, no check of kept
+    inputs) and no run is registered on it."""
+
+    state: Literal["OK", "DAMAGED"]
+    problems: list[str]
+
+
+class NewRuns(ApiModel):
+    """Whether ``POST …/runs`` would register a run NOW, the refusal it would
+    answer otherwise (its error code and why), and the budget a run that is
+    registered now gets."""
+
+    allowed: bool
+    code: str | None
+    reasons: list[str]
+    budget: RunBudget
 
 
 class ExperimentSummary(ApiModel):
@@ -471,6 +560,7 @@ class ExperimentSummary(ApiModel):
     case_count: int
     snapshot_id: str
     content_id: str
+    integrity: Literal["OK", "DAMAGED"]
     latest_run: RunSummary | None
 
 
@@ -489,6 +579,8 @@ class ExperimentView(ApiModel):
     limits: Limits
     contracts: Contracts
     snapshot: SnapshotRecord
+    integrity: IntegrityState
     source: SourceRelation
     inputs: InputsState
+    new_runs: NewRuns
     runs: list[RunSummary]

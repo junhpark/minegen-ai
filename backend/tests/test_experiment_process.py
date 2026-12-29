@@ -9,6 +9,11 @@ B05  a process killed (SIGKILL) right after a run was registered, right after
      after the restart no run claims a success it did not record, none runs
      for ever, none is run twice — and the explicit retry is a new run
      …    and while one process owns the store, a second one reads and refuses
+69-01 (PR #69 review) the FIRST requests of a process on a data directory
+     that never held an experiment: two of them at once make ONE experiment
+     (201 and 200), the process goes on creating, running and cancelling, its
+     lock is back when it stops, and the same key answers the same experiment
+     to the next process
 
 The same recovery on a worker thread that dies inside one process is
 ``test_experiment_runs_api.py``; here nothing is shared between "before" and
@@ -17,13 +22,16 @@ The same recovery on a worker thread that dies inside one process is
 
 from __future__ import annotations
 
+import json
 import shutil
 import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -31,6 +39,7 @@ from typing import Any
 import httpx
 import pytest
 
+from minegen.services.experiment_store import ExperimentStore
 from tests.evaluation_support import Mine, Mines
 from tests.experiment_support import GRID
 
@@ -355,3 +364,103 @@ def test_b05_while_one_process_owns_the_store_a_second_reads_and_refuses(
         # the owner goes on as if nobody had come
         assert owner.finished(eid, {"retryOf": run["runId"]})["status"] == "SUCCEEDED"
         owner.stop()
+
+
+# --------------------------------------------------------------------------- #
+# 69-01 — the first requests of a process
+# --------------------------------------------------------------------------- #
+def test_69_01_two_first_requests_at_once_make_one_experiment_and_the_process_goes_on(
+    evaluation_mines: Mines, tmp_path: Path
+) -> None:
+    """The reviewer's reproduction, in an interpreter of its own
+    (``tests/experiment_cold_child.py``): the product's application and
+    providers, the interleaving steered at the point of the race. Before the
+    fix: two services, 201 and 503, and 503 for every later request."""
+    mine = evaluation_mines["longhole"]
+    data = _data(mine, tmp_path / "data")
+    child = subprocess.run(
+        [sys.executable, "-m", "tests.experiment_cold_child", str(data), mine.sid],
+        cwd=BACKEND,
+        env={**__import__("os").environ, "PYTHONPATH": str(BACKEND / "src")},
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert child.returncode == 0, child.stderr[-3000:]
+    report = json.loads(child.stdout.strip().splitlines()[-1])
+    # nothing of an experiment existed, and starting the application made nothing
+    assert report["storeBefore"] is False and report["storeAtStart"] is False
+    # ONE service: built once, and the one every request used
+    assert (report["servicesBuilt"], report["servicesUsed"]) == (1, 1), report
+    first = sorted(report["first"])
+    assert [status for status, _id, _code in first] == [200, 201], report
+    identifier = first[0][1]
+    assert identifier and all(answer == [200, identifier, None] for answer in report["repeats"])
+    assert first[1][1] == identifier
+    # … and it creates, runs and cancels afterwards
+    assert report["anotherExperiment"][0] == 201
+    assert report["anotherExperiment"][1] not in (None, identifier)
+    assert report["run"] == [202, "SUCCEEDED", 2]
+    assert report["cancel"] == [200, "SUCCEEDED"]  # a run that has ended is returned as it ended
+    assert report["listed"] == 2
+    # the store is its own while it lives, and free the moment it has stopped
+    assert report["takenByAnotherWhileRunning"] is False
+    assert report["takenByAnotherAfterStop"] is True and report["workerThreads"] == []
+    # the next application: the same key, the same experiment — and it runs
+    assert report["afterRestart"] == [200, identifier, None]
+    assert report["servicesBuiltInAll"] == 2  # one per application, never two at once
+    assert report["runAfterRestart"] == [202, "SUCCEEDED"]
+
+
+def test_69_01_a_real_server_on_an_empty_store_answers_two_concurrent_first_creates(
+    evaluation_mines: Mines, tmp_path: Path
+) -> None:
+    """The same through real server processes and HTTP, nothing steered: two
+    clients send the first create of the process at the same moment."""
+    mine = evaluation_mines["longhole"]
+    data = _data(mine, tmp_path / "data")
+    store = data / "experiments"
+    assert not store.exists()
+    with serving(data) as server:
+        assert not store.exists()  # a server that was only started has no experiment store
+        revision = server.get(f"/scenarios/{mine.sid}/analysis")["sources"]["scenarioRevision"]
+        body = {"kind": "WHAT_IF", "expectedScenarioRevision": revision, "cases": BASE_AND_D120}
+        start = threading.Barrier(2, timeout=30.0)
+
+        def post() -> tuple[int, Any]:
+            with httpx.Client(base_url=str(server.http.base_url), timeout=120.0) as client:
+                start.wait()
+                answer = client.post(
+                    f"/scenarios/{mine.sid}/experiments",
+                    json=body,
+                    headers={"Idempotency-Key": "first"},
+                )
+                return answer.status_code, answer.json().get("experimentId")
+
+        with ThreadPoolExecutor(2) as pool:
+            answers = sorted(f.result(timeout=180) for f in [pool.submit(post) for _ in range(2)])
+        assert [status for status, _id in answers] == [200, 201], answers
+        eid = answers[0][1]
+        assert eid and answers[1][1] == eid
+        # the process is not left refusing: it defines, runs and cancels
+        assert _define(server, mine.sid, cases=BASE_AND_D120)["experimentId"] != eid
+        run = server.finished(eid)
+        assert run["status"] == "SUCCEEDED"
+        cancelled = server.http.post(f"/experiments/{eid}/runs/{run['runId']}/cancel")
+        assert cancelled.status_code == 200 and cancelled.json()["status"] == "SUCCEEDED"
+        # it owns the store …
+        watcher = ExperimentStore(store)
+        assert watcher.acquire_ownership() is False
+        server.stop()
+    # … and gave it back when it stopped
+    assert watcher.acquire_ownership() is True
+    watcher.release_ownership()
+    with serving(data) as again:
+        answer = again.http.post(
+            f"/scenarios/{mine.sid}/experiments", json=body, headers={"Idempotency-Key": "first"}
+        )
+        assert (answer.status_code, answer.json()["experimentId"]) == (200, eid)
+        assert again.get(f"/experiments/{eid}/runs/{run['runId']}") == run
+        assert again.finished(eid, {"retryOf": run["runId"]})["status"] == "SUCCEEDED"
+        again.stop()

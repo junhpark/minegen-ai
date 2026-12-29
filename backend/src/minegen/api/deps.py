@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from functools import lru_cache
 
 from minegen.config import get_settings
@@ -77,19 +78,55 @@ def get_analysis_service() -> AnalysisService:
     return AnalysisService(get_scenario_store())
 
 
-@lru_cache
+_experiment_guard = threading.Lock()
+_experiment_service: ExperimentService | None = None
+
+
 def get_experiment_service() -> ExperimentService:
     """Phase 24 (rule 237): ONE experiment service per process — it owns the
-    experiment store and the one worker that runs experiments."""
-    settings = get_settings()
-    return ExperimentService(
-        get_analysis_service(),
-        ExperimentStore(settings.experiments_dir),
-        max_cases=settings.experiments_max_cases,
-        max_pending_runs=settings.experiments_max_pending_runs,
-        min_free_bytes=settings.experiments_min_free_bytes,
-        engine_sha=engine_revision(settings.engine_sha),
-    )
+    experiment store and the one worker that runs experiments.
+
+    ONE also when the first requests of a process arrive together (PR #69
+    review 69-01). ``lru_cache`` does not give that: it runs its function for
+    EVERY caller that finds the cache empty and keeps one of the results, so
+    two first requests built two services — and the one that was not kept
+    could take the lock of the store, after which the one every later request
+    was handed answered 503 for the life of the process. The service is built
+    under a lock and looked for again inside it.
+
+    Building it creates nothing on disk: the store directory appears with the
+    first request that changes something (an application that never has an
+    experiment has no experiment directory)."""
+    global _experiment_service
+    service = _experiment_service
+    if service is None:
+        with _experiment_guard:
+            service = _experiment_service
+            if service is None:
+                settings = get_settings()
+                service = ExperimentService(
+                    get_analysis_service(),
+                    ExperimentStore(settings.experiments_dir),
+                    max_cases=settings.experiments_max_cases,
+                    max_pending_runs=settings.experiments_max_pending_runs,
+                    min_free_bytes=settings.experiments_min_free_bytes,
+                    case_budget=settings.experiments_case_budget,
+                    run_budget=settings.experiments_run_budget,
+                    engine_sha=engine_revision(settings.engine_sha),
+                )
+                _experiment_service = service
+    return service
+
+
+def close_experiment_service() -> None:
+    """Stop THE service of this process, if one was built — its worker, its
+    lock on the store — and forget it: a later application of this process
+    builds its own. Builds nothing."""
+    global _experiment_service
+    with _experiment_guard:
+        service, _experiment_service = _experiment_service, None
+    if service is not None:
+        service.close()
 
 
 @lru_cache

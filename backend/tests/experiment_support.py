@@ -38,6 +38,7 @@ from minegen.experiments.definitions import (
     ExperimentRequest,
     normalize,
 )
+from minegen.experiments.integrity import definition_digest
 from minegen.experiments.ports import PublishedFile
 from minegen.experiments.records import (
     STORE_FORMAT,
@@ -46,6 +47,7 @@ from minegen.experiments.records import (
     ExperimentRecord,
     Limits,
     RequestIdentity,
+    RunBudget,
     RunFinal,
     RunProgress,
     RunRecord,
@@ -93,9 +95,11 @@ def experiment_record(body: dict[str, Any]) -> ExperimentRecord:
         experiment_id="e" * 16,
         scenario_id="mine",
         snapshot_id="5" * 16,
+        snapshot_digest="5d" * 32,
         content_id="c" * 64,
         created_at="2026-01-01T00:00:00.000Z",
         definition=defined,
+        definition_digest=definition_digest(defined),
         units=Units(currency="USD"),
         limits=Limits(
             max_cases=100, case_count=len(defined.cases), input_bytes=0, estimated_run_bytes=0
@@ -105,14 +109,28 @@ def experiment_record(body: dict[str, Any]) -> ExperimentRecord:
     )
 
 
-def run_record(experiment: ExperimentRecord, run_id: str = "a" * 16) -> RunRecord:
+def run_record(
+    experiment: ExperimentRecord,
+    run_id: str = "a" * 16,
+    *,
+    per_case: int = 20_000,
+    per_run: int = 500_000,
+) -> RunRecord:
+    """A run of ``experiment`` as the service registers one: on its capture
+    and content, with a copy of its definition and a budget."""
     return RunRecord(
         run_id=run_id,
         experiment_id=experiment.experiment_id,
+        scenario_id=experiment.scenario_id,
         snapshot_id=experiment.snapshot_id,
+        snapshot_digest=experiment.snapshot_digest,
+        content_id=experiment.content_id,
         parent_run_id=None,
         created_at="2026-01-01T00:00:01.000Z",
         case_count=len(experiment.definition.cases),
+        definition=experiment.definition.model_copy(deep=True),
+        definition_digest=experiment.definition_digest,
+        budget=RunBudget(per_case=per_case, per_run=per_run),
         contracts=CONTRACTS,
         request=RequestIdentity(key_digest=None, request_digest="d" * 64),
     )

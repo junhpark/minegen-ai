@@ -22,6 +22,11 @@ captured or stored:
 
 ``case_id`` is a function of the kind and the nine numbers alone, so it is the
 same in a retry, after a restart and under another label or position.
+
+A definition that is READ BACK from a record is not taken at its word
+(:func:`verify`, PR #69 review 69-03): the identifiers are recomputed from the
+numbers and the same rules are held against what is stored — a record whose
+factors were changed under an unchanged ``caseId`` is not a definition.
 """
 
 from __future__ import annotations
@@ -52,6 +57,7 @@ __all__ = [
     "case_id",
     "normalize",
     "request_digest",
+    "verify",
 ]
 
 DEFINITION_VERSION: Final = "experiment-definition-v1"
@@ -289,6 +295,86 @@ def normalize(request: ExperimentRequest, *, max_cases: int) -> ExperimentDefini
         cases=cases,
         baseline_case_id=baselines[0].case_id,
     )
+
+
+def verify(definition: ExperimentDefinition) -> list[str]:
+    """What is wrong with a STORED definition — empty when it is one that
+    :func:`normalize` could have produced. Pure, and it trusts no identifier:
+
+    * every case holds exactly the nine factors, each in (0, 10];
+    * ``caseId`` is recomputed from the kind and the nine numbers;
+    * the positions are 1, 2, 3 … in the stored order, no two cases are the
+      same nine numbers, and ``baseline`` is set exactly on the case whose
+      factors are all 1 — of which there is exactly one, the one
+      ``baselineCaseId`` names;
+    * with axes: the cases are the product of the axes, in order (the size is
+      compared before the product is generated).
+
+    A reader of a record calls this before it believes what the record says a
+    case IS: a schema says the fields are there, not that they agree."""
+    problems: list[str] = []
+    cases = definition.cases
+    if not cases:
+        return ["it holds no case"]
+    seen: dict[str, int] = {}
+    baselines: list[str] = []
+    sound = True
+    for position, case in enumerate(cases, start=1):
+        where = f"case {position}"
+        if case.ordinal != position:
+            problems.append(f"{where} is recorded at position {case.ordinal}")
+        if set(case.factors) != set(FACTOR_KEYS):
+            problems.append(f"{where} does not hold exactly the nine factors")
+            sound = False
+            continue
+        outside = [key for key in FACTOR_KEYS if not (0.0 < case.factors[key] <= FACTOR_MAX)]
+        if outside:
+            problems.append(f"{where}: {outside[0]} is outside (0, {FACTOR_MAX:g}]")
+        identity = case_id(definition.kind, case.factors)
+        if identity != case.case_id:
+            problems.append(
+                f"{where} is recorded as {case.case_id}; its nine factors make {identity}"
+            )
+        if identity in seen:
+            problems.append(f"{where} is the same nine factors as case {seen[identity]}")
+        else:
+            seen[identity] = position
+        is_baseline = all(value == 1.0 for value in case.factors.values())
+        if case.baseline != is_baseline:
+            problems.append(
+                f"{where} is {'' if case.baseline else 'not '}marked as the baseline and its "
+                f"factors are {'not ' if case.baseline else ''}all 1"
+            )
+        if is_baseline:
+            baselines.append(identity)
+    if sound and len(baselines) != 1:
+        problems.append(
+            f"it holds {len(baselines)} baselines (a case with every factor 1), not one"
+        )
+    elif sound and baselines[0] != definition.baseline_case_id:
+        problems.append("it names another baseline than the case whose factors are all 1")
+    if definition.axes is not None and sound:
+        problems.extend(_axes_problems(definition.axes, cases))
+    return problems
+
+
+def _axes_problems(axes: Sequence[AxisDefinition], cases: Sequence[CaseDefinition]) -> list[str]:
+    keys = [axis.key for axis in axes]
+    if not axes or _repeated(keys) or any(key not in FACTOR_KEYS for key in keys):
+        return ["its axes are not distinct factors"]
+    count = 1
+    for axis in axes:
+        if not axis.values or _repeated(axis.values):
+            return [f"axis {axis.key!r} holds no value, or one more than once"]
+        count *= len(axis.values)
+    if count != len(cases):  # decided from the sizes: nothing is generated to find out
+        return [f"its axes make {count} cases; it holds {len(cases)}"]
+    for case, combination in zip(
+        cases, itertools.product(*(axis.values for axis in axes)), strict=True
+    ):
+        if dict(case.factors) != _nine(dict(zip(keys, combination, strict=True))):
+            return [f"case {case.ordinal} is not the case its axes make at that position"]
+    return []
 
 
 def request_digest(scope: str, request: ExperimentRequest, definition: ExperimentDefinition) -> str:

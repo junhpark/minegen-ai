@@ -29,6 +29,7 @@ import pytest
 import minegen.experiments.runner as runner_module
 import minegen.services.experiment_store as store_module
 from minegen.core.models import SCENARIO_SCHEMA_VERSION
+from minegen.experiments.errors import ExperimentInputsDamagedError
 from minegen.scheduling.builder import MineTimelineBuilder
 from minegen.services.analysis_service import AnalysisService
 from minegen.services.design_service import DesignService
@@ -556,7 +557,8 @@ def _edit(path: Path, change: Any) -> None:
 
 
 def _damaged_run(stack: ExperimentStack, eid: str, evaluations: list[Any]) -> dict[str, Any]:
-    """A run on kept inputs that do not restore: FAILED, nothing evaluated."""
+    """A run on kept BYTES that do not restore (the records are sound, so the
+    run is registered): FAILED, nothing evaluated."""
     made = len(evaluations)
     run = stack.finished(eid)
     assert (run["status"], run["reasonCode"]) == ("FAILED", "INPUTS_DAMAGED"), run["reason"]
@@ -564,6 +566,42 @@ def _damaged_run(stack: ExperimentStack, eid: str, evaluations: list[Any]) -> di
     assert run["counts"]["notRun"] == run["counts"]["total"]
     assert all(c["execution"] == "NOT_RUN" and c["outcome"] is None for c in run["cases"])
     return run
+
+
+def _refused_run(stack: ExperimentStack, eid: str, evaluations: list[Any]) -> list[str]:
+    """A run asked for on a capture record that is not the record the
+    experiment was defined on (PR #69 review 69-02): refused BEFORE it is
+    registered — no run record, no evaluation — and the experiment says so.
+    Returns what is wrong."""
+    made = len(evaluations)
+    runs = stack.experiment(eid).json()["runs"]
+    answer = stack.start(eid)
+    assert _refusal(answer) == (409, "EXPERIMENT_RECORD_DAMAGED"), answer.text
+    assert _refusal(stack.start(eid, {"retryOf": runs[0]["runId"]})) == (
+        409,
+        "EXPERIMENT_RECORD_DAMAGED",
+    )
+    assert len(evaluations) == made
+    view = stack.experiment(eid).json()
+    assert view["runs"] == runs  # nothing was registered
+    problems: list[str] = answer.json()["detail"]["problems"]
+    assert problems and view["integrity"] == {"state": "DAMAGED", "problems": problems}
+    # nothing is derived from a capture that is not established as its own
+    assert view["source"]["relation"] == "UNKNOWN" and view["source"]["differences"] == []
+    assert view["inputs"]["state"] == "UNKNOWN"
+    assert view["newRuns"]["allowed"] is False
+    assert view["newRuns"]["code"] == "EXPERIMENT_RECORD_DAMAGED"
+    assert view["newRuns"]["reasons"] == problems
+    return problems
+
+
+def _restore_reason(stack: ExperimentStack, path: Path) -> str:
+    """The SECOND line behind that refusal: the restore itself, handed the
+    record directly, does not evaluate it either."""
+    record = stack.store.read_snapshot(path.stem)
+    with pytest.raises(ExperimentInputsDamagedError) as refused:
+        stack.service.restore(record)
+    return refused.value.message
 
 
 def test_a04_the_record_of_one_mine_over_the_kept_bytes_of_another_is_never_evaluated(
@@ -617,14 +655,28 @@ def test_a04_the_record_of_one_mine_over_the_kept_bytes_of_another_is_never_eval
         for what, change in cases.items():
             path.write_bytes(sound)
             _edit(path, change)
-            reasons[what] = _damaged_run(stack, eid, evaluations)["reason"]
+            problems = _refused_run(stack, eid, evaluations)
+            assert problems[0].startswith(
+                "capture: it is not the capture this experiment was defined on"
+            ), (what, problems)
+            reasons[what] = _restore_reason(stack, path)
         assert all(reasons.values()), reasons
         assert reasons["another content identifier"] == (
             "the kept inputs restore to another content than the one that was captured"
         )
         assert "does not hold exactly one scenario document" in reasons["no scenario document"]
-        # the stored results of the first run are still what they were
-        assert stack.run(eid, first["runId"]).json() == first
+        # the stored results of the first run are still what they were — the
+        # run's own, with what happened to the experiment as a warning
+        kept = stack.run(eid, first["runId"]).json()
+        assert {**kept, "warnings": []} == first and len(kept["warnings"]) == 1
+        assert kept["warnings"][0].startswith(
+            "the records of this experiment do not belong together any more (capture: "
+        )
+        assert kept["warnings"][0].endswith(
+            f"the results below are this run's own (the definition it was registered with, "
+            f"capture {longhole['snapshot']['snapshotId']} of scenario '{mine.sid}'), "
+            "and they cannot be computed again here"
+        )
 
         # a record that is not a record: the run view of a stored run still answers
         path.write_text("{", encoding="utf-8")

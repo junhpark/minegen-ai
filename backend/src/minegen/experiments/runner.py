@@ -5,8 +5,10 @@
        │          │   ├──► FAILED      no case AVAILABLE, or the run could not go on
        └──────────┴───┴──► CANCELLED   a cancellation left at least one case unrun
 
-One case after another, in the order of the definition, each through
-``evaluate_case`` on the ONE restored snapshot. For every case:
+One case after another, in the order of the definition THE RUN WAS
+REGISTERED WITH (its own copy — the record of the experiment is not looked at
+again), each through ``evaluate_case`` on the ONE restored snapshot. For
+every case:
 
     evaluate → publish its result → count it (progress)
 
@@ -21,6 +23,16 @@ defined is a valid result. And when the run itself fails to obtain an outcome
 (an exception that is not an evaluation answer), the case is an ERROR with a
 code: no outcome is invented for it. ``total`` is always the sum of
 available, not available, evaluation failed, execution errors and not run.
+
+A run computes within a BUDGET (``RunRecord.budget``, in cashflow buckets):
+each case may build a ledger of at most ``perCase`` buckets, and the cases of
+a run together at most ``perRun``. The size is known before the ledger is
+allocated, so a case that needs more is refused THERE — an ERROR with
+``EVALUATION_BUDGET_EXCEEDED``, what it needed and what it was allowed — and
+the run goes on with the next case. Nothing is timed and nothing is left
+computing: the check is a comparison of two integers at one point of the
+evaluation, the same on every machine. The cancellation point is unchanged
+(before each case), and a refused case returns the worker at once.
 
 A cancellation and the end of a run happen in ONE order, under one lock:
 
@@ -48,6 +60,8 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 
 from minegen.analysis.evaluation import (
+    EvaluationBudget,
+    EvaluationBudgetExceededError,
     EvaluationSnapshot,
     WhatIfFactors,
     WhatIfOutcome,
@@ -61,7 +75,6 @@ from minegen.experiments.records import (
     CaseError,
     CaseResult,
     Counts,
-    ExperimentRecord,
     FinalCase,
     ReasonCode,
     RunFinal,
@@ -70,6 +83,7 @@ from minegen.experiments.records import (
 )
 
 __all__ = [
+    "BUDGET_EXCEEDED",
     "Checkpoint",
     "Clock",
     "RunExecution",
@@ -84,6 +98,9 @@ Clock = Callable[[], datetime]
 #: a named point of a run, with the ordinal of the case where there is one —
 #: for a test to wait at, or to stop the process at. A run never depends on it
 Checkpoint = Callable[[str, int | None], None]
+
+#: the code of a case that was not evaluated because of the run's budget
+BUDGET_EXCEEDED = "EVALUATION_BUDGET_EXCEEDED"
 
 REASONS: dict[str, str] = {
     "CANCELLED_BY_REQUEST": "cancelled on request before every case was run",
@@ -180,7 +197,6 @@ def counts_of(total: int, results: Mapping[str, CaseResult]) -> Counts:
 
 
 def build_final(
-    experiment: ExperimentRecord,
     run: RunRecord,
     published: Mapping[str, tuple[CaseResult, PublishedFile]],
     *,
@@ -191,17 +207,18 @@ def build_final(
     interruption_reason: str | None = None,
     evaluations: int | None,
 ) -> RunFinal:
-    """How a run ended, from what it published. Pure.
+    """How a run ended, from what it published and the definition the run
+    was registered with. Pure.
 
     ``interruption`` is why the run could not go on (the process ended, the
     server stopped, a record could not be published, the inputs could not be
     restored): FAILED with that reason, whatever was published before stays.
     Otherwise a requested cancellation that left a case unrun is CANCELLED,
     and a run with every case executed ends as its results say."""
-    cases = experiment.definition.cases
+    cases = run.definition.cases
     results = {case_id: result for case_id, (result, _file) in published.items()}
     counts = counts_of(len(cases), results)
-    baseline_id = experiment.definition.baseline_case_id
+    baseline_id = run.definition.baseline_case_id
     baseline = results[baseline_id].outcome if baseline_id in results else None
     reason_code: ReasonCode | None
     status: str
@@ -260,6 +277,7 @@ def build_final(
             "finishedAt": finished_at,
             "cancelRequestedAt": cancel_requested_at,
             "evaluations": evaluations,
+            "workUnits": sum(result.work_units for result in results.values()),
             "counts": counts,
             "baselineCaseId": baseline_id,
             "cases": table,
@@ -277,7 +295,6 @@ class RunExecution:
 
     def __init__(
         self,
-        experiment: ExperimentRecord,
         run: RunRecord,
         store: RunStore,
         *,
@@ -285,7 +302,8 @@ class RunExecution:
         clock: Clock = utc_now,
         checkpoint: Checkpoint | None = None,
     ) -> None:
-        self.experiment = experiment
+        #: everything the run is: its cases (the copy of the definition it
+        #: was registered with), what it was registered on, and its budget
         self.run = run
         self._store = store
         self._owner = owner
@@ -298,6 +316,8 @@ class RunExecution:
         self._stop = False
         self._current: int | None = None
         self._evaluations = 0
+        #: what the cases of this run have computed, in the unit of its budget
+        self._work_units = 0
         self._published: dict[str, tuple[CaseResult, PublishedFile]] = {}
         self._final: RunFinal | None = None
         #: the final record exists in memory and could not be published
@@ -442,7 +462,7 @@ class RunExecution:
                 "INPUTS_DAMAGED", f"{REASONS['INPUTS_DAMAGED']} ({type(err).__name__})"
             )
         interruption: ReasonCode | None = None
-        for case in self.experiment.definition.cases:
+        for case in self.run.definition.cases:
             with self._lock:
                 if self._cancel_requested_at is not None or self._stop:
                     break
@@ -478,15 +498,32 @@ class RunExecution:
 
     def _stop_left_a_case(self) -> bool:
         with self._lock:
-            return self._stop and len(self._published) < len(self.experiment.definition.cases)
+            return self._stop and len(self._published) < len(self.run.definition.cases)
 
     def _evaluate(self, snapshot: EvaluationSnapshot, case: CaseDefinition) -> CaseResult:
         started_at = timestamp(self._clock)
         t0 = time.perf_counter()
         outcome: WhatIfOutcome | None = None
         error: CaseError | None = None
+        limits = self.run.budget
+        with self._lock:
+            left = max(limits.per_run - self._work_units, 0)
+        budget = EvaluationBudget(limit=min(limits.per_case, left))
         try:
-            outcome = evaluate_case(snapshot, WhatIfFactors.model_validate(case.factors))
+            outcome = evaluate_case(
+                snapshot, WhatIfFactors.model_validate(case.factors), budget=budget
+            )
+        except EvaluationBudgetExceededError as err:
+            # decided before the ledger was allocated: nothing of that size
+            # was computed, the case has no outcome, and the next case is run
+            budget.charged = 0
+            error = CaseError(
+                code=BUDGET_EXCEEDED,
+                stage="BUDGET",
+                needed=err.needed,
+                limit=err.limit,
+                scope="CASE" if err.needed > limits.per_case else "RUN",
+            )
         except Exception as err:
             # the RUN failed to obtain an answer: a code and a stage — no
             # outcome is made up, and the next case is still run
@@ -494,6 +531,7 @@ class RunExecution:
         finally:
             with self._lock:
                 self._evaluations += 1
+                self._work_units += budget.charged
         return CaseResult(
             experiment_id=self.run.experiment_id,
             run_id=self.run.run_id,
@@ -505,6 +543,7 @@ class RunExecution:
             execution="COMPLETED" if outcome is not None else "ERROR",
             outcome=outcome,
             error=error,
+            work_units=budget.charged,
             started_at=started_at,
             finished_at=timestamp(self._clock),
             seconds=round(time.perf_counter() - t0, 6),
@@ -518,7 +557,6 @@ class RunExecution:
 
     def _finish_locked(self, interruption: ReasonCode | None, reason: str | None) -> RunFinal:
         final = build_final(
-            self.experiment,
             self.run,
             self._published,
             started_at=self._started_at,
@@ -542,7 +580,6 @@ class RunExecution:
             # a failure after a restart.
             self._unpublished = err
             final = build_final(
-                self.experiment,
                 self.run,
                 self._published,
                 started_at=self._started_at,
