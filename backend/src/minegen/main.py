@@ -5,6 +5,7 @@ Run locally:  uvicorn minegen.main:app --reload --app-dir src
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -21,6 +22,7 @@ from minegen.api import (
     demos,
     design,
     exchange,
+    experiments,
     health,
     infrastructure,
     jobs,
@@ -30,9 +32,10 @@ from minegen.api import (
     world,
 )
 from minegen.api.demo_guard import refuse_demo_writes
-from minegen.api.deps import get_demo_materializer
+from minegen.api.deps import get_demo_materializer, get_experiment_service
 from minegen.config import get_settings
 from minegen.services.demo_materializer import DemoMaterializer
+from minegen.services.experiment_service import ExperimentService
 from minegen.services.scenario_migration import UnsupportedSchemaVersionError
 
 API_PREFIX = "/api/v1"
@@ -93,7 +96,41 @@ def create_app(
         # or the baker itself (they pass / configure autobake off)
         if enabled:
             (materializer or get_demo_materializer()).start()
-        yield
+        # Phase 24 (rule 237): the experiment service takes its store and ends
+        # the runs a dead process left — at start-up, when there IS a store to
+        # look at (nothing is built or created for an application that never
+        # had an experiment; the first request that changes something starts
+        # the service then). When the application stops, the worker stops.
+        # A service handed in by an override belongs to whoever made it: it is
+        # started here like the product's and is NOT closed by this application.
+        override = _app.dependency_overrides.get(get_experiment_service)
+        if override is not None:
+            started: ExperimentService | None = override()
+        elif settings.experiments_dir.is_dir():
+            started = get_experiment_service()
+        else:
+            started = None
+        if started is not None and started.store.root.is_dir():
+            try:
+                started.start()
+            except Exception:
+                # A store that cannot be taken (a lock file that cannot be
+                # opened, a link planted in it, a read-only volume) is the
+                # experiments' problem alone: every other route is served, and
+                # the first experiment request that changes something asks for
+                # the store again and answers with what is wrong.
+                logging.getLogger("minegen.experiments").warning(
+                    "the experiment store could not be taken at start-up; "
+                    "experiments stay readable and the next request tries again",
+                    exc_info=True,
+                )
+        try:
+            yield
+        finally:
+            if get_experiment_service.cache_info().currsize:
+                get_experiment_service().close()
+                # a later application of this process gets a service of its own
+                get_experiment_service.cache_clear()
 
     app = FastAPI(
         title=settings.app_name,
@@ -140,6 +177,10 @@ def create_app(
     api.include_router(adapters.router, dependencies=demo_guard)
     api.include_router(analysis.router, dependencies=demo_guard)
     api.include_router(results.router, dependencies=demo_guard)
+    # Phase 24: creating an experiment names a scenario (a demo is refused as
+    # any other POST on it); everything else answers from the experiment store
+    api.include_router(experiments.scenario_router, dependencies=demo_guard)
+    api.include_router(experiments.router)
     app.include_router(api)
     app.include_router(jobs.ws_router)
     return app

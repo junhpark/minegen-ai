@@ -35,9 +35,47 @@ class Settings(BaseSettings):
         ),
     )
 
+    experiments_max_cases: int = Field(
+        default=100,
+        ge=1,
+        le=9999,
+        description=(
+            "Phase 24: the most cases one experiment may hold (rule 237). At most 9999: "
+            "a case result is stored under its four-digit ordinal."
+        ),
+    )
+    experiments_max_pending_runs: int = Field(
+        default=8,
+        ge=1,
+        description="Phase 24: the most experiment runs that may wait or run at once.",
+    )
+    experiments_min_free_bytes: int = Field(
+        default=64 * 1024 * 1024,
+        ge=0,
+        description=(
+            "Phase 24: free space that stays in reserve — a request that would leave "
+            "less is 507 EXPERIMENT_STORAGE_INSUFFICIENT."
+        ),
+    )
+    engine_sha: str | None = Field(
+        default=None,
+        description=(
+            "Phase 24: the commit of the deployed code, recorded with every experiment "
+            "result (MINEGEN_ENGINE_SHA). Unset: the commit of the checkout, if it is one."
+        ),
+    )
+
     @property
     def scenarios_dir(self) -> Path:
         return self.data_dir / "scenarios"
+
+    @property
+    def experiments_dir(self) -> Path:
+        """Phase 24 (rule 237): the experiment store — kept inputs, definitions,
+        runs and results (``data/experiments/``), beside and never inside
+        ``data/scenarios/``. ``services/experiment_store.py`` is its one writer,
+        and it writes nowhere else."""
+        return self.data_dir / "experiments"
 
     @property
     def demos_dir(self) -> Path:

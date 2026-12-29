@@ -534,8 +534,17 @@ WRITE_MODES = frozenset({"w", "a", "x", "+"})
 #: installed by ``results/store.py::publish`` through ``publish_bytes`` (the
 #: write authority). Named as one function so any path-bound ``savez`` added
 #: to the results package still fails this proof.
+#: Phase 24 (rule 237): ``services/experiment_store.py::_open_owner_lock``
+#: is ``os.open(<root>/.owner.lock, O_RDWR | O_CREAT)`` — the EMPTY file the
+#: single-owner ``flock`` of the experiment store is taken on. No byte is
+#: ever written to it and nothing reads it; it is not a record. A lock cannot
+#: be an atomic publication (it has to be the SAME inode for every process
+#: that asks), so it cannot go through ``publish_bytes``. Every record of
+#: that store is written by ``publish_bytes``. Named as one function so any
+#: other write added to the experiment store still fails this proof.
 ALLOWED_WRITES: dict[str, tuple[str, ...]] = {
     "results/normalization.py": ("npz_bytes",),
+    "services/experiment_store.py": ("_open_owner_lock",),
     "regression/golden.py": ("write_report",),
     "regression/layout_v2.py": ("write_report",),
     "regression/warped_vein.py": ("write_report",),

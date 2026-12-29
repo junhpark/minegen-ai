@@ -68,7 +68,7 @@ import json
 import threading
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, Final
 
 from minegen.analysis.economics import canonical_json, config_revision
 from minegen.analysis.models import AnalysisSources
@@ -99,6 +99,7 @@ from minegen.core.artifacts import (
 #: three request / result types are re-exported so that a caller of the entry
 #: needs no other module of the analysis.
 __all__ = [
+    "EVALUATION_CONTRACT",
     "EvaluationProvenance",
     "EvaluationProvenanceMismatchError",
     "EvaluationSnapshot",
@@ -109,6 +110,15 @@ __all__ = [
     "evaluate_case",
     "evaluate_sensitivity",
 ]
+
+#: The version of WHAT AN EVALUATION MEANS — which quantities an outcome
+#: carries, their units, how a status is decided and what a factor multiplies.
+#: A stored result names the contract it was computed under (Phase 24, rule
+#: 237), so a number computed under one meaning is never read as a number of
+#: another. It moves ONLY with such a change: a refactoring, a faster
+#: evaluation or a new field elsewhere leaves it alone, and the commit of the
+#: code is recorded separately by whoever stores a result.
+EVALUATION_CONTRACT: Final = "evaluation-v1"
 
 
 @dataclass(frozen=True)

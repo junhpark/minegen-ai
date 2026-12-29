@@ -11,6 +11,8 @@ from minegen.services.demo_materializer import DemoMaterializer
 from minegen.services.demo_service import DemoService
 from minegen.services.design_service import DesignService
 from minegen.services.exchange_service import ExchangeService
+from minegen.services.experiment_service import ExperimentService, engine_revision
+from minegen.services.experiment_store import ExperimentStore
 from minegen.services.infrastructure_service import InfrastructureService
 from minegen.services.job_service import JobService
 from minegen.services.result_service import ResultService
@@ -73,6 +75,21 @@ def get_exchange_service() -> ExchangeService:
 @lru_cache
 def get_analysis_service() -> AnalysisService:
     return AnalysisService(get_scenario_store())
+
+
+@lru_cache
+def get_experiment_service() -> ExperimentService:
+    """Phase 24 (rule 237): ONE experiment service per process — it owns the
+    experiment store and the one worker that runs experiments."""
+    settings = get_settings()
+    return ExperimentService(
+        get_analysis_service(),
+        ExperimentStore(settings.experiments_dir),
+        max_cases=settings.experiments_max_cases,
+        max_pending_runs=settings.experiments_max_pending_runs,
+        min_free_bytes=settings.experiments_min_free_bytes,
+        engine_sha=engine_revision(settings.engine_sha),
+    )
 
 
 @lru_cache

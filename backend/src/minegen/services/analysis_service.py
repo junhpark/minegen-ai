@@ -11,6 +11,18 @@ evaluation itself is ``minegen.analysis.evaluation`` and reads the snapshot
 alone. ``capture_evaluation`` hands the snapshot out for evaluations that are
 not a live request, through a read that cannot write.
 
+Keeping a capture (Phase 24, rule 237): ``capture_evaluation_record`` hands
+out, beside the snapshot, WHAT THE CAPTURE OBSERVED byte for byte
+(:class:`EvaluationObservation` — the scenario document, the world commit
+record, every file of the read set with its revision, the validated
+assumptions), and ``restore_evaluation`` builds the snapshot again from such
+an observation through the SAME pure half of the capture: the same reader,
+the same pair / revision / ramp checks, the same consistency checks. Nothing
+of a mine is read on the way back — an observation that was kept is evaluated
+whatever happened to the mine it came from. ``observe_evaluation_sources``
+answers the other question, whether the mine is still what was observed,
+from the files' stat identities alone.
+
 Snapshot consistency (directive §10; PR #48 review blocker): the scenario
 document is read through the ONE bound read (``ScenarioStore.get_bound``,
 stat → get → re-stat) and the artifact snapshot is taken with
@@ -29,7 +41,12 @@ consistency set.
 
 from __future__ import annotations
 
+import json
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
+
+from pydantic import ValidationError
 
 from minegen.analysis.builder import AnalysisInputs, SourceRead, build_analysis
 from minegen.analysis.capacity.builder import (
@@ -46,6 +63,9 @@ from minegen.analysis.economics import (
     EconomicsConfig,
     EconomicsConfigResponse,
     EconomicsObservation,
+    canonical_json,
+    config_revision,
+    economics_path,
     observe_economics,
     write_economics,
 )
@@ -76,11 +96,13 @@ from minegen.core.artifacts import (
     LEVELS_ARTIFACT,
     NETWORK_ARTIFACT,
     RAMP_SOURCE_FILE,
+    SCENARIO_FILE,
     SHAFTS_ARTIFACT,
     STOPES_ARTIFACT,
     TIMELINE_ARTIFACT,
 )
-from minegen.core.models import Scenario
+from minegen.core.models import SCENARIO_SCHEMA_VERSION, Scenario
+from minegen.core.revision import file_revision
 from minegen.core.world_record import WORLD_RECORD_FILE
 from minegen.services.artifact_errors import (
     ArtifactMalformedError,
@@ -92,6 +114,7 @@ from minegen.services.artifact_reader import (
     ArtifactRead,
     ArtifactReader,
     ArtifactSnapshot,
+    FileObservation,
 )
 from minegen.services.effective_ramp import RAMP_FILES, resolve_effective_ramp
 from minegen.services.scenario_service import ScenarioStore
@@ -101,6 +124,10 @@ __all__ = [
     "LAYOUT_COMPARISON_ARTIFACTS",
     "SENSITIVITY_ARTIFACTS",
     "AnalysisService",
+    "CapturedEvaluation",
+    "EvaluationObservation",
+    "EvaluationRecordUnsupportedError",
+    "EvaluationSourceState",
 ]
 
 #: the derived artifacts the analysis consumes (development authority,
@@ -124,6 +151,80 @@ LAYOUT_COMPARISON_ARTIFACTS: tuple[str, ...] = (
     LEVEL_ACCESSES_ARTIFACT,
     RAMP_SOURCE_FILE,
 )
+
+
+@dataclass(frozen=True)
+class EvaluationObservation:
+    """What ONE evaluation capture observed, byte for byte — everything the
+    pure half of the capture reads, and nothing it does not: no world arrays,
+    no mesh. Kept (Phase 24), it is the way back to the snapshot:
+    ``AnalysisService.restore_evaluation``.
+
+    The revisions are the ones the capture observed (they say where the bytes
+    came from and are what the reader's revision checks compare); the bytes
+    are the content. A file that was not there is recorded as absent, one that
+    was there and could not be read as present without bytes — each restores
+    to exactly what the capture saw."""
+
+    #: the id the scenario was captured under (the world commit record names it)
+    scenario_id: str
+    scenario_revision: str
+    #: ``scenario.json`` at that revision
+    scenario_data: bytes
+    arrays_revision: str | None
+    world_record: FileObservation
+    #: every derived file of the read set, sorted by name
+    files: tuple[FileObservation, ...]
+    #: the validated assumptions in their canonical form (what
+    #: ``write_economics`` writes); ``None`` = not configured
+    economics_data: bytes | None
+    economics_file_revision: str | None
+
+
+@dataclass(frozen=True)
+class CapturedEvaluation:
+    """A capture for the record: the snapshot, and what it was built from."""
+
+    snapshot: EvaluationSnapshot
+    observation: EvaluationObservation
+
+
+@dataclass(frozen=True)
+class EvaluationSourceState:
+    """The files an evaluation capture observes, as they are at ONE instant —
+    stat identities only, no document read. ``fingerprint()`` is comparable
+    with ``EvaluationProvenance.fingerprint()``: equal exactly when no observed
+    file was created, removed or written since that capture."""
+
+    scenario_revision: str
+    arrays_revision: str | None
+    world_record: ObservedFile
+    files: tuple[ObservedFile, ...]
+    economics_file_revision: str | None
+
+    def fingerprint(self) -> tuple[Any, ...]:
+        return (
+            self.scenario_revision,
+            self.arrays_revision,
+            (self.world_record.present, self.world_record.revision),
+            tuple((f.name, f.present, f.revision) for f in self.files),
+            self.economics_file_revision,
+        )
+
+
+class EvaluationRecordUnsupportedError(Exception):
+    """A kept observation that this build cannot evaluate again: its scenario
+    document is of another schema version. Nothing is migrated on the way
+    back — the results stored with it stay readable, a new evaluation of it is
+    refused. Internal (no route raises it)."""
+
+    def __init__(self, found_version: int, current_version: int) -> None:
+        self.found_version = found_version
+        self.current_version = current_version
+        super().__init__(
+            f"the kept scenario document is of schemaVersion {found_version}; this build "
+            f"evaluates schemaVersion {current_version} and migrates nothing it kept"
+        )
 
 
 class AnalysisService:
@@ -209,7 +310,20 @@ class AnalysisService:
             scenario_id, artifacts, expect_scenario_revision=scenario_revision
         )
         economics = observe_economics(self.store, scenario_id)
-        assert snapshot.scenario_revision == scenario_revision  # bound above
+        inputs = self._inputs_of(scenario, scenario_revision, snapshot, economics)
+        return inputs, snapshot, economics
+
+    def _inputs_of(
+        self,
+        scenario: Scenario,
+        scenario_revision: str,
+        snapshot: ArtifactSnapshot,
+        economics: EconomicsObservation,
+    ) -> AnalysisInputs:
+        """The three typed sources of ONE observation. PURE: every byte was
+        observed before this is called — by the reader under the store lock
+        (a capture), or by a capture long ago (a restore)."""
+        assert snapshot.scenario_revision == scenario_revision  # bound by the caller
         world_generated = True
         try:
             self._reader.require_world(snapshot)
@@ -218,7 +332,7 @@ class AnalysisService:
         network = self._optional(snapshot, NETWORK_ARTIFACT) if world_generated else None
         production = self._optional(snapshot, STOPES_ARTIFACT) if world_generated else None
         timeline = self._optional(snapshot, TIMELINE_ARTIFACT) if world_generated else None
-        inputs = AnalysisInputs(
+        return AnalysisInputs(
             scenario=scenario,
             scenario_revision=scenario_revision,
             world_generated=world_generated,
@@ -228,7 +342,6 @@ class AnalysisService:
             economics=economics.config,
             economics_revision=economics.revision,
         )
-        return inputs, snapshot, economics
 
     def _verify_unmoved(
         self,
@@ -297,6 +410,16 @@ class AnalysisService:
         inputs, snapshot, economics = self._inputs_at(
             scenario_id, scenario, scenario_revision, SENSITIVITY_ARTIFACTS
         )
+        return self._evaluation_of(inputs, snapshot, economics)
+
+    def _evaluation_of(
+        self, inputs: AnalysisInputs, snapshot: ArtifactSnapshot, economics: EconomicsObservation
+    ) -> tuple[EvaluationSnapshot, Any]:
+        """The snapshot of ONE observation and the fingerprint of what was
+        observed. PURE (see ``_inputs_of``): the reader's pair, revision and
+        ramp checks run on the observed bytes and revisions, wherever those
+        were observed."""
+        scenario, scenario_revision = inputs.scenario, inputs.scenario_revision
         ramp: dict[str, Any] | None = None
         levels: dict[str, Any] | None = None
         accesses: dict[str, Any] | None = None
@@ -371,6 +494,11 @@ class AnalysisService:
         analysis's consistency checks; and, as the LAST thing before the
         snapshot is handed out, every observed file observed again and
         compared (``ReadSnapshotChangedError`` when one moved)."""
+        return self._capture(scenario_id, expected_scenario_revision)[0]
+
+    def _capture(
+        self, scenario_id: str, expected_scenario_revision: str | None
+    ) -> tuple[EvaluationSnapshot, Scenario, ArtifactSnapshot, EconomicsObservation]:
         scenario, scenario_revision = self.store.read_bound(scenario_id)
         if (
             expected_scenario_revision is not None
@@ -381,12 +509,147 @@ class AnalysisService:
                 f"scenario.json is at revision {scenario_revision}, "
                 f"not the expected {expected_scenario_revision}",
             )
-        captured, fingerprint = self._evaluation_at(scenario_id, scenario, scenario_revision)
+        inputs, observed, economics = self._inputs_at(
+            scenario_id, scenario, scenario_revision, SENSITIVITY_ARTIFACTS
+        )
+        captured, fingerprint = self._evaluation_of(inputs, observed, economics)
         captured.verify()
         self._verify_fingerprint(
             scenario_id, fingerprint, "the evaluation inputs were captured", SENSITIVITY_ARTIFACTS
         )
+        return captured, scenario, observed, economics
+
+    def capture_evaluation_record(
+        self, scenario_id: str, expected_scenario_revision: str | None = None
+    ) -> CapturedEvaluation:
+        """:meth:`capture_evaluation`, and beside the snapshot what the
+        capture OBSERVED, byte for byte — to be kept and evaluated again
+        later (:meth:`restore_evaluation`). The same read that cannot write,
+        the same checks, the same refusals; ONE capture of the mine.
+
+        The bytes are the ones the snapshot was built from: the scenario
+        document is the observation of the artifact snapshot, taken under the
+        same lock hold and at the same revision as the bound read, and it is
+        held against the document the snapshot carries before it is handed
+        out."""
+        captured, scenario, observed, economics = self._capture(
+            scenario_id, expected_scenario_revision
+        )
+        data = observed.scenario_data
+        if data is None or observed.scenario_revision is None:
+            raise ArtifactMalformedError(SCENARIO_FILE, "its bytes could not be read")
+        if self._scenario_of(data) != scenario:
+            raise ReadSnapshotChangedError(
+                scenario_id, "scenario.json changed while the evaluation inputs were captured"
+            )
+        return CapturedEvaluation(
+            snapshot=captured,
+            observation=EvaluationObservation(
+                scenario_id=observed.scenario_id,
+                scenario_revision=observed.scenario_revision,
+                scenario_data=data,
+                arrays_revision=observed.arrays_revision,
+                world_record=observed.world_record,
+                files=tuple(obs for _name, obs in sorted(observed.files.items())),
+                economics_data=(
+                    None
+                    if economics.config is None
+                    else canonical_json(economics.config).encode("utf-8")
+                ),
+                economics_file_revision=economics.file_revision,
+            ),
+        )
+
+    @staticmethod
+    def _scenario_of(data: bytes) -> Scenario:
+        """The scenario document of kept bytes, as ``ScenarioStore.read_bound``
+        decides it: the current schema version or nothing."""
+        raw = json.loads(data.decode("utf-8"))
+        if not isinstance(raw, dict):
+            raise ArtifactMalformedError(SCENARIO_FILE, "is not a JSON object")
+        declared: Any = raw.get("schemaVersion", raw.get("schema_version", 1))
+        version = int(declared)
+        if version != SCENARIO_SCHEMA_VERSION:
+            raise EvaluationRecordUnsupportedError(version, SCENARIO_SCHEMA_VERSION)
+        return Scenario.model_validate(raw)
+
+    def restore_evaluation(self, observation: EvaluationObservation) -> EvaluationSnapshot:
+        """The snapshot of a KEPT observation — the pure half of the capture
+        again, on the bytes and revisions the capture observed.
+
+        READS NO MINE: not the store, not a file. Whatever became of the
+        scenario the observation was taken from, the answer is the same; and
+        nothing of a mine that exists today is put in the place of something
+        the observation lacks. Every check of the capture runs: the document
+        and the assumptions are validated, the world record is held against
+        the recorded revisions, each source is read by the artifact reader
+        (type, shape, the selection / level-access pair, the recorded upstream
+        revisions, the Effective Ramp of the recorded active source), the
+        snapshot refuses a record that does not describe its inputs, and the
+        analysis's consistency checks run before it is handed out. What a
+        check raises is raised here; the caller decides what a damaged record
+        means."""
+        scenario = self._scenario_of(observation.scenario_data)
+        config: EconomicsConfig | None = None
+        if observation.economics_data is not None:
+            try:
+                config = EconomicsConfig.model_validate(json.loads(observation.economics_data))
+            except (ValueError, ValidationError) as err:
+                raise ArtifactMalformedError(
+                    "economics.json", "the kept assumptions do not validate"
+                ) from err
+        economics = EconomicsObservation(
+            config,
+            None if config is None else config_revision(config),
+            observation.economics_file_revision,
+        )
+        observed = ArtifactSnapshot(
+            scenario_id=observation.scenario_id,
+            scenario_revision=observation.scenario_revision,
+            arrays_revision=observation.arrays_revision,
+            world_record=observation.world_record,
+            files={obs.name: obs for obs in observation.files},
+            scenario_data=observation.scenario_data,
+        )
+        inputs = self._inputs_of(scenario, observation.scenario_revision, observed, economics)
+        captured, _fingerprint = self._evaluation_of(inputs, observed, economics)
+        captured.verify()
         return captured
+
+    def observe_evaluation_sources(
+        self, scenario_id: str, names: Sequence[str]
+    ) -> EvaluationSourceState | None:
+        """The stat identities, NOW, of the files an evaluation capture
+        observes — the scenario document, the world arrays and commit record,
+        the derived files ``names`` (the names a provenance recorded) and the
+        assumption file — under one lock hold. ``None`` when there is no
+        scenario document. Reads no document and never writes; an error of
+        the file system is raised as it is (the caller cannot tell then
+        whether the mine moved)."""
+        path = self.store.scenario_path(scenario_id)
+        if not path.is_file():
+            return None
+        derived = self.store.derived_dir(scenario_id)
+        with self.store.lock(scenario_id):
+            scenario_revision = file_revision(path)
+            if scenario_revision is None:
+                return None
+            arrays_revision = file_revision(self.store.arrays_path(scenario_id))
+            world = file_revision(derived / WORLD_RECORD_FILE)
+            files = tuple(
+                ObservedFile(name, revision is not None, revision)
+                for name, revision in (
+                    (name, file_revision(derived / name)) for name in sorted(names)
+                )
+            )
+            economics = file_revision(economics_path(self.store, scenario_id))
+        return EvaluationSourceState(
+            scenario_revision=scenario_revision,
+            arrays_revision=arrays_revision,
+            world_record=ObservedFile(WORLD_RECORD_FILE, world is not None, world),
+            files=files,
+            economics_file_revision=economics,
+        )
 
     def sensitivity(
         self, scenario_id: str, perturbations_pct: tuple[float, ...] | None = None

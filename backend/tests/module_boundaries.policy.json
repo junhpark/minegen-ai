@@ -142,7 +142,7 @@
       "owner": "experiments",
       "role": "experiment",
       "include": ["experiments/**"],
-      "what": "reserved for 24A: experiment runs over the public evaluation entry"
+      "what": "experiments (Phase 24): definitions, run records and the order of a run, over the public evaluation entry"
     },
     {
       "owner": "optimization",
@@ -236,9 +236,9 @@
     {
       "members": [
         "api/adapters.py", "api/analysis.py", "api/demo_guard.py", "api/demos.py", "api/deps.py",
-        "api/design.py", "api/exchange.py", "api/infrastructure.py", "api/jobs.py", "api/network.py",
-        "api/results.py", "api/scenarios.py", "api/world.py", "demos/bake.py", "main.py",
-        "services/demo_materializer.py"
+        "api/design.py", "api/exchange.py", "api/experiments.py", "api/infrastructure.py",
+        "api/jobs.py", "api/network.py", "api/results.py", "api/scenarios.py", "api/world.py",
+        "demos/bake.py", "main.py", "services/demo_materializer.py"
       ],
       "edges": [
         ["api/adapters.py", "api/deps.py"],
@@ -248,6 +248,7 @@
         ["api/deps.py", "services/demo_materializer.py"],
         ["api/design.py", "api/deps.py"],
         ["api/exchange.py", "api/deps.py"],
+        ["api/experiments.py", "api/deps.py"],
         ["api/infrastructure.py", "api/deps.py"],
         ["api/jobs.py", "api/deps.py"],
         ["api/network.py", "api/deps.py"],
@@ -263,6 +264,7 @@
         ["main.py", "api/deps.py"],
         ["main.py", "api/design.py"],
         ["main.py", "api/exchange.py"],
+        ["main.py", "api/experiments.py"],
         ["main.py", "api/infrastructure.py"],
         ["main.py", "api/jobs.py"],
         ["main.py", "api/network.py"],
@@ -337,6 +339,12 @@
       "reason": "the design stage routes (generate, select, activate, reset, ramp source)"
     },
     {
+      "file": "api/experiments.py",
+      "functions": ["cancel_run", "create_experiment", "start_run"],
+      "target": "the experiment store (data/experiments/)",
+      "reason": "Phase 24: defining an experiment, registering a run and cancelling one. The three GET routes of the same router read only"
+    },
+    {
       "file": "api/infrastructure.py",
       "functions": ["generate_communication", "generate_sensors"],
       "target": "derived/communication.json, derived/sensors.json",
@@ -371,6 +379,12 @@
       "functions": ["DemoBaker.bake", "write_index"],
       "target": "the demos directory and its index",
       "reason": "the demo baker"
+    },
+    {
+      "file": "main.py",
+      "functions": ["create_app.lifespan"],
+      "target": "the experiment store (data/experiments/)",
+      "reason": "Phase 24: at start-up the application starts the experiment service, which ends the runs a dead process left (one final record each); at shut-down it stops the worker, whose runs end the same way. Nothing is created for an application that never had an experiment"
     },
     {
       "file": "regression/__main__.py",
@@ -432,6 +446,28 @@
       "functions": ["write_ramp_source"],
       "target": "derived/ramp_source.json",
       "reason": "the ramp-source switch"
+    },
+    {
+      "file": "services/experiment_service.py",
+      "functions": [
+        "ExperimentService._keep", "ExperimentService._owner", "ExperimentService._recover",
+        "ExperimentService.cancel_run", "ExperimentService.create", "ExperimentService.start",
+        "ExperimentService.start_run"
+      ],
+      "target": "the experiment store (data/experiments/)",
+      "reason": "Phase 24: keeping a capture, recording an experiment and a run, and ending the runs a dead process left when this process takes the store. get, list, get_run, restore and wait are not here: looking at an experiment writes nothing"
+    },
+    {
+      "file": "services/experiment_store.py",
+      "functions": [
+        "ExperimentStore._appear", "ExperimentStore._publish", "ExperimentStore.claim_key",
+        "ExperimentStore.create_run", "ExperimentStore.publish_case",
+        "ExperimentStore.publish_experiment", "ExperimentStore.publish_final",
+        "ExperimentStore.publish_snapshot", "ExperimentStore.put_blob",
+        "ExperimentStore.write_progress"
+      ],
+      "target": "the experiment store (data/experiments/) and nothing else",
+      "reason": "Phase 24: the one writer of the experiment root. Every path is built below that root from checked identifiers; no scenario directory is ever named"
     },
     {
       "file": "services/infrastructure_service.py",
