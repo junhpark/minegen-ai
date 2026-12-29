@@ -2812,6 +2812,64 @@ one after another on one thread of the server
 process; the scenario's job slot (`JobService`) is not used and no lock of
 the scenario is held while a case is evaluated.
 
+**Which records belong together is decided in one place** (PR #69 review
+69-02 / 69-03 / 69-04). The store reads a record back checked — format,
+schema, the identifier of its path. That says a record IS a record, not that
+it is the record another record MEANS: an experiment whose `snapshotId` was
+set to the sound capture of another mine read SAME / OK and a retry ran the
+other mine under it; a definition changed under an unchanged `caseId` was
+shown beside the numbers of the old one and then run. So a reference is never
+an identifier alone:
+
+| reference | held by | found when it does not hold |
+| --- | --- | --- |
+| experiment → capture | `snapshotDigest` (SHA-256 of the canonical capture record), and `scenarioId`, `contentId`, the currency and the kept size against that record | another mine's capture, this mine's at another revision, a second capture of equal content, an edited capture record |
+| experiment → its definition | `definitionDigest`, and `definitions.verify` on what is stored: every `caseId` recomputed from the nine numbers, positions, duplicates, the one baseline, the product of the axes (its size before its values) | a factor changed under an unchanged identifier, cases swapped, removed or doubled, a moved baseline |
+| run → what it computed | a COPY of the definition with its digest; `scenarioId`, `snapshotId` + digest, `contentId` | a run of another definition, capture or content than the experiment holds now |
+| result → its case | the run's own case: position, factors, baseline flag, and `outcome.factors` | a result of other factors, at another position, or an outcome computed with other factors — also when the final record was made to agree with it |
+| record → this build | `contracts.evaluationContract` ∈ `SUPPORTED_EVALUATION_CONTRACTS`, `storeFormat` | a contract this build does not evaluate (the engine commit is not one) |
+
+`experiments/integrity.py` is pure — records in, a list of what is wrong out
+— and `ExperimentService._bound` is the one path every request about an
+experiment takes to it. What follows from a broken reference is the same
+everywhere: the record is shown as it is stored with `integrity: DAMAGED`,
+NOTHING is derived from a capture that is not established as the
+experiment's own (no comparison with a mine, no check of kept bytes), a run
+or a retry is refused before a run record, a place in the queue or an
+evaluation exists, and a run that is stored is read from its OWN records —
+`run_view` takes no experiment at all, so the factors beside a number are the
+factors it was computed with. A contract that is not evaluated makes an
+experiment read-only; another engine commit under the same contract does not.
+Recovery of a dead run needs the run's records only. Nothing is repaired.
+
+**A run computes within a budget** (PR #69 review; Park's decision: keep the
+factor range, bound the work). The one quantity of an evaluation that grows
+without bound with a factor is the number of cashflow buckets — a
+schedule-rate factor far below 1 stretches the mine's life, and the ledger,
+the discounting and the IRR search are each linear in the buckets that life
+is cut into. That number is known before the ledger is allocated, so the
+limit is decided THERE (`EvaluationBudget.charge` in `evaluate_what_if`, just
+before `economics_ledger`): no clock, no thread left computing, the same
+answer on every machine. A run is registered with `{perCase, perRun}`
+(`MINEGEN_EXPERIMENTS_CASE_BUDGET` 20,000, `…_RUN_BUDGET` 500,000) and each
+case gets `min(perCase, what is left of perRun)`; a case that needs more is
+an ERROR with `EVALUATION_BUDGET_EXCEEDED`, what it needed and what it was
+allowed, and the run goes on. Measured on the four reference mines (cashflow
+buckets a case): Longhole 37 at the baseline, 46 over the 3 × 3 grid, 356
+with both schedule rates at 0.1; Cut & Fill V1 1,095 / 1,143 / 2,821; V2
+475 / 523 / 2,202; Room & Pillar 1,378 / 1,459 / 4,314 — and about 0.13 ms a
+bucket (184 → 0.10 s, 1,525 → 0.23 s, 14,934 → 2.0 s). 20,000 is 4.6 × the
+largest of these and about three seconds of one core; `miningRate` 1e-5 on
+the Longhole mine needs 149,020 and is refused in 0.09 s. The evaluation
+without a budget — both live routes — is unchanged, and so is
+`EVALUATION_CONTRACT`.
+
+**One service per process, also for its first requests** (69-01).
+`api/deps.get_experiment_service` builds the service under a lock and looks
+again inside it; `lru_cache` ran its function for every caller that found the
+cache empty, and the instance that was not kept could take the store. The
+lifespan stops THE instance of the process (`close_experiment_service`).
+
 **What the original mine notices.** One capture when an experiment is created
 (the same lock-held read an analysis request makes) and a `stat` of its files
 when an experiment is opened (`observe_evaluation_sources` → `source.relation`
@@ -2843,11 +2901,18 @@ path list, size, `mtime_ns`, content hash.
   commit of a checkout that tracks the package and in which it is unmodified;
   otherwise it is recorded as unknown. In a development checkout it is read
   when the experiment service is first built, not when the process started.
-- A factor is any number in (0, 10], as in the existing what-if. A
-  schedule-rate factor far below 1 makes ONE evaluation take seconds to minutes and
-  more (measured on the reference Longhole mine, one evaluation: `miningRate`
-  0.01 0.06 s, 0.001 0.24 s, 1e-4 1.7 s, 1e-5 16 s and then an
-  `OverflowError`; the cost grows as 1 / factor) — in the single route as well.
-  A cancellation and a stop are honoured between cases, so such a case holds
-  the one worker until it ends. Bounding it is an open decision, not made
-  here.
+- The record checks (`experiments/integrity.py`) find records that do not
+  belong together. They are not a signature: whoever rewrites the experiment
+  record, its digests and its identifiers consistently has made another
+  experiment — it then runs as itself, and the runs that were registered
+  before are told apart from it and are not retried.
+- The record format changed inside PR #69 (the digests, the run's copy of
+  the definition, the budget, the work units) and is still
+  `experiment-store-v1`: no build with the earlier shape was ever merged. A
+  store written by an earlier commit of the PR does not validate and answers
+  409 `EXPERIMENT_RECORD_DAMAGED`.
+- The budget bounds the cashflow ledger of a case — the part of an
+  evaluation that grows without bound with a schedule-rate factor. The
+  in-memory reschedule before it is bounded by the mine (its task count), not
+  by a factor, and is not counted. The live what-if has no budget: a
+  schedule-rate factor far below 1 is as long there as it always was.

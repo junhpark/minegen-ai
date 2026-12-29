@@ -4093,7 +4093,9 @@ code, the code and the rule win and the map is corrected.
          the same key with other content is 409
          `EXPERIMENT_REQUEST_KEY_CONFLICT`. A retry (`retryOf`) is a NEW run
          of every case on the SAME kept inputs and definition; the run it
-         names must have ended and stays as it is.
+         names must have ended, must be a run of the experiment AS IT IS
+         RECORDED NOW (o) and recorded under a contract this build evaluates
+         (k), and stays as it is.
      (j) LOOKING NEVER COMPUTES AND NEVER WRITES. `GET` reads the experiment
          store and stats the mine: `source.relation` is SAME / CHANGED /
          DELETED / UNKNOWN over EVERY observed file (never stored, never a
@@ -4111,6 +4113,17 @@ code, the code and the rule win and the map is corrected.
          commit the running code is not; asking writes nothing, not even the
          index of that checkout). A record of a format this build does not
          know is refused as it is and never rewritten.
+         AN EVALUATION CONTRACT THIS BUILD DOES NOT EVALUATE IS READ-ONLY
+         (PR #69 review 69-04; `integrity.contract_problem`,
+         `SUPPORTED_EVALUATION_CONTRACTS`): the experiment and its runs are
+         served as they are stored, with a warning, and `POST …/runs` — new
+         or retry — is 409 `EXPERIMENT_CONTRACT_UNSUPPORTED` before anything
+         is registered or evaluated; so is a retry whose PARENT run was
+         recorded under one. Numbers of one meaning are never continued
+         under another. The engine commit is NOT a contract: another commit
+         under the same contract is the same evaluation — allowed, recorded
+         with the new run, and said in a warning of a retry whose parent was
+         computed by another commit.
      (l) THE STORE GUARDS ITS OWN ROOT: every path is built from checked
          identifiers below the root, no component may be a symbolic link
          (reading or writing), a record is installed as a new file (a hard
@@ -4128,12 +4141,77 @@ code, the code and the rule win and the map is corrected.
          anything from the store (no record is ever deleted; an interrupted
          publication can leave an unreferenced blob or `.tmp-*` directory
          that no reader matches).
-     (n) A STATED LIMIT, NOT YET A DECISION: a factor is any number in
-         (0, 10], as in the existing what-if. A schedule-rate factor far
-         below 1 makes ONE evaluation long — the cost grows as 1 / factor
-         (reference Longhole mine: `miningRate` 1e-4 1.7 s, 1e-5 16 s) — in
-         the existing single route as well. In a run that case
-         cannot be interrupted (a cancellation and a stop are honoured
-         BETWEEN cases) and holds the one worker. Bounding it (a floor for
-         rate factors, or a budget inside the evaluator) changes a contract
-         that is not this rule's to change.
+     (n) A RUN COMPUTES WITHIN A BUDGET; THE FACTOR RANGE IS WHAT IT WAS
+         (PR #69 review, Park's decision). A factor is any number in (0, 10],
+         as in the existing what-if, and a definition accepts all of it. What
+         is bounded is the WORK of an experiment run, in the one quantity
+         that grows without bound with a schedule-rate factor and is known
+         BEFORE it is allocated: the cashflow buckets of the case's ledger
+         (`bucket_count(end_day, cashflow_bucket_days)`; reference Longhole
+         mine: 37 at factor 1, 14,934 at `miningRate` 1e-4, about 0.13 ms a
+         bucket; the largest need measured on the four reference mines over
+         the 3 x 3 grid and both schedule rates down to 0.1 is 4,314).
+         `RunRecord.budget = {unit: CASHFLOW_BUCKETS, perCase, perRun}` comes
+         from `MINEGEN_EXPERIMENTS_CASE_BUDGET` (20,000) and
+         `MINEGEN_EXPERIMENTS_RUN_BUDGET` (500,000), is recorded when the run
+         is registered and is the run's own from then on. A case that needs
+         more than `perCase`, or more than is left of `perRun`, is refused
+         inside `evaluate_what_if` before the ledger exists
+         (`EvaluationBudget.charge`): `execution: ERROR`,
+         `error {code: EVALUATION_BUDGET_EXCEEDED, stage: BUDGET, needed,
+         limit, scope: CASE | RUN}`, no outcome, zero work units — and THE
+         RUN GOES ON with the next case. No clock and no thread left
+         computing: the decision is two integers at one point of the
+         evaluation, the same on every machine. The cancellation point is
+         where it was (before each case) and a refused case hands the worker
+         back at once. `evaluate_case` WITHOUT a budget — the live what-if
+         and the sensitivity grid — is limited by nothing and answers what
+         it always did: the evaluation contract stays `evaluation-v1`.
+     (o) AN IDENTIFIER IS A REFERENCE, NOT A PROOF (PR #69 review 69-02 /
+         69-03). The store's checks say a record IS a record (format, schema,
+         the identifier of its path). `experiments/integrity.py` is the ONE
+         place that says which records belong TOGETHER, and
+         `ExperimentService._bound` the one path every request takes to it.
+         An experiment carries the SHA-256 of the canonical capture record
+         it was defined on (`snapshotDigest`) and of its normalized
+         definition (`definitionDigest`). A stored definition is verified
+         again when it is read (`definitions.verify`: every `caseId`
+         recomputed from the nine numbers, the positions, duplicates, the one
+         baseline, the product of the axes — its size before its values). A
+         run carries a COPY of the definition it was registered with and the
+         scenario, capture (identifier and digest) and content it was
+         registered on; every stored result is held against the run's OWN
+         case (position, factors, baseline flag, and the factors the outcome
+         says it was computed with), a final record against the run's cases.
+         When the records of an experiment do not belong together — the
+         capture of another mine, of the same mine at another revision, a
+         second capture of equal content, a changed definition — `GET`
+         answers the record as it is stored with `integrity: DAMAGED` and
+         what is wrong, derives NOTHING from a capture that is not
+         established as its own (`source.relation` and `inputs.state` are
+         UNKNOWN), and `POST …/runs` (new or retry) is 409
+         `EXPERIMENT_RECORD_DAMAGED` BEFORE a run record, a place in the
+         queue or an evaluation exists. A run is read from its own records:
+         rows, factors and provenance (`scenarioId`, `snapshotId`,
+         `contentId`) are the run's, and what the experiment says today is a
+         warning, never mixed in. A run record whose copy of the definition
+         changed, and a final record of other cases, are 409. Recovery of a
+         dead run needs the run's records only. Nothing is repaired. Equal
+         content is still kept ONCE: two captures share the kept bytes and
+         each has its own record. THE LIMIT, STATED: these checks find
+         records that do not belong together; they are not a signature —
+         whoever rewrites every record consistently has made ANOTHER
+         experiment, which then runs as itself, and whose old runs are told
+         apart from it and are not retried.
+     (p) ONE EXPERIMENT SERVICE PER PROCESS, ALSO WHEN ITS FIRST REQUESTS
+         ARRIVE TOGETHER (PR #69 review 69-01). `api/deps.py` builds the
+         service under a lock and looks for it again inside the lock.
+         `lru_cache` does not give that: it runs its function for every
+         caller that finds the cache empty and keeps one result — two first
+         requests built two services, the one that was not kept could take
+         the lock of the store, and the one every later request was handed
+         answered 503 for the life of the process. Building the service
+         creates nothing on disk (the store directory appears with the first
+         request that changes something); `close_experiment_service` stops
+         THE service of the process — its worker and its lock — and forgets
+         it, and the lifespan calls it when the application stops.

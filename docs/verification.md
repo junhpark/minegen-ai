@@ -193,15 +193,17 @@ existing tiers. Acceptance IDs (A01 … A05, B01 … B06) are in the test names.
 | the 40-evaluation comparison's own rules, on the fixture that needs no attachment | `backend/tests/test_phase24_reference_script.py` | FAST |
 | A01 … A05 through the API on real mines: define, run, restart, open, run again; assumptions re-saved / changed / removed; refusals that keep nothing; kept inputs that are not what was kept; the write watch and its leaking control | `backend/tests/test_experiments_api.py` | FULL (`e2e`) |
 | B01 … B06 through the API: 3 × 3 and the economics control on four mines against the live single route and the base-commit fixture; refusals, keys, eight concurrent requests; cancel waiting / running / at the last result / after the end; statuses; recovery; no space, a failed publication, shared inputs, the original mine during a run | `backend/tests/test_experiment_runs_api.py` | FULL (`e2e`) |
-| real server processes: a second process opens and re-runs what the first kept; the process killed (`SIGKILL`) right after a run is registered, after the third result, before and after the final record; a second process while the first owns the store | `backend/tests/test_experiment_process.py` | FULL (`e2e`) |
+| real server processes: a second process opens and re-runs what the first kept; the process killed (`SIGKILL`) right after a run is registered, after the third result, before and after the final record; a second process while the first owns the store; 69-01 — two first requests of a process at once on a data directory that never held an experiment (in an interpreter of its own with the interleaving steered, `tests/experiment_cold_child.py`, and through a real server with nothing steered) | `backend/tests/test_experiment_process.py` | FULL (`e2e`) |
+| PR #69 review, without a mine: 69-01 one service for eight concurrent first callers and the lock back on close; 69-02 an experiment and the capture it names (another mine, another revision, a second capture of equal content); 69-03 a stored definition verified again (fourteen edits a schema accepts), the run's own copy, a result against its case; 69-04 the contract and the engine commit; the budget in the evaluation and in a run (inclusive limit, refused before the ledger exists, the run goes on, the run budget shared, the cancellation point) | `backend/tests/test_experiment_integrity.py` | FAST |
+| PR #69 review on real mines through the API — the reviewer's four mutations and more: no SAME / OK on a cross-linked capture, a run and a retry refused with zero evaluations and nothing written, old runs readable as their own; a changed definition; a run record, a result and a final record that are not what was registered; a contract this build does not evaluate, another engine commit; a schedule-rate factor under a run budget beside the live what-if | `backend/tests/test_experiment_records_api.py` | FULL (`e2e`) |
 
 ```bash
 # repository root, pinned environment
 (cd backend && python -m pytest tests/test_experiment_definitions.py tests/test_experiment_runner.py \
-    tests/test_experiment_store.py tests/test_phase24_reference_script.py \
+    tests/test_experiment_store.py tests/test_experiment_integrity.py tests/test_phase24_reference_script.py \
     tests/test_module_boundaries.py tests/test_publication.py tests/test_no_raw_artifact_reads.py)
 (cd backend && python -m pytest tests/test_experiments_api.py tests/test_experiment_runs_api.py \
-    tests/test_experiment_process.py)          # real mines and real processes, about a minute and a half
+    tests/test_experiment_records_api.py tests/test_experiment_process.py)   # real mines and real processes, about two and a half minutes
 
 # the 40 reference evaluations (four mines × (3 × 3 + one economics control)) on the
 # reference mines of scripts/e2_compare_capacity.py — never written: every request is on a copy

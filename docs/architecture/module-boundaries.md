@@ -81,6 +81,15 @@ named one function at a time below ("Experiments"). The evaluation boundary
 is as it was (166 functions in 24 files, 0 findings). The frontend is
 untouched.
 
+The PR #69 review round adds ONE product file, `experiments/integrity.py`
+(pure: records in, what is wrong out — it imports the entry's
+`EVALUATION_CONTRACT`, `core` and its own package), and two names to the
+public evaluation entry (`EvaluationBudget`, `EvaluationBudgetExceededError`:
+12 names): 229 backend files, 982 internal references (964 eager), the same
+26 owners, 18 violations on 6 file pairs, 4 cycles and 101 writers, **no new
+exception and no new writer**; the evaluation boundary reaches 168 functions
+in 24 files, 0 findings.
+
 | | backend (`backend/src/minegen`) | frontend (`frontend/src`) |
 | --- | ---: | ---: |
 | product source files | 217 | 218 |

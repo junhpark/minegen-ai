@@ -809,9 +809,9 @@ the scenario still exists or not. No route here writes a scenario.
 | --- | --- |
 | `POST /api/v1/scenarios/{id}/experiments` | check the definition, capture the scenario ONCE at `expectedScenarioRevision`, keep what was captured → 201 `ExperimentView`. Nothing is evaluated yet |
 | `GET /api/v1/experiments?scenarioId=&limit=&cursor=` | the kept experiments, newest first, `limit` 1 – 100 (default 20) → `{items[], nextCursor}` |
-| `GET /api/v1/experiments/{experimentId}` | definition, the record of the capture, run history, `inputs.state`, and `source.relation` — how the scenario compares NOW |
+| `GET /api/v1/experiments/{experimentId}` | definition, the record of the capture, run history, `integrity` (do the records still belong together), `inputs.state`, `source.relation` — how the scenario compares NOW — and `newRuns` (would a run be registered) |
 | `POST /api/v1/experiments/{experimentId}/runs` | register a run of every case on the kept inputs → 202 `RunView` (poll the next route). Body optional: `{"retryOf": "<runId>"}` runs an ENDED run again in full as a new run |
-| `GET /api/v1/experiments/{experimentId}/runs/{runId}` | state, counts and every case with what is stored for it. Evaluates nothing |
+| `GET /api/v1/experiments/{experimentId}/runs/{runId}` | state, counts and every case with what is stored for it — from the run's own records. Evaluates nothing |
 | `POST /api/v1/experiments/{experimentId}/runs/{runId}/cancel` | cooperative cancel → 200 `RunView`. Safe to repeat; a run that has ended is returned as it ended |
 
 `Idempotency-Key` (optional header, 1 – 200 characters) on the two `POST`s
@@ -879,9 +879,11 @@ scoped to the scenario (create) or to the experiment (run).
 | less free space than the kept inputs need plus the reserve (64 MiB) | 507 `EXPERIMENT_STORAGE_INSUFFICIENT` with `freeBytes`, `neededBytes`, `reserveBytes` |
 | a retry of a run that has not ended | 409 `EXPERIMENT_RUN_NOT_FINISHED` |
 | a new run when the kept inputs are missing or changed | 409 `EXPERIMENT_INPUTS_DAMAGED` (stored results stay readable) |
+| a new run or a retry when the experiment, its definition and the capture it names do not belong together any more (the capture of another scenario, of this scenario at another revision, a second capture; a definition that is not the one that was recorded) — or a retry of a run that is not a run of the experiment as it is recorded now | 409 `EXPERIMENT_RECORD_DAMAGED` with `problems[]` — before a run record or an evaluation exists; stored runs stay readable |
+| a new run or a retry of an experiment recorded under an evaluation contract (or store format) this build does not evaluate; a retry of a RUN recorded under one | 409 `EXPERIMENT_CONTRACT_UNSUPPORTED` with `evaluationContract`, `storeFormat` — read-only: `GET` still answers. Another engine commit under the same contract is NOT refused |
 | more than 8 runs waiting or running | 429 `EXPERIMENT_QUEUE_FULL` with `pending`, `limit` |
 | an experiment or run that does not exist — including a run of ANOTHER experiment and an identifier that is not one | 404 `EXPERIMENT_NOT_FOUND` / `EXPERIMENT_RUN_NOT_FOUND` |
-| a record that does not parse, validate or name its own identifier; a record of an unknown store format | 409 `EXPERIMENT_RECORD_DAMAGED` (never repaired from a scenario) |
+| a record that does not parse, validate or name its own identifier; a record of an unknown store format; a run record whose copy of the definition changed; a final record of other cases than its run has | 409 `EXPERIMENT_RECORD_DAMAGED` (never repaired from a scenario) |
 | create / run / cancel on a server process that does not own the store, or that is stopping | 503 `EXPERIMENT_STORE_UNAVAILABLE` (reads still answer; the process asks for the store again at its next such request and takes over when the owner is gone) |
 | the store cannot be taken or written at all (a lock file that cannot be opened, no advisory locks, no space for a record) | 500 `EXPERIMENT_STORAGE_FAILED` — for this request; the next one tries again, and no other route of the application is affected |
 
@@ -899,8 +901,10 @@ as the single what-if does, and the run ends by its results.
 | `limits` | `maxCases`, `caseCount`, `inputBytes` (what was kept for this capture), `estimatedRunBytes` (the bound a run is checked against) |
 | `contracts` | `storeFormat` (`experiment-store-v1`), `evaluationContract` (`evaluation-v1`), `engineSha` (`null`: not known) |
 | `snapshot` | the record of the capture: `snapshotId`, `capturedAt`, `contentId` (WHAT was evaluated — equal for two captures of an unchanged scenario), `inputsDigest`, `totalBytes`, `provenance` (the scenario / arrays / world-record revisions, every observed derived file `{name, present, revision}`, the assumption FILE and CONTENT revisions, `activeRampSource`), `sources` (the five revisions a response shows), `scenario` (`name`, `seed`, `schemaVersion`, `miningMethod`, `fillCycleMode`), `currencyCode`, `files[]` (`name`, `kind` SCENARIO / WORLD_RECORD / DERIVED / ECONOMICS, `present`, `revision`, `size`, `sha256`) |
-| `source` | computed when asked, never stored: `relation` SAME / CHANGED / DELETED / UNKNOWN, `differences[]` (`file`, `recorded`, `current`), `reason`, `observedAt`. UNKNOWN means the scenario could not be observed — not that it changed |
-| `inputs` | `state` OK / DAMAGED, `checked: "PRESENCE_AND_SIZE"`, `problems[]` (the SHA-256 is checked when a run restores) |
+| `integrity` | `state` OK / DAMAGED, `problems[]`: whether the definition is the one that was recorded and the capture the experiment names is the capture it was defined on. DAMAGED: the record is shown AS IT IS STORED, nothing is derived from it and no run is registered. `GET /experiments` carries the same `integrity` (OK / DAMAGED) per item |
+| `source` | computed when asked, never stored: `relation` SAME / CHANGED / DELETED / UNKNOWN, `differences[]` (`file`, `recorded`, `current`), `reason`, `observedAt`. UNKNOWN means the scenario could not be observed — or was not compared, because the capture is not established as this experiment's — not that it changed |
+| `inputs` | `state` OK / DAMAGED / UNKNOWN (not checked: the capture is not established as this experiment's), `checked: "PRESENCE_AND_SIZE"`, `problems[]` (the SHA-256 is checked when a run restores) |
+| `newRuns` | what `POST …/runs` would answer NOW, as far as the records decide it: `allowed`, `code` (`EXPERIMENT_RECORD_DAMAGED` / `EXPERIMENT_CONTRACT_UNSUPPORTED` / `EXPERIMENT_INPUTS_DAMAGED`, `null` when allowed), `reasons[]`, and `budget` — what a run registered now may compute |
 | `runs[]` | `runId`, `status`, `reasonCode`, `createdAt`, `startedAt`, `finishedAt`, `parentRunId`, `counts` |
 
 **`RunView`**:
@@ -911,12 +915,15 @@ as the single what-if does, and the run ends by its results.
 | `reasonCode`, `reason` | `CANCELLED_BY_REQUEST`, `NO_VALID_RESULT`, `INPUTS_DAMAGED`, `PROCESS_INTERRUPTED` (the server process ended before the run did), `SERVER_STOPPED`, `STORAGE_FAILED` (a record of the run — a case result, a progress record or the FINAL record — could not be published), `INTERNAL_ERROR` (the run stopped on an error of the runner itself); `null` for SUCCEEDED / PARTIAL |
 | `counts` | `total = available + notAvailable + evaluationFailed + executionErrors + notRun`. While a run has not ended, `notRun` counts the cases still ahead |
 | `evaluations` | how often the evaluation was called by this run (`null`: the process that ran it ended before it could say) |
+| `scenarioId`, `snapshotId`, `contentId` | what THIS RUN was registered on — from the record of the run, whatever the record of the experiment says today |
+| `budget`, `workUnits` | `budget: {unit: "CASHFLOW_BUCKETS", perCase, perRun}` as it was when the run was registered; `workUnits`: the cashflow buckets the published cases built together |
 | `cancelRequested`, `cancelRequestedAt`, `parentRunId`, `createdAt`, `startedAt`, `finishedAt`, `baselineCaseId`, `contracts` | as named |
-| `cases[]` | in definition order: `caseId`, `ordinal`, `label`, `factors`, `baseline`, `execution`, `outcome`, `error`, `difference`, `startedAt`, `finishedAt`, `problem` |
-| `cases[].execution` | COMPLETED (there is an `outcome`), ERROR (the RUN could not evaluate it: `error.code`, `error.stage` — no outcome is made up), NOT_RUN (the run ended first), PENDING (the run has not come to it), DAMAGED (the stored result is not what was published: `problem` says why and no number is shown) |
+| `cases[]` | in the order of the definition THE RUN was registered with (its own copy): `caseId`, `ordinal`, `label`, `factors`, `baseline`, `execution`, `outcome`, `error`, `difference`, `workUnits`, `startedAt`, `finishedAt`, `problem` |
+| `cases[].execution` | COMPLETED (there is an `outcome`), ERROR (the RUN could not evaluate it: `error.code`, `error.stage` — no outcome is made up), NOT_RUN (the run ended first), PENDING (the run has not come to it), DAMAGED (the stored result is not what was published, or is not the result of its case — other factors, another position, an outcome computed with other factors: `problem` says why and no number is shown) |
+| `cases[].error` | `code`, `stage` (`EVALUATION` / `BUDGET`). For a case that needs more than the run may compute: `code: "EVALUATION_BUDGET_EXCEEDED"`, `stage: "BUDGET"`, `needed`, `limit` (cashflow buckets) and `scope` (`CASE`: more than `perCase`; `RUN`: more than is left of `perRun`); `null` otherwise |
 | `cases[].outcome` | the `WhatIfOutcome` of `POST …/analysis/what-if` for these factors on the kept inputs, whole. Its `status` (AVAILABLE / NOT_AVAILABLE / FAILED) is the EVALUATION's and its `npvDelta` … are the single evaluation's own (`null` here) |
 | `cases[].difference` | this case minus the baseline OF THE SAME RUN (`basis: "CASE_MINUS_BASELINE"`): `planningNpv`, `undiscountedNetCashflow`, `mineDurationDays`, `firstProductionDay`, `endDay`, `planningIrrAnnualRate` — `null` where a side has no number, with `reason` when no difference can be taken at all |
-| `warnings[]` | what a reader has to know first: the kept inputs are damaged (the results are what was stored and cannot be computed again); the final record of the run is not on disk yet (it is offered again before the next change); the run is not, or no longer, held by this server process |
+| `warnings[]` | what a reader has to know first: the kept inputs are damaged (the results are what was stored and cannot be computed again); the records of the experiment do not belong together any more, or its record cannot be read (the results are the run's own and cannot be computed again here); the run is not a run of the experiment as it is recorded now; the experiment or the run was recorded under a contract this build does not evaluate; a retry whose parent was computed by another engine commit; the final record of the run is not on disk yet (it is offered again before the next change); the run is not, or no longer, held by this server process |
 
 The run of the first example on the reference Longhole mine (abridged):
 
@@ -949,8 +956,33 @@ server process; each result is published before it is counted and the final
 record is published last. A cancellation ends a waiting run at once (zero
 evaluations) and a running one before its next case; published results stay.
 A case that is being evaluated is finished first — a cancellation is not
-honoured inside one evaluation, and a schedule-rate factor far below 1 makes
-a single evaluation very long (as it does in `POST …/analysis/what-if`).
+honoured inside one evaluation.
+
+**The budget of a run.** A schedule-rate factor far below 1 stretches the
+life of the mine and, with it, the cashflow ledger one evaluation builds (the
+reference Longhole mine: 37 buckets at factor 1, 184 at `miningRate` 0.01,
+14,934 at 0.0001 — about two seconds). The factor range (0, 10] is the
+what-if's contract and is unchanged: such a case is accepted in a definition,
+and `POST …/analysis/what-if` answers it as it always did. An experiment RUN
+computes within the budget it was registered with — `perCase` cashflow
+buckets for one case (20,000), `perRun` for its cases together (500,000). The
+size of a ledger is known before it is built, so a case that needs more is
+not evaluated: `execution: "ERROR"`, `error.code:
+"EVALUATION_BUDGET_EXCEEDED"` with `needed`, `limit` and `scope`, no outcome
+— and the run goes on with the next case and ends by its results (PARTIAL
+when other cases are AVAILABLE). Nothing is timed: the same case is refused
+or evaluated on every machine.
+
+**Records that belong together.** An experiment names the capture it was
+defined on, a run the definition it was registered with, a result its case.
+Each of these is held against what it names when it is read: the experiment
+carries the digest of the capture record and of its definition, a stored
+definition is verified again (every `caseId` recomputed from its nine
+factors), and a run keeps its own copy of the definition. When they do not
+belong together, `GET` says so (`integrity`), a run is refused before it is
+registered, and the runs that are stored stay readable from their own
+records — the factors beside a number are always the factors it was computed
+with.
 A final record that cannot be published makes the run FAILED /
 `STORAGE_FAILED` with its published cases; the record is offered to the
 store again before the next change.
@@ -970,9 +1002,10 @@ minegen.main:app`), one of them killed with `SIGKILL` in the middle of a run.
 
 Settings (`MINEGEN_…`): `EXPERIMENTS_MAX_CASES` (100; at most 9999),
 `EXPERIMENTS_MAX_PENDING_RUNS` (8), `EXPERIMENTS_MIN_FREE_BYTES` (64 MiB),
-`ENGINE_SHA` (unset: the commit of a checkout that tracks the package and in
-which it is unmodified, else `null`). The
-store is `<MINEGEN_DATA_DIR>/experiments`.
+`EXPERIMENTS_CASE_BUDGET` (20,000 cashflow buckets a case),
+`EXPERIMENTS_RUN_BUDGET` (500,000 a run), `ENGINE_SHA` (unset: the commit of
+a checkout that tracks the package and in which it is unmodified, else
+`null`). The store is `<MINEGEN_DATA_DIR>/experiments`.
 
 ## Reading a persisted artifact (AC-01F)
 
