@@ -76,6 +76,16 @@ class Settings(BaseSettings):
             "experiment run may build together."
         ),
     )
+    experiments_design_enabled: bool = Field(
+        default=True,
+        description=(
+            "Phase 24C (rule 238): the switch of DESIGN experiments (LAYOUT_CANDIDATE). "
+            "Off, this server defines no new design experiment and designs no candidate "
+            "again (403 EXPERIMENT_DESIGN_DISABLED); what is stored stays readable and "
+            "exportable, and WHAT_IF experiments are untouched. A run that is going when "
+            "the server is stopped is ended by the usual recovery at the next start."
+        ),
+    )
     engine_sha: str | None = Field(
         default=None,
         description=(
@@ -95,6 +105,15 @@ class Settings(BaseSettings):
         ``data/scenarios/``. ``services/experiment_store.py`` is its one writer,
         and it writes nowhere else."""
         return self.data_dir / "experiments"
+
+    @property
+    def experiments_work_dir(self) -> Path:
+        """Phase 24C (rule 238): where the candidates of DESIGN runs are
+        designed again (``data/experiments-work/<runId>/<nnnn>-…/``) — one
+        private root per case, made when the case starts and removed when it
+        ends. Beside the scenarios and the experiment store, never inside
+        either; it holds copies only, no record and nothing of a mine."""
+        return self.data_dir / "experiments-work"
 
     @property
     def demos_dir(self) -> Path:

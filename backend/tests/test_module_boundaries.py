@@ -1331,9 +1331,12 @@ def test_be_05_the_public_entry_must_exist(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- #
 ENTRY = "analysis/evaluation.py"
 #: Phase 24 (rule 237): the experiment store has its own writers — in these
-#: three files and nowhere else. The 80 of the tree before it are the same 80.
+#: files and nowhere else. The 80 of the tree before it are the same 80.
+#: Phase 24C (rule 238) added the fourth file: the private roots design runs
+#: work in have their own writers too, and they write nowhere else.
 EXPERIMENT_FILES = (
     "api/experiments.py",
+    "services/experiment_design.py",
     "services/experiment_service.py",
     "services/experiment_store.py",
 )
@@ -1358,9 +1361,11 @@ def test_a2_12_the_real_entry_is_public_inside_the_boundary_and_needed_no_except
     # what A2 added is held against what A1 recorded: the same six exceptions,
     # four cycles and eighty writers — none of them names the new module.
     # Phase 24 added twenty writers of the experiment store beside them, and
-    # the lifespan that starts the service
+    # the lifespan that starts the service; Phase 24C five more — the four of
+    # the private roots of design runs and the definition of a design
+    # experiment
     assert len(policy["exceptions"]) == 6 and len(policy["lazyCycles"]) == 4
-    assert len(_writers_before_experiments(real)) == 80 and len(real.writers) == 101
+    assert len(_writers_before_experiments(real)) == 80 and len(real.writers) == 106
     named = json.dumps([policy["exceptions"], policy["lazyCycles"], policy["writeAuthority"]])
     assert ENTRY not in named
     assert not any(v.source == ENTRY or v.target == ENTRY for v in real.violations)
@@ -2539,6 +2544,9 @@ def test_the_checker_is_not_part_of_the_product() -> None:
 EXPERIMENTS = "experiments/"
 STORE = "services/experiment_store.py"
 SERVICE = "services/experiment_service.py"
+#: Phase 24C: the design inputs of a mine (read) and the private roots of
+#: design runs (written)
+WORKSHOP = "services/experiment_design.py"
 ROUTER = "api/experiments.py"
 
 
@@ -2550,7 +2558,9 @@ def test_a05_the_real_experiments_package_knows_the_public_entry_and_core_only(
     assert files == [
         "experiments/__init__.py",
         "experiments/definitions.py",
+        "experiments/design.py",
         "experiments/errors.py",
+        "experiments/export.py",
         "experiments/integrity.py",
         "experiments/ports.py",
         "experiments/records.py",
@@ -2592,7 +2602,12 @@ def test_a05_the_real_experiments_package_knows_the_public_entry_and_core_only(
     assert not [w for w in real.writers if w.function.startswith(EXPERIMENTS)]
     # and nothing below the service layer knows it
     importers = sorted({e.source for e in graph.edges if e.target.startswith(EXPERIMENTS)})
-    assert [f for f in importers if not f.startswith(EXPERIMENTS)] == [ROUTER, SERVICE, STORE]
+    assert [f for f in importers if not f.startswith(EXPERIMENTS)] == [
+        ROUTER,
+        WORKSHOP,
+        SERVICE,
+        STORE,
+    ]
     assert real.problems == []
     assert not any(
         EXPERIMENTS in json.dumps(e) or "experiment" in json.dumps(e) for e in policy["exceptions"]
@@ -2607,6 +2622,11 @@ def test_a05_who_may_write_the_experiment_store_and_who_only_reads(real: mb.Repo
         "api/experiments.py::create_experiment",
         "api/experiments.py::start_run",
         LIFESPAN,
+        "services/experiment_design.py::DesignWorkshop._restore",
+        "services/experiment_design.py::DesignWorkshop.design",
+        "services/experiment_design.py::DesignWorkspace.remove",
+        "services/experiment_design.py::DesignWorkspace.sweep",
+        "services/experiment_service.py::ExperimentService._create_design",
         "services/experiment_service.py::ExperimentService._keep",
         "services/experiment_service.py::ExperimentService._owner",
         "services/experiment_service.py::ExperimentService._recover",
@@ -2625,12 +2645,23 @@ def test_a05_who_may_write_the_experiment_store_and_who_only_reads(real: mb.Repo
         "services/experiment_store.py::ExperimentStore.put_blob",
         "services/experiment_store.py::ExperimentStore.write_progress",
     ]
-    # every write of the service and of the routes goes THROUGH the store
+    # every write of the service and of the routes goes THROUGH the store —
+    # or, for a design run, through the workshop that owns the private roots:
+    # neither the service nor a route reaches a write primitive by itself
     for function in ours:
-        if not function.startswith(STORE):
+        if not function.startswith((STORE, WORKSHOP)):
             assert any(
-                link.startswith(f"{STORE}::ExperimentStore.") for link in writing[function]
+                link.startswith((f"{STORE}::ExperimentStore.", f"{WORKSHOP}::DesignWork"))
+                for link in writing[function]
             ), (
+                function,
+                writing[function],
+            )
+    # the workshop installs the kept inputs through the shared primitive and
+    # removes what it made — its two ways of changing a file system
+    for function in ours:
+        if function.startswith(WORKSHOP):
+            assert writing[function][-1].startswith(("publish_bytes()", "shutil.rmtree()")), (
                 function,
                 writing[function],
             )
@@ -2643,9 +2674,17 @@ def test_a05_who_may_write_the_experiment_store_and_who_only_reads(real: mb.Repo
         "api/experiments.py::get_experiment",
         "api/experiments.py::get_run",
         "api/experiments.py::list_experiments",
+        "api/experiments.py::design_candidates",
+        "api/experiments.py::export_run",
         "services/experiment_service.py::ExperimentService.get",
         "services/experiment_service.py::ExperimentService.get_run",
         "services/experiment_service.py::ExperimentService.list",
+        "services/experiment_service.py::ExperimentService.design_candidates",
+        "services/experiment_service.py::ExperimentService.export_run",
+        "services/experiment_design.py::DesignInputs.capture",
+        "services/experiment_design.py::DesignInputs.candidates",
+        "services/experiment_design.py::DesignInputs.verify_unmoved",
+        "services/artifact_reader.py::ArtifactReader.observe_with_stat",
         "services/experiment_service.py::ExperimentService.restore",
         "services/experiment_service.py::ExperimentService.wait",
         "services/experiment_store.py::ExperimentStore.read_blob",
@@ -2660,6 +2699,7 @@ def test_a05_who_may_write_the_experiment_store_and_who_only_reads(real: mb.Repo
     assert store_imports == [
         "core/models.py",
         "core/publication.py",
+        "experiments/design.py",
         "experiments/errors.py",
         "experiments/ports.py",
         "experiments/records.py",

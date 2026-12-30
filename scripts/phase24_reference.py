@@ -39,6 +39,29 @@ everything else exactly. ``selftest``: the comparison must FAIL on a changed
 value, a missing case, another order and other factors — a comparison that
 cannot fail proves nothing.
 
+THE TWO DESIGN CASES (Phase 24C, rule 238) are not among the 40: a what-if
+changes assumptions on fixed geometry, a design comparison designs two layout
+candidates again. They are collected and held against the same attachment by
+three commands of their own::
+
+    python scripts/phase24_reference.py design --store "$STORE" --output "$OUT/design.json"
+    python scripts/phase24_reference.py design-reference "$OUT/design.json" path/to/Reference.json
+    python scripts/phase24_reference.py design-selftest "$OUT/design.json" path/to/Reference.json
+
+``design`` defines THREE design experiments on a copy of mine L — the two
+candidates in order, reversed (the same baseline), and with the baseline
+exchanged — runs them, and reads the stored results back through a NEW
+service. The candidates are the catalogue's first and third unless
+``--candidates A,B`` names them. ``design-reference`` holds what was stored
+against ``designComparison`` of the attachment: a candidate is found by its
+ID (never by a rank or a position), its outcome within the tolerance and
+everything else exactly, in each of the three runs; the catalogue's ranking
+and winner are the attachment's; the rows are in the order of each
+definition; the reversed run has the SAME differences as the first and the
+exchanged baseline the same numbers with the other sign. ``design-selftest``:
+that comparison must FAIL on a changed value, a status, a missing candidate,
+two candidates taken for each other, a moved baseline, another order.
+
 Exit 0: collected / equal. Exit 1: a difference or a changed source file.
 Exit 2: usage. This script reads the application; it is not imported by it.
 """
@@ -663,6 +686,438 @@ def selftest(args: argparse.Namespace) -> int:
     return 0 if not failed else 1
 
 
+# --------------------------------------------------------------------------- #
+# the two design cases (Phase 24C): two layout candidates designed again
+# --------------------------------------------------------------------------- #
+DESIGN_FORMAT = "phase24-design-v1"
+DESIGN_ROW = "L"
+#: the three definitions on the same two candidates: (name, reversed, baseline)
+DESIGN_RUNS: tuple[tuple[str, bool, int], ...] = (
+    ("forward", False, 0),
+    ("reverse", True, 0),
+    ("swapped", False, 1),
+)
+DIFFERENCE_KEYS = (
+    "planningNpv",
+    "undiscountedNetCashflow",
+    "mineDurationDays",
+    "firstProductionDay",
+    "endDay",
+)
+
+
+def _design(
+    work: Path, root: Path, sid: str, wanted: list[str] | None
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Three design experiments on the two candidates, read back by a NEW
+    service; what the mine says of its own catalogue and selection, before
+    and after."""
+    from fastapi.testclient import TestClient
+
+    from minegen.api.deps import (
+        get_analysis_service,
+        get_design_service,
+        get_experiment_service,
+        get_scenario_store,
+        get_world_service,
+    )
+    from minegen.main import create_app
+    from minegen.services.analysis_service import AnalysisService
+    from minegen.services.design_service import DesignService
+    from minegen.services.experiment_service import ExperimentService
+    from minegen.services.experiment_store import ExperimentStore
+    from minegen.services.scenario_service import ScenarioStore
+    from minegen.services.world_service import WorldService
+
+    scenarios = ScenarioStore(work)
+    worlds = WorldService(scenarios)
+    mine_design = DesignService(scenarios, worlds)
+
+    def opened() -> tuple[Any, Any]:
+        analysis = AnalysisService(scenarios)
+        service = ExperimentService(analysis, ExperimentStore(root))
+        app = create_app(autobake=False)
+        app.dependency_overrides[get_scenario_store] = lambda: scenarios
+        app.dependency_overrides[get_world_service] = lambda: worlds
+        app.dependency_overrides[get_design_service] = lambda: mine_design
+        app.dependency_overrides[get_analysis_service] = lambda: analysis
+        app.dependency_overrides[get_experiment_service] = lambda: service
+        service.start()
+        return TestClient(app), service
+
+    def ok(response: Any, status: int) -> dict[str, Any]:
+        if response.status_code != status:
+            raise SystemExit(
+                f"HTTP {response.status_code} (wanted {status}): {response.text[:300]}"
+            )
+        body: dict[str, Any] = response.json()
+        return body
+
+    def facts(client: Any) -> dict[str, Any]:
+        catalogue = ok(client.get(f"/api/v1/scenarios/{sid}/design/layout-v2"), 200)
+        selected = ok(client.get(f"/api/v1/scenarios/{sid}/design/layout-v2/selected"), 200)
+        source = ok(client.get(f"/api/v1/scenarios/{sid}/design/ramp-source"), 200)
+        return {
+            "winnerId": catalogue["winnerId"],
+            "ranking": catalogue["ranking"],
+            "selectedCandidateId": selected["candidateId"],
+            "activeSource": source["activeSource"],
+        }
+
+    client, service = opened()
+    out: dict[str, Any] = {"runs": {}}
+    did: dict[str, Any] = {"seconds": {}, "workBytes": {}, "stageSeconds": {}}
+    kept: dict[str, tuple[str, str]] = {}
+    try:
+        out["mineBefore"] = facts(client)
+        listing = ok(client.get(f"/api/v1/scenarios/{sid}/experiments/design-candidates"), 200)
+        if not listing["supported"]:
+            raise SystemExit(f"{sid}: no candidate can be designed again: {listing['reasons']}")
+        ranked = [c for c in listing["candidates"] if c["eligible"]]
+        pair = wanted or [ranked[0]["candidateId"], ranked[2]["candidateId"]]
+        out["candidates"] = pair
+        out["catalogue"] = {
+            "layoutRevision": listing["layoutRevision"],
+            "winnerId": listing["winnerId"],
+            "ranking": [c["candidateId"] for c in ranked],
+        }
+        for name, backwards, baseline in DESIGN_RUNS:
+            started = time.perf_counter()
+            experiment = ok(
+                client.post(
+                    f"/api/v1/scenarios/{sid}/experiments",
+                    json={
+                        "kind": "LAYOUT_CANDIDATE",
+                        "name": f"reference {name}",
+                        "expectedScenarioRevision": listing["scenarioRevision"],
+                        "expectedLayoutRevision": listing["layoutRevision"],
+                        "candidateIds": pair[::-1] if backwards else pair,
+                        "baselineCandidateId": pair[baseline],
+                    },
+                ),
+                201,
+            )
+            run = ok(client.post(f"/api/v1/experiments/{experiment['experimentId']}/runs"), 202)
+            service.wait(experiment["experimentId"], run["runId"], timeout=1800)
+            kept[name] = (experiment["experimentId"], run["runId"])
+            did["seconds"][name] = round(time.perf_counter() - started, 3)
+        out["mineAfter"] = facts(client)
+    finally:
+        service.close()
+    # what a LATER server serves: a new service on the same directory
+    client, service = opened()
+    try:
+        for name, (experiment_id, run_id) in kept.items():
+            run = ok(client.get(f"/api/v1/experiments/{experiment_id}/runs/{run_id}"), 200)
+            out["runs"][name] = {
+                "experimentId": experiment_id,
+                "runId": run_id,
+                "status": run["status"],
+                "counts": run["counts"],
+                "baselineCaseId": run["baselineCaseId"],
+                "warnings": run["warnings"],
+                "cases": [
+                    {
+                        "candidateId": c["candidateId"],
+                        "rank": c["rank"],
+                        "ordinal": c["ordinal"],
+                        "baseline": c["baseline"],
+                        "caseId": c["caseId"],
+                        "execution": c["execution"],
+                        "expected": c["outcome"],
+                        "difference": c["difference"],
+                        "error": c["error"],
+                    }
+                    for c in run["cases"]
+                ],
+            }
+            did["workBytes"][name] = [
+                (c["provenance"] or {}).get("workBytes") for c in run["cases"]
+            ]
+            did["stageSeconds"][name] = [
+                {s["stage"]: s["seconds"] for s in c["stages"] or []} for c in run["cases"]
+            ]
+    finally:
+        service.close()
+    return out, did
+
+
+def collect_design(args: argparse.Namespace) -> int:
+    store: Path = args.store
+    sid = ROWS[DESIGN_ROW]
+    if not (store / sid / "scenario.json").is_file():
+        print(f"--store {store} holds no {sid}", file=sys.stderr)
+        return 2
+    wanted = [c for c in (args.candidates or "").split(",") if c] or None
+    if wanted is not None and len(wanted) != 2:
+        print("--candidates takes exactly two candidate ids: A,B", file=sys.stderr)
+        return 2
+    output: Path = args.output
+    output.parent.mkdir(parents=True, exist_ok=True)
+    problems: list[str] = []
+    store_before = tree_state(store / sid)
+    with tempfile.TemporaryDirectory(prefix="phase24-design-") as tmp:
+        work = Path(tmp) / "store"
+        work.mkdir()
+        copied = copy_tree(store / sid, work / sid)
+        root = Path(tmp) / "experiments"
+        found, did = _design(work, root, sid, wanted)
+        moved = changed(copied, tree_state(work / sid))
+        if moved:
+            problems.append(f"the mine's files changed: {moved[:5]}")
+        left = sorted(p.name for p in (Path(tmp) / "experiments-work").glob("*/*"))
+        if left:
+            problems.append(f"a design run left its private root behind: {left[:5]}")
+    store_moved = changed(store_before, tree_state(store / sid))
+    if store_moved:
+        problems.append(f"the store itself changed: {store_moved[:5]}")
+    if found["mineBefore"] != found["mineAfter"]:
+        problems.append("the mine's own ranking, winner or selection changed")
+    for name, run in found["runs"].items():
+        if run["status"] != "SUCCEEDED":
+            problems.append(f"{name}: the run ended {run['status']}")
+    document = {
+        "format": DESIGN_FORMAT,
+        "mode": "design",
+        "source": source_tree(),
+        "versions": versions(),
+        "scenarioId": sid,
+        **found,
+        "did": did,
+        "fileCount": len(copied),
+        "filesChanged": moved,
+        "storeUnchanged": not store_moved,
+        "problems": problems,
+    }
+    output.write_text(json.dumps(document, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    print(
+        f"design: {len(found['candidates'])} candidates of {sid} designed again in "
+        f"{len(found['runs'])} runs ({len(copied)} source files, unchanged: {not problems}) at "
+        f"{document['source']['gitSha']} dirty={document['source']['gitDirty']} -> {output}"
+    )
+    for line in problems:
+        print(f"  PROBLEM {line}")
+    return 0 if not problems else 1
+
+
+def _load_design(path: Path) -> dict[str, Any]:
+    loaded: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    if loaded.get("format") != DESIGN_FORMAT:
+        raise SystemExit(f"{path} is not a {DESIGN_FORMAT} collection")
+    return loaded
+
+
+def design_differences(run: dict[str, Any], ref: dict[str, Any]) -> tuple[int, list[str]]:
+    """Where a design collection is not what ``designComparison`` of a file
+    collected elsewhere says. Returns how many recorded outcomes were held
+    against it, and every difference."""
+    found: list[str] = []
+    skip = frozenset({"sources"})  # another machine's stat revisions
+    wanted = {case["candidateId"]: case for case in ref["cases"]}
+    if run.get("scenarioId") != ref.get("scenarioId"):
+        found.append(f"scenario {run.get('scenarioId')!r} against {ref.get('scenarioId')!r}")
+    catalogue = run.get("catalogue", {})
+    if catalogue.get("ranking") != ref.get("rankOrder"):
+        found.append("the catalogue ranks its candidates in another order than the reference")
+    if catalogue.get("winnerId") != ref.get("winnerId"):
+        found.append(f"winner {catalogue.get('winnerId')!r} against {ref.get('winnerId')!r}")
+    pair = list(run.get("candidates", []))
+    if sorted(pair) != sorted(wanted):
+        found.append(f"candidates {pair} against {sorted(wanted)}")
+        return 0, found
+    for problem in run.get("problems", []):
+        found.append(f"the collection reported a problem: {problem}")
+    compared = 0
+    by_run: dict[str, dict[str, dict[str, Any]]] = {}
+    for name, backwards, baseline in DESIGN_RUNS:
+        stored = run.get("runs", {}).get(name)
+        if stored is None:
+            found.append(f"{name}: not in the collection")
+            continue
+        order = pair[::-1] if backwards else pair
+        rows = stored["cases"]
+        if [c["candidateId"] for c in rows] != order:
+            found.append(f"{name}: the rows are not in the order of the definition")
+        if [c["ordinal"] for c in rows] != list(range(1, len(rows) + 1)):
+            found.append(f"{name}: the ordinals are not 1, 2 in the order of the rows")
+        if [c["candidateId"] for c in rows if c["baseline"]] != [pair[baseline]]:
+            found.append(f"{name}: the baseline is not {pair[baseline]}")
+        if stored["status"] != "SUCCEEDED":
+            found.append(f"{name}: the run ended {stored['status']}")
+        by_run[name] = {c["candidateId"]: c for c in rows}
+        for candidate, case in wanted.items():
+            have = by_run[name].get(candidate)
+            where = f"{name} {candidate}"
+            if have is None:
+                found.append(f"{where}: not in the run")
+                continue
+            if have["execution"] != "COMPLETED" or have["expected"] is None:
+                found.append(f"{where}: {have['execution']}, no outcome")
+                continue
+            if have["rank"] != case["rank"]:
+                found.append(f"{where}: rank {have['rank']} against {case['rank']}")
+            if name == "forward":
+                compared += 1
+            found.extend(
+                differences(case["expected"], have["expected"], where, tolerant=True, skip=skip)
+            )
+    # one candidate is one case in every run, and two candidates are two
+    identities = {
+        candidate: {rows[candidate]["caseId"] for rows in by_run.values() if candidate in rows}
+        for candidate in pair
+    }
+    if any(len(ids) != 1 for ids in identities.values()):
+        found.append("a candidate is not the same case in every run")
+    elif len({next(iter(ids)) for ids in identities.values()}) != len(pair):
+        found.append("the two candidates are one case")
+    if len(by_run) == len(DESIGN_RUNS) and not found:
+        first, second = pair
+        against_first = by_run["forward"][second]["difference"]
+        # a difference is the plain subtraction of two STORED numbers of the
+        # same run: it is held against the run's own outcomes, exactly. (Held
+        # against the reference it would have to be allowed the cancellation
+        # of two numbers that are each only within the tolerance.)
+        stored = by_run["forward"]
+        for key in DIFFERENCE_KEYS:
+            made = stored[second]["expected"][key] - stored[first]["expected"][key]
+            if against_first[key] != made:
+                found.append(
+                    f"forward difference.{key}: {against_first[key]!r} is not "
+                    f"candidate - baseline of the stored outcomes ({made!r})"
+                )
+        if by_run["reverse"][second]["difference"] != against_first:
+            found.append("reverse: another order of the SAME baseline changed a difference")
+        exchanged = by_run["swapped"][first]["difference"]
+        for key in DIFFERENCE_KEYS:
+            if exchanged[key] != -against_first[key] or exchanged[key] == 0:
+                found.append(f"swapped: {key} is not the same number with the other sign")
+        for name, _backwards, baseline in DESIGN_RUNS:
+            own = by_run[name][pair[baseline]]["difference"]
+            if any(own[key] != 0 for key in DIFFERENCE_KEYS):
+                found.append(f"{name}: the baseline differs from itself")
+    return compared, found
+
+
+def design_reference(args: argparse.Namespace) -> int:
+    run = _load_design(args.run)
+    ref = json.loads(args.reference.read_text(encoding="utf-8"))["designComparison"]
+    compared, found = design_differences(run, ref)
+    print(
+        f"compared {compared} recorded design outcomes of {args.reference.name} with "
+        f"{args.run} (each in {len(DESIGN_RUNS)} runs: in order, reversed, baseline exchanged)"
+    )
+    for line in found[:40]:
+        print(f"  DIFFERENT {line}")
+    print(f"verdict {'EQUAL' if not found else f'DIFFERENT ({len(found)})'}")
+    return 0 if not found else 1
+
+
+def _design_tamperings() -> dict[str, Callable[[dict[str, Any]], None]]:
+    def row(run: dict[str, Any], name: str, index: int) -> dict[str, Any]:
+        case: dict[str, Any] = run["runs"][name]["cases"][index]
+        return case
+
+    def exchanged(run: dict[str, Any]) -> None:
+        a, b = run["runs"]["forward"]["cases"]
+        a["expected"], b["expected"] = b["expected"], a["expected"]
+
+    def renamed(run: dict[str, Any]) -> None:
+        a, b = run["runs"]["reverse"]["cases"]
+        a["candidateId"], b["candidateId"] = b["candidateId"], a["candidateId"]
+
+    def baseline_moved(run: dict[str, Any]) -> None:
+        a, b = run["runs"]["forward"]["cases"]
+        a["baseline"], b["baseline"] = b["baseline"], a["baseline"]
+
+    def scaled(run: dict[str, Any], key: str, by: float) -> None:
+        outcome = row(run, "forward", 1)["expected"]
+        outcome[key] = outcome[key] * (1 + by)
+
+    return {
+        "a value twice the tolerance": lambda run: scaled(run, "planningNpv", 2e-9),
+        "a date in the ninth digit": lambda run: scaled(run, "firstProductionDay", 1e-8),
+        "a status": lambda run: row(run, "swapped", 0)["expected"].update(status="FAILED"),
+        "a number that became null": lambda run: row(run, "reverse", 0)["expected"].update(
+            planningNpv=None
+        ),
+        "an IRR that became defined": lambda run: row(run, "forward", 0)["expected"][
+            "planningIrr"
+        ].update(status="DEFINED", annualRate=0.1, reason=None),
+        "a candidate missing": lambda run: run["runs"]["forward"]["cases"].pop(),
+        "a candidate that was not run": lambda run: row(run, "forward", 1).update(
+            execution="NOT_RUN", expected=None
+        ),
+        "the outcomes of the two candidates exchanged": exchanged,
+        "one candidate taken for the other": renamed,
+        "the baseline moved": baseline_moved,
+        "another order of the rows": lambda run: run["runs"]["forward"]["cases"].reverse(),
+        "a rank": lambda run: row(run, "forward", 1).update(rank=2),
+        "a difference with the other sign": lambda run: row(run, "forward", 1)["difference"].update(
+            planningNpv=-row(run, "forward", 1)["difference"]["planningNpv"]
+        ),
+        "the exchanged baseline with the same sign": lambda run: row(run, "swapped", 0)[
+            "difference"
+        ].update(endDay=row(run, "forward", 1)["difference"]["endDay"]),
+        "a run missing": lambda run: run["runs"].pop("reverse"),
+        "a run that did not succeed": lambda run: run["runs"]["swapped"].update(status="PARTIAL"),
+        "another ranking of the catalogue": lambda run: run["catalogue"]["ranking"].reverse(),
+        "another winner": lambda run: run["catalogue"].update(winnerId="SOMEBODY-ELSE"),
+        "another mine": lambda run: run.update(scenarioId="another-mine"),
+        "another pair of candidates": lambda run: run["candidates"].__setitem__(1, "X"),
+        "one case for two candidates": lambda run: (
+            [
+                run["runs"][name]["cases"][index].update(caseId="case_0000000000000000")
+                for name in run["runs"]
+                for index in (0, 1)
+            ]
+            and None
+        ),
+        "a problem of the collection": lambda run: run["problems"].append("it happened"),
+    }
+
+
+def design_selftest(args: argparse.Namespace) -> int:
+    """The design comparison holds a collection equal to the reference — and
+    fails on every change it is there for. The same on the REFERENCE side: a
+    reference value that was changed is a difference too, never a new truth."""
+    run = _load_design(args.run)
+    ref = json.loads(args.reference.read_text(encoding="utf-8"))["designComparison"]
+    failed: list[str] = []
+    if design_differences(run, ref)[1]:
+        failed.append("the collection is not equal to the reference to begin with")
+    for what, change in _design_tamperings().items():
+        changed_run = copy.deepcopy(run)
+        change(changed_run)
+        noticed = design_differences(changed_run, ref)[1]
+        print(f"  {'noticed' if noticed else 'MISSED '} {what}")
+        if not noticed:
+            failed.append(f"not noticed: {what}")
+    for what, change_ref in (
+        (
+            "a reference value changed",
+            lambda r: r["cases"][0]["expected"].update(
+                planningNpv=r["cases"][0]["expected"]["planningNpv"] + 1.0
+            ),
+        ),
+        ("a reference candidate missing", lambda r: r["cases"].pop()),
+        ("a reference status changed", lambda r: r["cases"][1]["expected"].update(status="X")),
+        (
+            "the reference candidates exchanged",
+            lambda r: r["cases"][0].update(candidateId=r["cases"][1]["candidateId"]),
+        ),
+    ):
+        changed_ref = copy.deepcopy(ref)
+        change_ref(changed_ref)
+        noticed = design_differences(run, changed_ref)[1]
+        print(f"  {'noticed' if noticed else 'MISSED '} {what}")
+        if not noticed:
+            failed.append(f"not noticed: {what}")
+    print(f"verdict {'PASS' if not failed else f'FAIL ({len(failed)})'}")
+    for line in failed:
+        print(f"  {line}")
+    return 0 if not failed else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -687,6 +1142,19 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("selftest")
     s.add_argument("run", type=Path)
     s.set_defaults(handler=selftest)
+    d = sub.add_parser("design")
+    d.add_argument("--store", type=Path, required=True)
+    d.add_argument("--output", type=Path, required=True)
+    d.add_argument("--candidates", default="", help="two candidate ids: A,B")
+    d.set_defaults(handler=collect_design)
+    for name, handler in (
+        ("design-reference", design_reference),
+        ("design-selftest", design_selftest),
+    ):
+        q = sub.add_parser(name)
+        q.add_argument("run", type=Path)
+        q.add_argument("reference", type=Path)
+        q.set_defaults(handler=handler)
     args = parser.parse_args(argv)
     code: int = args.handler(args)
     return code

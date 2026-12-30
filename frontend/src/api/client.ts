@@ -69,6 +69,14 @@ import type {
   WorldStats,
 } from '@/types/scene'
 
+import type {
+  DesignCandidatesView,
+  ExperimentPage,
+  ExperimentRequest,
+  ExperimentView,
+  RunView,
+} from '@/types/experiments'
+
 export const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
 
 const API_PREFIX = '/api/v1'
@@ -119,6 +127,22 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   })
   if (!res.ok) throw await apiErrorOf(res)
   return (await res.json()) as T
+}
+
+/** A JSON request whose success STATUS matters to the caller (an experiment
+ * route answers 201 / 202 for what this request made and 200 for what an
+ * earlier request with the same `Idempotency-Key` made). Headers are merged
+ * over the JSON content type — never dropped by the rest of `init`. */
+async function requestStatus<T>(
+  path: string,
+  init: RequestInit & { headers?: Record<string, string> },
+): Promise<{ status: number; payload: T }> {
+  const res = await fetch(`${API_BASE_URL}${API_PREFIX}${path}`, {
+    ...init,
+    headers: { 'content-type': 'application/json', ...(init.headers ?? {}) },
+  })
+  if (!res.ok) throw await apiErrorOf(res)
+  return { status: res.status, payload: (await res.json()) as T }
 }
 
 /** A downloaded file: the raw bytes plus the server-declared filename. */
@@ -418,6 +442,49 @@ export const api = {
    * persistence, no ranking change). */
   getLayoutComparison: (id: string) =>
     request<LayoutComparisonPayload>(`/scenarios/${id}/analysis/layout-comparison`),
+  /** Phase 24 (rules 237 / 238) — experiments: several cases on ONE captured
+   * input set, kept by the backend and opened again later. Only the first
+   * two routes name a scenario; nothing here ever writes one. */
+  listExperiments: (query: { scenarioId?: string; limit?: number; cursor?: string }) => {
+    const q = new URLSearchParams()
+    if (query.scenarioId !== undefined) q.set('scenarioId', query.scenarioId)
+    if (query.limit !== undefined) q.set('limit', String(query.limit))
+    if (query.cursor !== undefined) q.set('cursor', query.cursor)
+    const text = q.toString()
+    return request<ExperimentPage>(`/experiments${text === '' ? '' : `?${text}`}`)
+  },
+  getExperiment: (experimentId: string) => request<ExperimentView>(`/experiments/${experimentId}`),
+  getExperimentRun: (experimentId: string, runId: string) =>
+    request<RunView>(`/experiments/${experimentId}/runs/${runId}`),
+  /** what a LAYOUT_CANDIDATE experiment could be defined on, for this mine now */
+  getDesignCandidates: (scenarioId: string) =>
+    request<DesignCandidatesView>(`/scenarios/${scenarioId}/experiments/design-candidates`),
+  /** define an experiment and capture its inputs ONCE (201; 200 when the key
+   * names an experiment an earlier request made). Writes the experiment
+   * store only — the mine is read. */
+  postExperiment: (scenarioId: string, body: ExperimentRequest, key: string) =>
+    requestStatus<ExperimentView>(`/scenarios/${scenarioId}/experiments`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body: JSON.stringify(body),
+    }),
+  /** register a run of every case (202; 200 for the run the key names) */
+  postExperimentRun: (experimentId: string, body: { retryOf?: string }, key: string) =>
+    requestStatus<RunView>(`/experiments/${experimentId}/runs`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body: JSON.stringify(body),
+    }),
+  /** ask a run to stop; a run that has ended is answered as it ended */
+  postExperimentRunCancel: (experimentId: string, runId: string) =>
+    request<RunView>(`/experiments/${experimentId}/runs/${runId}/cancel`, { method: 'POST' }),
+  /** a run that has ENDED as a file, from the stored records alone */
+  getExperimentRunExport: (experimentId: string, runId: string, format: 'csv' | 'json') =>
+    requestFile(
+      `/experiments/${experimentId}/runs/${runId}/export?format=${format}`,
+      {},
+      `experiment-${experimentId}-run-${runId}.${format}`,
+    ),
   generateNetwork: (id: string) =>
     request<NetworkPayload>(`/scenarios/${id}/network/generate`, { method: 'POST' }),
   getNetwork: (id: string) => request<NetworkPayload>(`/scenarios/${id}/network`),

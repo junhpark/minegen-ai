@@ -448,14 +448,23 @@
       "reason": "the ramp-source switch"
     },
     {
+      "file": "services/experiment_design.py",
+      "functions": [
+        "DesignWorkshop._restore", "DesignWorkshop.design", "DesignWorkspace.remove",
+        "DesignWorkspace.sweep"
+      ],
+      "target": "the private roots of design runs (data/experiments-work/<runId>/<nnnn>-…/) and nothing else",
+      "reason": "Phase 24C: a candidate is designed again in a private root of its own — the kept inputs are installed there, the root is removed when the case ends, and what runs that are over left behind is swept by the process that owns the experiment store. DesignInputs is not here: the original mine is observed and never written"
+    },
+    {
       "file": "services/experiment_service.py",
       "functions": [
-        "ExperimentService._keep", "ExperimentService._owner", "ExperimentService._recover",
-        "ExperimentService.cancel_run", "ExperimentService.create", "ExperimentService.start",
-        "ExperimentService.start_run"
+        "ExperimentService._create_design", "ExperimentService._keep", "ExperimentService._owner",
+        "ExperimentService._recover", "ExperimentService.cancel_run", "ExperimentService.create",
+        "ExperimentService.start", "ExperimentService.start_run"
       ],
-      "target": "the experiment store (data/experiments/)",
-      "reason": "Phase 24: keeping a capture, recording an experiment and a run, and ending the runs a dead process left when this process takes the store. get, list, get_run, restore and wait are not here: looking at an experiment writes nothing"
+      "target": "the experiment store (data/experiments/); for a design run, the private roots of data/experiments-work/",
+      "reason": "Phase 24: keeping a capture, recording an experiment and a run, and ending the runs a dead process left when this process takes the store (and sweeping what they worked in). get, list, get_run, restore, export_run, design_candidates and wait are not here: looking at an experiment writes nothing"
     },
     {
       "file": "services/experiment_store.py",

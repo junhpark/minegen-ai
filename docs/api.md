@@ -883,7 +883,7 @@ scoped to the scenario (create) or to the experiment (run).
 | a new run or a retry of an experiment recorded under an evaluation contract (or store format) this build does not evaluate; a retry of a RUN recorded under one | 409 `EXPERIMENT_CONTRACT_UNSUPPORTED` with `evaluationContract`, `storeFormat` — read-only: `GET` still answers. Another engine commit under the same contract is NOT refused |
 | more than 8 runs waiting or running | 429 `EXPERIMENT_QUEUE_FULL` with `pending`, `limit` |
 | an experiment or run that does not exist — including a run of ANOTHER experiment and an identifier that is not one | 404 `EXPERIMENT_NOT_FOUND` / `EXPERIMENT_RUN_NOT_FOUND` |
-| a record that does not parse, validate or name its own identifier; a record of an unknown store format; a run record whose copy of the definition changed; a final record of other cases than its run has | 409 `EXPERIMENT_RECORD_DAMAGED` (never repaired from a scenario) |
+| a record that does not parse, validate or name its own identifier; a record of an unknown store format; a run record whose copy of the definition changed; a run record that does not say what the records it names say — the request it was registered by (its experiment and the run it retries, as the digest it carries), its inputs (another scenario, content or capture than its experiment and the capture that names; when the experiment's own record does not hold, than the capture the run was registered on), its parent (itself, a run that experiment does not have, a run on other kept inputs or of another definition, one of its own retries) — refused for `GET` of the run, both exports and a retry of it; a final record of other cases than its run has, or one that does not say what the published cases of its run say (how a case ended, a difference from the baseline, the counts, the work, how the run ended — each derived again from the case results and held against the record) | 409 `EXPERIMENT_RECORD_DAMAGED` (never repaired from a scenario) |
 | create / run / cancel on a server process that does not own the store, or that is stopping | 503 `EXPERIMENT_STORE_UNAVAILABLE` (reads still answer; the process asks for the store again at its next such request and takes over when the owner is gone) |
 | the store cannot be taken or written at all (a lock file that cannot be opened, no advisory locks, no space for a record) | 500 `EXPERIMENT_STORAGE_FAILED` — for this request; the next one tries again, and no other route of the application is affected |
 
@@ -923,7 +923,7 @@ as the single what-if does, and the run ends by its results.
 | `cases[].error` | `code`, `stage` (`EVALUATION` / `BUDGET`). For a case that needs more than the run may compute: `code: "EVALUATION_BUDGET_EXCEEDED"`, `stage: "BUDGET"`, `needed`, `limit` (cashflow buckets) and `scope` (`CASE`: more than `perCase`; `RUN`: more than is left of `perRun`); `null` otherwise |
 | `cases[].outcome` | the `WhatIfOutcome` of `POST …/analysis/what-if` for these factors on the kept inputs, whole. Its `status` (AVAILABLE / NOT_AVAILABLE / FAILED) is the EVALUATION's and its `npvDelta` … are the single evaluation's own (`null` here) |
 | `cases[].difference` | this case minus the baseline OF THE SAME RUN (`basis: "CASE_MINUS_BASELINE"`): `planningNpv`, `undiscountedNetCashflow`, `mineDurationDays`, `firstProductionDay`, `endDay`, `planningIrrAnnualRate` — `null` where a side has no number, with `reason` when no difference can be taken at all |
-| `warnings[]` | what a reader has to know first: the kept inputs are damaged (the results are what was stored and cannot be computed again); the records of the experiment do not belong together any more, or its record cannot be read (the results are the run's own and cannot be computed again here); the run is not a run of the experiment as it is recorded now; the experiment or the run was recorded under a contract this build does not evaluate; a retry whose parent was computed by another engine commit; the final record of the run is not on disk yet (it is offered again before the next change); the run is not, or no longer, held by this server process |
+| `warnings[]` | what a reader has to know first: the kept inputs are damaged (the results are what was stored and cannot be computed again); the records of the experiment do not belong together any more, or its record cannot be read (the results are the run's own and cannot be computed again here); the run is not a run of the experiment as it is recorded now; the experiment or the run was recorded under a contract this build does not evaluate; a retry whose parent was computed by another engine commit; a retry whose parent's record cannot be read, or is not the record that run was registered with (the retry is shown from its own records); the final record of the run is not on disk yet (it is offered again before the next change); the run is not, or no longer, held by this server process |
 
 The run of the first example on the reference Longhole mine (abridged):
 
@@ -1006,6 +1006,90 @@ Settings (`MINEGEN_…`): `EXPERIMENTS_MAX_CASES` (100; at most 9999),
 `EXPERIMENTS_RUN_BUDGET` (500,000 a run), `ENGINE_SHA` (unset: the commit of
 a checkout that tracks the package and in which it is unmodified, else
 `null`). The store is `<MINEGEN_DATA_DIR>/experiments`.
+
+### Design experiments and run export (Phase 24 PR 2, rule 238)
+
+A second kind of experiment on the same routes and the same store. A
+`LAYOUT_CANDIDATE` experiment designs two candidates of ONE layout catalogue
+again, each in a private root, and compares the two mines that result. The
+`WHAT_IF` kind is unchanged: its request, its status codes, its stored
+records and every answer above are what they were (a WHAT_IF run view still
+carries no `kind`).
+
+| request | answer |
+| --- | --- |
+| `GET /api/v1/scenarios/{id}/experiments/design-candidates` | what a design experiment could be defined on, NOW: `scenarioRevision` and `layoutRevision` (the two revisions a request names), `supported` and `reasons[]`, the catalogue's `candidates[]` — `candidateId`, `status`, `rank`, `family`, `targetGradient`, `eligible`, `reasons[]`, `selectedInSource` — and `inputBytes`, `workBytesPerCandidate`, `budget`. Reads the mine, writes nothing |
+| `POST /api/v1/scenarios/{id}/experiments` with `"kind": "LAYOUT_CANDIDATE"` | `expectedScenarioRevision`, `expectedLayoutRevision`, `candidateIds` (exactly two, different), `baselineCandidateId` (one of the two), optional `name` → 201 `ExperimentView` whose `definition.kind` is `LAYOUT_CANDIDATE`. The five design inputs are captured once; no candidate is designed yet |
+| `POST /api/v1/experiments/{experimentId}/runs` | as for a what-if; a design run answers a `DesignRunView` (`kind`, `design`, `current`) |
+| `GET /api/v1/experiments/{experimentId}/runs/{runId}/export?format=csv\|json` | every case of ONE run that has ended, in its defined order, as a file (`Content-Disposition: attachment`), from the stored records alone. Both kinds |
+
+A design definition holds `procedure` (`design-regeneration-v1`),
+`designInputsId`, `catalogue` (`layoutRevision`, `sha256`, `size`,
+`candidateCount`, `feasibleCount`, `winnerId`) and two cases — `caseId`,
+`ordinal`, `candidateId`, `rank`, `family`, `targetGradient`, `baseline`. A
+`caseId` is made of the kind, the design inputs id, the catalogue's SHA-256
+and the candidate id: the same two candidates in another order, or with the
+other baseline, are the same two case ids.
+
+The capture of a design experiment (`snapshot.kind = LAYOUT_CANDIDATE`,
+`inputsFormat = design-inputs-v1`) records five files with `present`,
+`revision`, `mtimeNs`, `size` and `sha256`: `scenario.json`, `arrays.npz`,
+`derived/world.json`, `derived/layout_v2.json`, `economics.json`.
+
+A case of a design run (`CandidateCaseView`) is the candidate (`candidateId`,
+`rank`, `family`, `targetGradient`), the same `execution` / `outcome` /
+`difference` / `error` a what-if case has, and
+
+| field | meaning |
+| --- | --- |
+| `stages[]` | `stage` (RESTORE, ACTIVATE, LEVELS, NETWORK, CAPABILITY, PRODUCTION, TIMELINE, CAPTURE, EVALUATE), `status` COMPLETED / FAILED, `seconds` — in the order they ran |
+| `provenance` | `designInputsId`, `catalogueSha256`, `procedure`, `evaluationContentId`, `timelineBuiltInDesign`, `artifacts[]` (`name`, `size`, `sha256`), `workBytes`, `workRootRemoved`. `evaluationContentId` is NOT the same for two designs of one candidate (the regenerated artifacts carry revisions of the files they were made from); the outcome is |
+| `error` | when a stage failed: its `code` and `stage`. The other candidate is designed as if alone |
+
+While a design run is going, `current` says which case is being designed and
+at which stage (`ordinal`, `caseId`, `candidateId`, `stage`); it is `null`
+before and after. Nothing here is an estimate of time.
+
+| refusal | answer |
+| --- | --- |
+| not two candidates, twice the same one, a baseline that is not one of the two | 422 `EXPERIMENT_DEFINITION_INVALID`, before any mine is read |
+| a candidate that is not in the catalogue, not FEASIBLE, not ranked or not certified | 422 `EXPERIMENT_DEFINITION_INVALID` naming the candidate — the winner is never used instead |
+| the mine declares a shaft; the catalogue is no success | 422 `EXPERIMENT_DESIGN_UNSUPPORTED` with `reasons[]` (the candidates view says the same, and also when fewer than two candidates are eligible) |
+| another `scenario.json` or `layout_v2.json` revision than the request names; a file that moved during the capture | 409 `READ_SNAPSHOT_CHANGED`; nothing is kept |
+| not enough room for the private root of one candidate | 507 `EXPERIMENT_STORAGE_INSUFFICIENT` |
+| the work directory of design runs cannot be used (a file is in its place, it cannot be written) | 500 `EXPERIMENT_STORAGE_FAILED`; nothing is registered |
+| a capture record whose scenario id is not one directory name (a stored record rewritten into a path) | `integrity: DAMAGED`; a new run and a retry are 409 `EXPERIMENT_RECORD_DAMAGED`, nothing is designed and nothing is written |
+| design experiments switched off (`MINEGEN_EXPERIMENTS_DESIGN_ENABLED=0`) | 403 `EXPERIMENT_DESIGN_DISABLED` for a new definition, a new run and a retry. `newRuns.code` and the first entry of the candidates view's `reasons[]` say so before a request is made. What is stored is read and exported as it was; WHAT_IF is untouched |
+| an export of a run that has not ended | 409 `EXPERIMENT_RUN_NOT_FINISHED` |
+| an export of a run whose record is not the record it was registered as (another scenario, content, capture or parent than the records it names bear out — see the refusals of a run above) | 409 `EXPERIMENT_RECORD_DAMAGED` with `problems[]`, for `csv` and `json` alike: a file never states a scenario, a content or a parent the records do not bear out |
+| `format` other than `csv` or `json` | 422 |
+
+**Export.** `exportFormat` is `experiment-run-export-v1`. The JSON document
+holds the definition as it was recorded, the run (ids, parent, status, reason,
+budget, work units, contracts and engine), the kept inputs' identities, the
+units and every case with its stored outcome and difference. The CSV is UTF-8,
+one case per row, with fixed columns in this order: `exportFormat`,
+`experimentId`, `runId`, `parentRunId`, `scenarioId`, `snapshotId`,
+`contentId`, `kind`, `runStatus`, `runReasonCode`, `caseId`, `ordinal`,
+`baseline`, `baselineCaseId`, `label`, `candidateId`, `candidateRank`,
+`candidateFamily`, `candidateTargetGradient`, the nine `factor.<key>`,
+`execution`, `status`, `reason`, `errorCode`, `errorStage`, `problem`,
+`planningNpv`, `undiscountedNetCashflow`, `currencyCode`, `planningIrrStatus`,
+`annualRate`, `irrReason`, `mineDurationDays`, `firstProductionDay`, `endDay`,
+`scheduleRebuilt`, the `difference.*` columns, `workUnits`, `budgetUnit`,
+`timeUnit`, `irrUnit`, `factorUnit`, `storeFormat`, `evaluationContract`,
+`engineSha`, `designProcedure`, `evaluationContentId`. Numbers are written
+with their full precision (`annualRate` is a fraction per year, not a
+percentage), a missing number is an empty cell — never 0 — with its reason in
+the row (a row that has numbers and no difference says why in
+`difference.reason`), and a text cell that begins with `=`, `+`, `-`, `@`, a tab or a
+carriage return is prefixed with `'` so that a spreadsheet does not run it. No
+path, no request key and no array of the mine is written. The current
+filter or sort of a screen does not exist here: a file is the whole run.
+
+Settings (`MINEGEN_…`): `EXPERIMENTS_DESIGN_ENABLED` (on). The private roots
+are `<MINEGEN_DATA_DIR>/experiments-work/<runId>/…`, removed after each
+candidate and swept when the store is taken over.
 
 ## Reading a persisted artifact (AC-01F)
 

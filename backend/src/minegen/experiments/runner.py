@@ -24,6 +24,21 @@ defined is a valid result. And when the run itself fails to obtain an outcome
 code: no outcome is invented for it. ``total`` is always the sum of
 available, not available, evaluation failed, execution errors and not run.
 
+A DESIGN run (Phase 24C, rule 238) is the same run with another case: each
+case is a CANDIDATE, designed again by a workshop the service hands over
+(``ports.CandidateWorkshop``) and evaluated at every factor 1. What differs
+is said here and nowhere else:
+
+* the cancellation point of a design case is BETWEEN ITS STAGES. A candidate
+  that was stopped there has no result at all — it is NOT_RUN, like the cases
+  after it — while a what-if case in hand is always finished and kept;
+* a stage that fails is the answer for THAT candidate (``execution: ERROR``,
+  the stage and the code of the refusal) and the next candidate is designed;
+* kept design inputs that are not the bytes that were kept are every
+  candidate's: the run stops (FAILED / INPUTS_DAMAGED) with what it published;
+* the stage in hand is told by the process that holds the run
+  (``RunExecution.current``) and is never written to a record.
+
 A run computes within a BUDGET (``RunRecord.budget``, in cashflow buckets):
 each case may build a ledger of at most ``perCase`` buckets, and the cases of
 a run together at most ``perRun``. The size is known before the ledger is
@@ -68,10 +83,25 @@ from minegen.analysis.evaluation import (
     evaluate_case,
 )
 from minegen.experiments.definitions import CaseDefinition
-from minegen.experiments.errors import ExperimentError
-from minegen.experiments.ports import PublishedFile, RunStore
+from minegen.experiments.design import (
+    DESIGN_KIND,
+    CandidateCaseDefinition,
+    DesignDefinition,
+    Stage,
+)
+from minegen.experiments.errors import ExperimentError, ExperimentInputsDamagedError
+from minegen.experiments.ports import (
+    CandidateEvaluation,
+    CandidateWorkshop,
+    PublishedFile,
+    RunStore,
+)
 from minegen.experiments.records import (
+    AnyCaseResult,
     BaselineDifference,
+    CandidateCaseResult,
+    CandidateError,
+    CandidateProvenance,
     CaseError,
     CaseResult,
     Counts,
@@ -175,7 +205,7 @@ def difference(
     )
 
 
-def counts_of(total: int, results: Mapping[str, CaseResult]) -> Counts:
+def counts_of(total: int, results: Mapping[str, AnyCaseResult]) -> Counts:
     available = not_available = evaluation_failed = errors = 0
     for result in results.values():
         if result.outcome is None:
@@ -198,7 +228,7 @@ def counts_of(total: int, results: Mapping[str, CaseResult]) -> Counts:
 
 def build_final(
     run: RunRecord,
-    published: Mapping[str, tuple[CaseResult, PublishedFile]],
+    published: Mapping[str, tuple[AnyCaseResult, PublishedFile]],
     *,
     started_at: str | None,
     finished_at: str,
@@ -315,10 +345,13 @@ class RunExecution:
         self._cancel_requested_at: str | None = None
         self._stop = False
         self._current: int | None = None
+        #: the stage of the design case in hand (never stored: a reader is
+        #: told it by the process that holds the run, or not at all)
+        self._stage: Stage | None = None
         self._evaluations = 0
         #: what the cases of this run have computed, in the unit of its budget
         self._work_units = 0
-        self._published: dict[str, tuple[CaseResult, PublishedFile]] = {}
+        self._published: dict[str, tuple[AnyCaseResult, PublishedFile]] = {}
         self._final: RunFinal | None = None
         #: the final record exists in memory and could not be published
         self._unpublished: ExperimentError | Exception | None = None
@@ -339,7 +372,9 @@ class RunExecution:
         with self._lock:
             return self._progress_locked()
 
-    def state(self) -> tuple[RunProgress | None, RunFinal | None, dict[str, CaseResult], bool]:
+    def state(
+        self,
+    ) -> tuple[RunProgress | None, RunFinal | None, dict[str, AnyCaseResult], bool]:
         """Where the run is, in ONE look: its progress while it has not
         ended OR its final record once it has — never both and never
         neither — the results published so far, and whether the final
@@ -351,9 +386,18 @@ class RunExecution:
                 return None, self._final, published, self._unpublished is None
             return self._progress_locked(), None, published, False
 
-    def published(self) -> dict[str, CaseResult]:
+    def published(self) -> dict[str, AnyCaseResult]:
         with self._lock:
             return {case_id: result for case_id, (result, _file) in self._published.items()}
+
+    def current(self) -> tuple[int | None, Stage | None]:
+        """The case in hand and, for a design case, the stage it is at — as
+        this process knows it NOW. ``(None, None)`` between cases and after
+        the end."""
+        with self._lock:
+            if self._final is not None:
+                return None, None
+            return self._current, self._stage
 
     def _progress_locked(self) -> RunProgress:
         return RunProgress(
@@ -427,9 +471,11 @@ class RunExecution:
 
     # -- the worker ----------------------------------------------------------- #
 
-    def execute(self, restore: Callable[[], EvaluationSnapshot]) -> RunFinal:
-        """Run every case (worker thread). ``restore`` hands over the snapshot
-        of the kept inputs, or raises — then the run is FAILED and nothing is
+    def execute(self, restore: Callable[[], EvaluationSnapshot | CandidateWorkshop]) -> RunFinal:
+        """Run every case (worker thread). ``restore`` hands over what the
+        cases are computed FROM — the snapshot of the kept inputs of a
+        what-if, the workshop over the kept design inputs of a design run —
+        or raises: then the run is FAILED and nothing is
         evaluated on anything else. Whatever happens in here, the run ENDS: an
         error of the runner itself is FAILED / INTERNAL_ERROR with what was
         published, not a run that stays RUNNING."""
@@ -440,7 +486,7 @@ class RunExecution:
                 "INTERNAL_ERROR", f"{REASONS['INTERNAL_ERROR']} ({type(err).__name__})"
             )
 
-    def _execute(self, restore: Callable[[], EvaluationSnapshot]) -> RunFinal:
+    def _execute(self, restore: Callable[[], EvaluationSnapshot | CandidateWorkshop]) -> RunFinal:
         with self._lock:
             if self._final is not None:  # cancelled or stopped while queued
                 return self._final
@@ -462,6 +508,7 @@ class RunExecution:
                 "INPUTS_DAMAGED", f"{REASONS['INPUTS_DAMAGED']} ({type(err).__name__})"
             )
         interruption: ReasonCode | None = None
+        interruption_reason: str | None = None
         for case in self.run.definition.cases:
             with self._lock:
                 if self._cancel_requested_at is not None or self._stop:
@@ -475,7 +522,22 @@ class RunExecution:
                     interruption = "STORAGE_FAILED"
                     break
             self._checkpoint("before_case", case.ordinal)
-            result = self._evaluate(snapshot, case)
+            try:
+                result = self._case(snapshot, case)
+            except ExperimentInputsDamagedError as err:
+                # the kept inputs are every case's: none of them is computed
+                # on something else, and the run does not go on
+                interruption, interruption_reason = "INPUTS_DAMAGED", err.message
+                with self._lock:
+                    self._current = None
+                    self._stage = None
+                break
+            if result is None:
+                # a design case that was stopped between two of its stages:
+                # nothing of it counts — it is NOT_RUN like the cases after it
+                with self._lock:
+                    self._current = None
+                break
             try:
                 file = self._store.publish_case(result)
             except Exception:
@@ -494,11 +556,112 @@ class RunExecution:
             self._checkpoint("case_published", case.ordinal)
         if interruption is None and self._stop_left_a_case():
             interruption = "SERVER_STOPPED"
-        return self._finish(interruption, None)
+        return self._finish(interruption, interruption_reason)
 
     def _stop_left_a_case(self) -> bool:
         with self._lock:
             return self._stop and len(self._published) < len(self.run.definition.cases)
+
+    def _case(
+        self,
+        source: EvaluationSnapshot | CandidateWorkshop,
+        case: CaseDefinition | CandidateCaseDefinition,
+    ) -> AnyCaseResult | None:
+        """One case of the kind the run is of. ``None``: a design case that
+        was stopped between two stages (nothing is published for it)."""
+        if isinstance(case, CandidateCaseDefinition):
+            assert not isinstance(source, EvaluationSnapshot)
+            return self._design(source, case)
+        assert isinstance(source, EvaluationSnapshot)
+        return self._evaluate(source, case)
+
+    def _stop_asked(self) -> bool:
+        with self._lock:
+            return self._cancel_requested_at is not None or self._stop
+
+    def _at_stage(self, stage: Stage) -> None:
+        with self._lock:
+            self._stage = stage
+
+    def _design(
+        self, workshop: CandidateWorkshop, case: CandidateCaseDefinition
+    ) -> CandidateCaseResult | None:
+        """One candidate designed again and evaluated. The workshop answers
+        for every stage; an exception out of it is a defect of the workshop
+        and is recorded as that — the next candidate is still designed. The
+        cancellation point of a design case is BETWEEN its stages: a
+        candidate that was stopped there has no result."""
+        definition = self.run.definition
+        assert isinstance(definition, DesignDefinition)
+        started_at = timestamp(self._clock)
+        t0 = time.perf_counter()
+        limits = self.run.budget
+        with self._lock:
+            left = max(limits.per_run - self._work_units, 0)
+        budget = EvaluationBudget(limit=min(limits.per_case, left))
+        try:
+            evaluation = workshop.design(
+                self.run.run_id,
+                case,
+                budget=budget,
+                stop=self._stop_asked,
+                stage=self._at_stage,
+            )
+        except ExperimentInputsDamagedError:
+            with self._lock:
+                self._stage = None
+            raise
+        except Exception as err:
+            evaluation = CandidateEvaluation(
+                outcome=None,
+                error=CandidateError(code=type(err).__name__, stage="WORKSPACE"),
+                stages=(),
+                provenance=CandidateProvenance(
+                    design_inputs_id=definition.design_inputs_id,
+                    catalogue_sha256=definition.catalogue.sha256,
+                    procedure=definition.procedure,
+                    evaluation_content_id=None,
+                    timeline_built_in_design=False,
+                    artifacts=[],
+                    work_bytes=None,
+                    work_root_removed=True,
+                ),
+            )
+        error = evaluation.error
+        if error is not None and error.stage == "BUDGET":
+            # decided before the ledger was allocated, as for a what-if case
+            budget.charged = 0
+            if error.scope is None and error.needed is not None:
+                error = error.model_copy(
+                    update={"scope": "CASE" if error.needed > limits.per_case else "RUN"}
+                )
+        evaluated = any(s.stage == "EVALUATE" for s in evaluation.stages)
+        with self._lock:
+            self._stage = None
+            if evaluated or (error is not None and error.stage == "BUDGET"):
+                self._evaluations += 1
+            self._work_units += budget.charged
+        if evaluation.stopped:
+            return None
+        return CandidateCaseResult(
+            kind=DESIGN_KIND,
+            experiment_id=self.run.experiment_id,
+            run_id=self.run.run_id,
+            case_id=case.case_id,
+            ordinal=case.ordinal,
+            label=case.label,
+            candidate_id=case.candidate_id,
+            baseline=case.baseline,
+            execution="COMPLETED" if evaluation.outcome is not None else "ERROR",
+            outcome=evaluation.outcome,
+            error=error,
+            work_units=budget.charged,
+            stages=list(evaluation.stages),
+            provenance=evaluation.provenance,
+            started_at=started_at,
+            finished_at=timestamp(self._clock),
+            seconds=round(time.perf_counter() - t0, 6),
+        )
 
     def _evaluate(self, snapshot: EvaluationSnapshot, case: CaseDefinition) -> CaseResult:
         started_at = timestamp(self._clock)

@@ -38,7 +38,7 @@ from minegen.experiments.definitions import (
     ExperimentRequest,
     normalize,
 )
-from minegen.experiments.integrity import definition_digest
+from minegen.experiments.integrity import definition_digest, run_request_digest
 from minegen.experiments.ports import PublishedFile
 from minegen.experiments.records import (
     STORE_FORMAT,
@@ -115,9 +115,11 @@ def run_record(
     *,
     per_case: int = 20_000,
     per_run: int = 500_000,
+    parent_run_id: str | None = None,
 ) -> RunRecord:
     """A run of ``experiment`` as the service registers one: on its capture
-    and content, with a copy of its definition and a budget."""
+    and content, with a copy of its definition, a budget — and the digest of
+    the request that registers it (its experiment and the run it retries)."""
     return RunRecord(
         run_id=run_id,
         experiment_id=experiment.experiment_id,
@@ -125,14 +127,17 @@ def run_record(
         snapshot_id=experiment.snapshot_id,
         snapshot_digest=experiment.snapshot_digest,
         content_id=experiment.content_id,
-        parent_run_id=None,
+        parent_run_id=parent_run_id,
         created_at="2026-01-01T00:00:01.000Z",
         case_count=len(experiment.definition.cases),
         definition=experiment.definition.model_copy(deep=True),
         definition_digest=experiment.definition_digest,
         budget=RunBudget(per_case=per_case, per_run=per_run),
         contracts=CONTRACTS,
-        request=RequestIdentity(key_digest=None, request_digest="d" * 64),
+        request=RequestIdentity(
+            key_digest=None,
+            request_digest=run_request_digest(experiment.experiment_id, parent_run_id),
+        ),
     )
 
 
@@ -246,10 +251,18 @@ class WrittenPaths:
         self.paths: list[str] = []
         self._undo: list[Callable[[], None]] = []
 
-    def _record(self, target: Any) -> None:
+    def _record(self, target: Any, dir_fd: Any = None) -> None:
         if isinstance(target, int):
             return  # a file descriptor: its path was recorded when it was opened
-        self.paths.append(os.path.abspath(os.fspath(target)))
+        name = os.fspath(target)
+        if isinstance(name, bytes):
+            name = os.fsdecode(name)
+        if dir_fd is not None and not os.path.isabs(name):
+            # a name RELATIVE TO AN OPEN DIRECTORY (``shutil.rmtree`` removes a
+            # tree that way): it is aimed at that directory, wherever the
+            # process happens to stand — recorded where it really goes
+            name = os.path.join(os.readlink(f"/proc/self/fd/{dir_fd}"), name)
+        self.paths.append(os.path.abspath(name))
 
     def _wrap(self, owner: Any, name: str, note: Callable[..., None]) -> None:
         original = getattr(owner, name)
@@ -264,16 +277,19 @@ class WrittenPaths:
     def __enter__(self) -> WrittenPaths:
         for name, positions in _OS_TARGETS.items():
 
-            def note(*args: Any, _positions: tuple[int, ...] = positions, **_kw: Any) -> None:
+            def note(*args: Any, _positions: tuple[int, ...] = positions, **kw: Any) -> None:
                 for position in _positions:
                     if position < len(args):
-                        self._record(args[position])
+                        relative_to = kw.get("dir_fd")
+                        if relative_to is None:  # rename / replace / link name one per side
+                            relative_to = kw.get(("src_dir_fd", "dst_dir_fd")[min(position, 1)])
+                        self._record(args[position], relative_to)
 
             self._wrap(os, name, note)
 
         def os_opened(*args: Any, **kwargs: Any) -> None:
             if int(kwargs.get("flags", args[1] if len(args) > 1 else 0)) & _WRITE_FLAGS:
-                self._record(args[0])
+                self._record(args[0], kwargs.get("dir_fd"))
 
         def opened(*args: Any, **kwargs: Any) -> None:
             mode = str(kwargs.get("mode", args[1] if len(args) > 1 else "r"))

@@ -234,7 +234,8 @@ export const ECONOMICS_NOT_CONFIGURED_TEXT = 'Planning economics is not configur
 export function AnalysisPanelBody(p: AnalysisPanelBodyProps) {
   // Phase 23C: the Simulation Results tab is its own container (mounted beside
   // this panel); the read panel renders nothing in that context
-  if (p.view === 'SIMULATION') return null
+  // Phase 24D: the Experiments tab is its own lazily loaded container too
+  if (p.view === 'SIMULATION' || p.view === 'EXPERIMENTS') return null
   if (p.scenarioId === null) {
     return (
       <p className="px-4 py-3 text-[11px] text-mute">

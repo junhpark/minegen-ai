@@ -1,14 +1,20 @@
-"""Phase 24 (rule 237): experiments — several what-if cases on ONE captured
-input set, kept, run asynchronously and opened again later.
+"""Phase 24 (rules 237 and 238): experiments — several cases on ONE
+captured input set, kept, run asynchronously and opened again later. A
+WHAT_IF experiment changes assumptions on fixed geometry; a LAYOUT_CANDIDATE
+experiment designs two candidates of one catalogue again from the same
+geology.
 
     POST /scenarios/{scenario_id}/experiments              define + capture      201
+    GET  /scenarios/{scenario_id}/experiments/design-candidates   what a design
+                                                           experiment could take
     GET  /experiments                                      list (paged)
     GET  /experiments/{experiment_id}                      definition, provenance, runs
     POST /experiments/{experiment_id}/runs                 register a run        202
     GET  /experiments/{experiment_id}/runs/{run_id}        state, progress, results
     POST /experiments/{experiment_id}/runs/{run_id}/cancel cooperative cancel
+    GET  /experiments/{experiment_id}/runs/{run_id}/export a run that has ended, as a file
 
-Only the first route names a scenario: an experiment is read, run again and
+Only the first two routes name a scenario: an experiment is read, run again and
 cancelled from what the experiment store keeps, whether the scenario it was
 captured from still exists or not. No route here writes to a scenario.
 
@@ -20,16 +26,21 @@ another request is 409 ``EXPERIMENT_REQUEST_KEY_CONFLICT``.
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Response, status
+from fastapi.exceptions import RequestValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from minegen.api.deps import get_experiment_service
 from minegen.api.errors import ROUTER_DESIGN, guard
 from minegen.core.models import ErrorDetail
 from minegen.experiments.definitions import ExperimentRequest
+from minegen.experiments.design import DESIGN_KIND, DesignExperimentRequest
 from minegen.experiments.errors import ExperimentError
 from minegen.experiments.records import (
+    DesignCandidatesView,
+    DesignRunView,
     ExperimentPage,
     ExperimentView,
     RunRequest,
@@ -55,6 +66,66 @@ RequestKey = Annotated[
 ]
 
 
+_WHAT_IF_REQUEST: TypeAdapter[ExperimentRequest] = TypeAdapter(ExperimentRequest)
+_DESIGN_REQUEST: TypeAdapter[DesignExperimentRequest] = TypeAdapter(DesignExperimentRequest)
+
+
+def _request_of(body: Any) -> ExperimentRequest | DesignExperimentRequest:
+    """The request a create body is. ``kind: LAYOUT_CANDIDATE`` is a design
+    request; EVERYTHING else is held against the what-if request exactly as it
+    was before a second kind existed — the same model, validated the way a
+    declared body is — so a body that is no what-if request is answered with
+    the errors it always was. (A union of the two would name its member in
+    every ``loc`` and answer a missing or unknown ``kind`` in other words.)"""
+    design = isinstance(body, dict) and body.get("kind") == DESIGN_KIND
+    try:
+        if design:
+            return _DESIGN_REQUEST.validate_python(body, from_attributes=True)
+        return _WHAT_IF_REQUEST.validate_python(body, from_attributes=True)
+    except ValidationError as exc:
+        raise RequestValidationError(
+            [{**error, "loc": ("body", *error["loc"])} for error in exc.errors(include_url=False)],
+            body=body,
+        ) from exc
+
+
+def _inlined(schema: dict[str, Any]) -> dict[str, Any]:
+    """A JSON schema with its ``$defs`` written where they are used: an
+    OpenAPI operation has no ``$defs`` of its own to point into."""
+    defs: dict[str, Any] = schema.get("$defs", {})
+
+    def walk(node: Any) -> Any:
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/$defs/"):
+                return walk(defs[ref.removeprefix("#/$defs/")])
+            return {key: walk(value) for key, value in node.items() if key != "$defs"}
+        if isinstance(node, list):
+            return [walk(value) for value in node]
+        return node
+
+    inlined: dict[str, Any] = walk(schema)
+    return inlined
+
+
+#: what the create body is documented as: one of the two typed requests
+_CREATE_BODY: dict[str, Any] = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "application/json": {
+                "schema": {
+                    "oneOf": [
+                        _inlined(ExperimentRequest.model_json_schema()),
+                        _inlined(DesignExperimentRequest.model_json_schema()),
+                    ]
+                }
+            }
+        },
+    }
+}
+
+
 def _fail(exc: Exception, scenario_id: str | None = None) -> HTTPException:
     if isinstance(exc, HTTPException):
         return exc
@@ -71,10 +142,10 @@ def _fail(exc: Exception, scenario_id: str | None = None) -> HTTPException:
     raise exc
 
 
-@scenario_router.post("", status_code=status.HTTP_201_CREATED)
+@scenario_router.post("", status_code=status.HTTP_201_CREATED, openapi_extra=_CREATE_BODY)
 def create_experiment(
     scenario_id: str,
-    request: ExperimentRequest,
+    body: Annotated[Any, Body()],
     response: Response,
     svc: Service,
     key: RequestKey = None,
@@ -89,7 +160,21 @@ def create_experiment(
     expected one, or the mine moved during the capture); 409
     ``SCENARIO_UPGRADE_REQUIRED`` (a document of an earlier schema version is
     never migrated here); 409 ``DEMO_READ_ONLY`` on a demo; 507
-    ``EXPERIMENT_STORAGE_INSUFFICIENT``."""
+    ``EXPERIMENT_STORAGE_INSUFFICIENT``.
+
+    ``kind: LAYOUT_CANDIDATE`` (rule 238) names two candidates of the
+    mine's catalogue and which of them is the baseline, at
+    ``expectedScenarioRevision`` AND ``expectedLayoutRevision``: the design
+    inputs (document, world arrays and commit record, catalogue,
+    assumptions) are captured once and kept; no candidate is designed yet.
+    422 ``EXPERIMENT_DEFINITION_INVALID`` (not two candidates, one twice, a
+    baseline that is not one of them, a candidate that is not in the
+    catalogue or is not feasible, ranked and certified there — it is never
+    replaced by another); 422 ``EXPERIMENT_DESIGN_UNSUPPORTED`` (the mine
+    declares a shaft: ``reasons``); 409 ``LAYOUT_V2_NOT_GENERATED`` /
+    ``WORLD_NOT_GENERATED`` and the artifact reader's refusals of a
+    catalogue it does not serve."""
+    request = _request_of(body)
     try:
         view, created = svc.create(scenario_id, request, key)
     except Exception as exc:
@@ -97,6 +182,22 @@ def create_experiment(
     if not created:
         response.status_code = status.HTTP_200_OK
     return view
+
+
+@scenario_router.get("/design-candidates")
+def design_candidates(scenario_id: str, svc: Service) -> DesignCandidatesView:
+    """What a LAYOUT_CANDIDATE experiment could be defined on, for this mine
+    as it is NOW: the two revisions a request has to name, whether a
+    candidate of it can be designed again here (``supported``, with the
+    reasons when not) and the candidates of its catalogue — each with the
+    catalogue's own status and rank and the reason it is not eligible.
+    ``selectedInSource`` marks the candidate selected in the mine: a fact
+    about the mine, which an experiment neither needs nor changes. Reads
+    only."""
+    try:
+        return svc.design_candidates(scenario_id)
+    except Exception as exc:
+        raise _fail(exc, scenario_id) from exc
 
 
 @router.get("")
@@ -144,7 +245,7 @@ def start_run(
     svc: Service,
     request: RunRequest | None = None,
     key: RequestKey = None,
-) -> RunView:
+) -> RunView | DesignRunView:
     """Register a run of every case on the kept inputs and return at once
     (202); poll ``GET …/runs/{runId}``. ``retryOf`` names an ENDED run to be
     run again in full as a new run — the old one stays as it is.
@@ -173,7 +274,7 @@ def start_run(
 
 
 @router.get("/{experiment_id}/runs/{run_id}")
-def get_run(experiment_id: str, run_id: str, svc: Service) -> RunView:
+def get_run(experiment_id: str, run_id: str, svc: Service) -> RunView | DesignRunView:
     """The state of a run of THIS experiment and every case with what is
     stored for it — from the run's own records: the factors beside a number
     are the factors it was computed with, and ``scenarioId`` / ``snapshotId`` /
@@ -187,7 +288,7 @@ def get_run(experiment_id: str, run_id: str, svc: Service) -> RunView:
 
 
 @router.post("/{experiment_id}/runs/{run_id}/cancel")
-def cancel_run(experiment_id: str, run_id: str, svc: Service) -> RunView:
+def cancel_run(experiment_id: str, run_id: str, svc: Service) -> RunView | DesignRunView:
     """Ask a run to stop: a waiting one ends at once without an evaluation, a
     running one before its next case; what is published stays. Safe to
     repeat, and a run that has ended is returned as it ended."""
@@ -195,3 +296,36 @@ def cancel_run(experiment_id: str, run_id: str, svc: Service) -> RunView:
         return svc.cancel_run(experiment_id, run_id)
     except Exception as exc:
         raise _fail(exc) from exc
+
+
+@router.get("/{experiment_id}/runs/{run_id}/export")
+def export_run(
+    experiment_id: str,
+    run_id: str,
+    svc: Service,
+    fmt: Annotated[
+        Literal["json", "csv"],
+        Query(alias="format", description="``json`` (the whole export) or ``csv`` (its rows)."),
+    ] = "json",
+) -> Response:
+    """A run of THIS experiment that has ENDED (SUCCEEDED, PARTIAL, FAILED or
+    CANCELLED), as one file made from the stored records alone: the
+    definition the run was registered with, every case in its recorded order
+    — the ones that were never run included — each outcome as it was stored,
+    the differences against the run's baseline, the units and the currency,
+    the contracts, and what the run was computed from. ``csv`` is the same
+    export as rows (one per case, fixed columns). Nothing is evaluated and no
+    mine is read.
+
+    409 ``EXPERIMENT_RUN_NOT_FINISHED`` while the run has not ended; 409
+    ``EXPERIMENT_RECORD_DAMAGED`` when the record of the run is not the record
+    it was registered as."""
+    try:
+        exported = svc.export_run(experiment_id, run_id, fmt)
+    except Exception as exc:
+        raise _fail(exc) from exc
+    return Response(
+        content=exported.data,
+        media_type=exported.media_type,
+        headers={"Content-Disposition": f'attachment; filename="{exported.filename}"'},
+    )

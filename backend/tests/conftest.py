@@ -99,6 +99,9 @@ MODULE_MARKERS: dict[str, tuple[str, ...]] = {
     "test_experiment_records_api": ("e2e",),
     # … and through REAL server processes that are killed and started again
     "test_experiment_process": ("e2e",),
+    # Phase 24C (rule 238): two layout candidates designed again on real mines
+    # (≈ 4 s a candidate on the small mine), through the API
+    "test_experiment_design_api": ("e2e",),
     # E2: the capacity comparison script run for real through its command line
     # on the small mine (four rows × thirteen cases, a reference-held rerun
     # and a failing row: about a minute)

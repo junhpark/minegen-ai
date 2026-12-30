@@ -12,6 +12,16 @@ Who does what:
   ``AnalysisService.restore_evaluation`` (the capture's own checks, on the
   kept bytes) and hands the snapshot to the run.
 
+A DESIGN experiment (Phase 24C, rule 238) goes the same way with its own
+capture and its own source of numbers (``services/experiment_design.py``):
+``DesignInputs`` observes the five design input files of the mine once — and
+never writes them — and a run is handed a ``DesignWorkshop`` that designs
+each candidate again in a private root below the work directory
+(``<data>/experiments-work/``), beside the scenarios and the experiment
+store. Everything else — the request key, the order of publication, the one
+path that decides which records belong together, the owner of the store, the
+worker — is shared with the what-if, unchanged.
+
 What the ORIGINAL mine sees of all this: one capture when an experiment is
 created (stat + read under the store's own lock, as any analysis request) and
 a stat of its files when an experiment is looked at. Nothing of it is ever
@@ -55,14 +65,26 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from dataclasses import field as record_field
 from pathlib import Path
 from typing import Any, Literal
 
 from minegen.analysis.evaluation import EVALUATION_CONTRACT, EvaluationSnapshot
-from minegen.core.artifacts import ARRAYS_FILE, SCENARIO_FILE
+from minegen.core.artifacts import ARRAYS_FILE, LAYOUT_V2_ARTIFACT, SCENARIO_FILE
 from minegen.experiments.definitions import ExperimentRequest, normalize, request_digest
+from minegen.experiments.design import (
+    CANDIDATE_COUNT,
+    DESIGN_KIND,
+    DesignDefinition,
+    DesignExperimentRequest,
+    check_design_request,
+    design_request_digest,
+    normalize_design,
+)
 from minegen.experiments.errors import (
     ExperimentContractUnsupportedError,
+    ExperimentDesignDisabledError,
+    ExperimentDesignUnsupportedError,
     ExperimentError,
     ExperimentInputsDamagedError,
     ExperimentNotFoundError,
@@ -76,22 +98,32 @@ from minegen.experiments.errors import (
     ExperimentStorageInsufficientError,
     ExperimentStoreUnavailableError,
 )
+from minegen.experiments.export import export_csv, export_document, export_rows
 from minegen.experiments.integrity import (
     capture_problems,
     contract_problem,
     definition_digest,
     definition_problems,
+    final_content_problems,
     final_problems,
+    procedure_problem,
     result_problem,
+    run_inputs_problems,
+    run_parent_problems,
     run_problems,
     run_record_problems,
+    run_request_digest,
     snapshot_digest,
 )
-from minegen.experiments.ports import PublishedFile
+from minegen.experiments.ports import CandidateWorkshop, PublishedFile
 from minegen.experiments.records import (
     STORE_FORMAT,
-    CaseResult,
+    TERMINAL_STATUSES,
+    AnyCaseResult,
+    Capture,
     Contracts,
+    DesignCandidatesView,
+    DesignCaptureRecord,
     ExperimentPage,
     ExperimentRecord,
     ExperimentSummary,
@@ -134,10 +166,20 @@ from minegen.services.analysis_service import (
 )
 from minegen.services.artifact_errors import ReadSnapshotChangedError
 from minegen.services.artifact_reader import FileObservation
+from minegen.services.experiment_design import (
+    CATALOGUE_NAME,
+    WORLD_NAME,
+    DesignInputs,
+    DesignWorkshop,
+    DesignWorkspace,
+    capture_record,
+    record_problems,
+    work_bytes_bound,
+)
 from minegen.services.experiment_store import ExperimentStore, KeyClaim, new_id
 from minegen.services.scenario_service import ScenarioUpgradeRequiredError
 
-__all__ = ["ECONOMICS_NAME", "ExperimentService", "engine_revision"]
+__all__ = ["ECONOMICS_NAME", "ExperimentService", "ExportFile", "engine_revision"]
 
 #: the assumption document, as a kept file is named
 ECONOMICS_NAME = "economics.json"
@@ -198,13 +240,35 @@ def _digest(value: Any) -> str:
 
 
 @dataclass(frozen=True)
+class ExportFile:
+    """A run that has ended, as a file to hand out."""
+
+    filename: str
+    media_type: str
+    data: bytes
+
+
+@dataclass
+class _Reads:
+    """What ONE request has read while its runs are held against the records
+    they name — each record once, however many runs name it."""
+
+    #: the capture record under an identifier (``None``: it cannot be read)
+    captures: dict[str, Capture | None] = record_field(default_factory=dict)
+    #: the run record under an identifier, as the store holds it — or why it
+    #: is not read (``ExperimentRunNotFoundError``: the experiment has no such
+    #: run; any other: the record cannot be read)
+    runs: dict[str, RunRecord | ExperimentError] = record_field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class _Bound:
     """An experiment as the store holds it NOW, held against itself: the
     record, the record of the capture it names (``None``: that record cannot
     be read — ``unreadable`` says why) and what is wrong between them."""
 
     experiment: ExperimentRecord
-    snapshot: SnapshotRecord | None
+    snapshot: Capture | None
     unreadable: ExperimentError | None
     #: the stored definition is not the definition that was recorded
     definition: list[str]
@@ -232,9 +296,22 @@ class ExperimentService:
         engine_sha: str | None = None,
         clock: Clock | None = None,
         checkpoint: Checkpoint | None = None,
+        work_root: Path | None = None,
+        design_enabled: bool = True,
     ) -> None:
         self.analysis = analysis
         self.store = store
+        #: the switch of design experiments: off, none is defined and no
+        #: candidate is designed again; reading what is stored is untouched
+        self.design_enabled = design_enabled
+        #: the ORIGINAL mine, for a design experiment: observed, never written
+        self.design_inputs = DesignInputs(analysis.store, analysis)
+        #: where the candidates of design runs are designed again — beside
+        #: the experiment store, never inside a scenario
+        self.workspace = DesignWorkspace(
+            work_root or store.root.with_name(store.root.name + "-work"),
+            min_free_bytes=min_free_bytes,
+        )
         self.max_cases = max_cases
         self.max_pending_runs = max_pending_runs
         self.min_free_bytes = min_free_bytes
@@ -280,6 +357,12 @@ class ExperimentService:
                 self._recovered = False
             if self.store.owned and not self._recovered:
                 self._recovered = self._recover()
+                if self._recovered:
+                    # every run a dead process left is ended now: what such
+                    # a run was working in is nobody's any more. A directory
+                    # that cannot be removed stays — nothing else is touched
+                    with contextlib.suppress(OSError):
+                        self.workspace.sweep(keep=list(self._executions))
             return self.store.owned
 
     def close(self) -> None:
@@ -341,7 +424,7 @@ class ExperimentService:
                 try:
                     if self.store.read_final(experiment_id, run_id) is not None:
                         continue
-                    run = self._read_run(experiment_id, run_id)
+                    run = self._own_run(experiment_id, run_id)
                     try:
                         progress = self.store.read_progress(experiment_id, run_id)
                     except ExperimentError:
@@ -393,7 +476,10 @@ class ExperimentService:
     # -- create ------------------------------------------------------------------- #
 
     def create(
-        self, scenario_id: str, request: ExperimentRequest, key: str | None = None
+        self,
+        scenario_id: str,
+        request: ExperimentRequest | DesignExperimentRequest,
+        key: str | None = None,
     ) -> tuple[ExperimentView, bool]:
         """Check the definition, capture the mine once, keep what was
         captured, record the experiment. Returns the experiment and whether
@@ -404,7 +490,12 @@ class ExperimentService:
         (no mine involved); the capture (it never writes; a mine that moved, or
         is not at the expected revision, is refused here); the space the kept
         inputs need; the request key; the kept bytes; the snapshot record; and
-        the experiment record LAST."""
+        the experiment record LAST.
+
+        A design experiment (``kind: LAYOUT_CANDIDATE``) goes the same way
+        with its own capture (:meth:`_create_design`)."""
+        if isinstance(request, DesignExperimentRequest):
+            return self._create_design(scenario_id, request, key)
         definition = normalize(request, max_cases=self.max_cases)
         scope = f"scenario:{scenario_id}"
         digest = request_digest(scope, request, definition)
@@ -582,6 +673,189 @@ class ExperimentService:
             files=files,
         )
 
+    # -- create: a design experiment ------------------------------------------------ #
+
+    def _create_design(
+        self, scenario_id: str, request: DesignExperimentRequest, key: str | None
+    ) -> tuple[ExperimentView, bool]:
+        """Define a design experiment (rule 238): the two candidates and the
+        baseline are checked as far as a request can be checked WITHOUT a
+        mine; the design inputs are observed once, at the two expected
+        revisions, and held against their rules; the candidates are held
+        against the captured catalogue; the files are observed AGAIN; and only
+        then is anything kept. A refusal leaves nothing behind: the request
+        key, the kept bytes, the capture record and the experiment record —
+        LAST — are written in that order.
+
+        The mine is read and never written. No candidate is designed here."""
+        check_design_request(request)
+        if not self.design_enabled:
+            raise self._design_disabled()
+        scope = f"scenario:{scenario_id}"
+        digest = design_request_digest(scope, request)
+        self._owner()
+        self._settle()
+        with self._create_lock:
+            if self._closed:
+                raise self._unavailable()
+            claimed: str | None = None
+            if key is not None:
+                claim = self.store.read_key(scope, key)
+                if claim is not None:
+                    if claim.request_digest != digest:
+                        raise ExperimentRequestKeyConflictError(
+                            "this request key was used for another request on this scenario"
+                        )
+                    if self.store.has_experiment(claim.resource_id):
+                        return self.get(claim.resource_id), False
+                    claimed = claim.resource_id
+            try:
+                captured = self.design_inputs.capture(
+                    scenario_id,
+                    request.expected_scenario_revision,
+                    request.expected_layout_revision,
+                )
+            except ScenarioUpgradeRequiredError as err:
+                raise ExperimentScenarioUpgradeRequiredError(
+                    str(err), foundVersion=err.found_version, currentVersion=err.current_version
+                ) from err
+            if captured.unsupported:
+                raise ExperimentDesignUnsupportedError(
+                    "a layout candidate of this mine cannot be designed again here: "
+                    + "; ".join(captured.unsupported),
+                    reasons=captured.unsupported,
+                )
+            definition = normalize_design(
+                request,
+                facts=captured.candidates,
+                design_inputs_id=captured.content_id,
+                catalogue=captured.catalogue,
+            )
+            # everything that was observed, observed again: the LAST thing
+            # before what was captured is kept
+            self.design_inputs.verify_unmoved(captured)
+            kept = [(obs.name, obs.data) for _kind, obs in captured.files if obs.data is not None]
+            self._require_space(
+                sum(
+                    len(data)
+                    for name, data in kept
+                    if not self.store.has_blob(captured.digests[name], len(data))
+                )
+                + self._run_bytes(len(definition.cases))
+            )
+            experiment_id = claimed or new_id()
+            now = timestamp(self._clock)
+            if key is not None and claimed is None:
+                self.store.claim_key(scope, key, KeyClaim(digest, experiment_id, now))
+            for _name, data in kept:
+                self.store.put_blob(data)
+            snapshot = capture_record(captured, snapshot_id=new_id(), captured_at=now)
+            self.store.publish_snapshot(snapshot)
+            self._checkpoint("snapshot_published", None)
+            record = ExperimentRecord(
+                experiment_id=experiment_id,
+                scenario_id=scenario_id,
+                snapshot_id=snapshot.snapshot_id,
+                snapshot_digest=snapshot_digest(snapshot),
+                content_id=snapshot.content_id,
+                created_at=now,
+                definition=definition,
+                definition_digest=definition_digest(definition),
+                units=Units(currency=snapshot.currency_code),
+                limits=Limits(
+                    max_cases=CANDIDATE_COUNT,
+                    case_count=len(definition.cases),
+                    input_bytes=snapshot.total_bytes,
+                    estimated_run_bytes=self._run_bytes(len(definition.cases)),
+                ),
+                contracts=self._contracts,
+                request=RequestIdentity(
+                    key_digest=None if key is None else self.store.key_digest(scope, key),
+                    request_digest=digest,
+                ),
+            )
+            self.store.publish_experiment(record)
+        return self._view(self._hold(record, snapshot, None)), True
+
+    def design_candidates(self, scenario_id: str) -> DesignCandidatesView:
+        """What a design experiment could be defined on, for this mine NOW:
+        the two revisions a request names, whether a candidate of it can be
+        designed again here, and its catalogue's candidates with the reason a
+        candidate is not one of them. Reads the mine and writes nothing."""
+        try:
+            view = self.design_inputs.candidates(scenario_id, self.budget)
+        except ScenarioUpgradeRequiredError as err:
+            raise ExperimentScenarioUpgradeRequiredError(
+                str(err), foundVersion=err.found_version, currentVersion=err.current_version
+            ) from err
+        if self.design_enabled:
+            return view
+        # the mine is described as it is; that nothing can be defined on it
+        # HERE is said first, with the reason a request would be refused with
+        return view.model_copy(
+            update={
+                "supported": False,
+                "reasons": [ExperimentDesignDisabledError.code, *view.reasons],
+            }
+        )
+
+    @staticmethod
+    def _design_disabled() -> ExperimentDesignDisabledError:
+        return ExperimentDesignDisabledError(
+            "design experiments are switched off in this server "
+            "(MINEGEN_EXPERIMENTS_DESIGN_ENABLED): no new one is defined and no candidate "
+            "is designed again; what is stored stays readable"
+        )
+
+    def _design_relation(self, record: DesignCaptureRecord) -> SourceRelation:
+        """The five design input files of the mine NOW against the capture:
+        stat identities only — no document of the mine is read."""
+        now = timestamp(self._clock)
+        try:
+            state = self.analysis.observe_evaluation_sources(
+                record.scenario_id, [LAYOUT_V2_ARTIFACT]
+            )
+        except Exception as err:
+            return SourceRelation(
+                relation="UNKNOWN",
+                differences=[],
+                reason=f"the scenario could not be observed ({type(err).__name__})",
+                observed_at=now,
+            )
+        if state is None:
+            return SourceRelation(
+                relation="DELETED",
+                differences=[],
+                reason=f"scenario '{record.scenario_id}' does not exist any more",
+                observed_at=now,
+            )
+        current: dict[str, str | None] = {
+            SCENARIO_FILE: state.scenario_revision,
+            ARRAYS_FILE: state.arrays_revision,
+            WORLD_NAME: state.world_record.revision,
+            CATALOGUE_NAME: state.files[0].revision,
+            ECONOMICS_NAME: state.economics_file_revision,
+        }
+        differences = [
+            SourceDifference(
+                file=f.name,
+                recorded=FileRevision(name=f.name, present=f.present, revision=f.revision),
+                current=FileRevision(
+                    name=f.name,
+                    present=current.get(f.name) is not None,
+                    revision=current.get(f.name),
+                ),
+            )
+            for f in record.files
+            if (f.present, f.revision) != (current.get(f.name) is not None, current.get(f.name))
+        ]
+        return SourceRelation(
+            relation="CHANGED" if differences else "SAME",
+            differences=differences,
+            reason=None,
+            observed_at=now,
+        )
+
     # -- restore -------------------------------------------------------------------- #
 
     def restore(self, record: SnapshotRecord) -> EvaluationSnapshot:
@@ -643,8 +917,9 @@ class ExperimentService:
             )
         return snapshot
 
-    def _inputs_state(self, record: SnapshotRecord) -> InputsState:
-        problems = [
+    def _inputs_state(self, record: Capture) -> InputsState:
+        problems = record_problems(record) if isinstance(record, DesignCaptureRecord) else []
+        problems += [
             f"the kept bytes of {f.name} are missing or of another size"
             for f in record.files
             if f.sha256 is not None
@@ -655,7 +930,9 @@ class ExperimentService:
 
     # -- the mine, now ------------------------------------------------------------ #
 
-    def _relation(self, record: SnapshotRecord) -> SourceRelation:
+    def _relation(self, record: Capture) -> SourceRelation:
+        if isinstance(record, DesignCaptureRecord):
+            return self._design_relation(record)
         p = record.provenance
         now = timestamp(self._clock)
         try:
@@ -720,7 +997,7 @@ class ExperimentService:
     @staticmethod
     def _hold(
         experiment: ExperimentRecord,
-        snapshot: SnapshotRecord | None,
+        snapshot: Capture | None,
         unreadable: ExperimentError | None,
     ) -> _Bound:
         return _Bound(
@@ -729,12 +1006,15 @@ class ExperimentService:
             unreadable=unreadable,
             definition=definition_problems(experiment),
             capture=capture_problems(experiment, snapshot),
-            contract=contract_problem(experiment.contracts),
+            # the evaluation contract and, for a design, the procedure its
+            # candidates are designed again by
+            contract=contract_problem(experiment.contracts)
+            or procedure_problem(experiment.definition),
         )
 
     def _bound_record(self, experiment: ExperimentRecord) -> _Bound:
         try:
-            snapshot: SnapshotRecord | None = self.store.read_snapshot(experiment.snapshot_id)
+            snapshot: Capture | None = self.store.read_snapshot(experiment.snapshot_id)
             unreadable: ExperimentError | None = None
         except (ExperimentRecordDamagedError, ExperimentNotFoundError) as err:
             # no such record, or one that does not read: the experiment names
@@ -742,13 +1022,15 @@ class ExperimentService:
             snapshot, unreadable = None, err
         return self._hold(experiment, snapshot, unreadable)
 
-    def _integrity(self, record: ExperimentRecord) -> Literal["OK", "DAMAGED"]:
-        """For a listing: whether the records of an experiment still belong
-        together. What cannot be established is not OK."""
+    def _listed(self, record: ExperimentRecord) -> tuple[_Bound | None, Literal["OK", "DAMAGED"]]:
+        """For a listing: an experiment held against itself, and whether its
+        records still belong together. What cannot be established is not
+        OK."""
         try:
-            return "DAMAGED" if self._bound_record(record).problems else "OK"
+            bound = self._bound_record(record)
         except ExperimentError:
-            return "DAMAGED"
+            return None, "DAMAGED"
+        return bound, "DAMAGED" if bound.problems else "OK"
 
     def _bound(self, experiment_id: str) -> _Bound:
         """THE read of an experiment: its record, the record of the capture
@@ -757,7 +1039,7 @@ class ExperimentService:
         here; nothing else decides what belongs to it."""
         return self._bound_record(self.store.read_experiment(experiment_id))
 
-    def _require_runnable(self, bound: _Bound) -> SnapshotRecord:
+    def _require_runnable(self, bound: _Bound) -> Capture:
         """Refuse a run BEFORE anything of it exists — no run record, no
         place in the queue, no evaluation: on records that do not belong
         together (409 ``EXPERIMENT_RECORD_DAMAGED``, with what is wrong), and
@@ -778,31 +1060,143 @@ class ExperimentService:
                 evaluationContract=bound.experiment.contracts.evaluation_contract,
                 storeFormat=bound.experiment.contracts.store_format,
             )
+        if not self.design_enabled and bound.experiment.definition.kind == DESIGN_KIND:
+            raise self._design_disabled()
         return bound.snapshot
 
-    def _read_run(self, experiment_id: str, run_id: str) -> RunRecord:
-        """The record of a run that is still the record it was registered as:
-        the copy of the definition it carries is a definition, and the one
-        its digest names."""
-        run = self.store.read_run(experiment_id, run_id)
+    @staticmethod
+    def _not_as_registered(run_id: str, problems: list[str]) -> ExperimentRecordDamagedError:
+        return ExperimentRecordDamagedError(
+            f"the record of run {run_id} is not the record the run was registered with — "
+            + "; ".join(problems),
+            problems=problems,
+        )
+
+    def _stored_run(
+        self, experiment_id: str, run_id: str, reads: _Reads
+    ) -> RunRecord | ExperimentError:
+        """A run record as the store holds it, or why it is not read — once
+        per request, however many runs name it."""
+        if run_id not in reads.runs:
+            try:
+                reads.runs[run_id] = self.store.read_run(experiment_id, run_id)
+            except ExperimentError as err:
+                reads.runs[run_id] = err
+        return reads.runs[run_id]
+
+    def _own_run(self, experiment_id: str, run_id: str, reads: _Reads | None = None) -> RunRecord:
+        """The record of a run held against ITSELF: the copy of the definition
+        it carries is a definition and the one its digest names, and the
+        request it was registered by is the request for its experiment and
+        its parent. No other record is read."""
+        run = self._stored_run(experiment_id, run_id, reads if reads is not None else _Reads())
+        if isinstance(run, ExperimentError):
+            raise run
         problems = run_record_problems(run)
         if problems:
-            raise ExperimentRecordDamagedError(
-                f"the record of run {run_id} is not the record the run was registered with — "
-                + "; ".join(problems),
-                problems=problems,
-            )
+            raise self._not_as_registered(run_id, problems)
+        return run
+
+    def _named_capture(self, run: RunRecord, bound: _Bound | None, reads: _Reads) -> Capture | None:
+        """The capture record stored under the identifier a run names
+        (``None``: it cannot be read) — read once per request, and not again
+        when it is the one the experiment was just read with."""
+        identifier = run.snapshot_id
+        if identifier not in reads.captures:
+            if (
+                bound is not None
+                and bound.snapshot is not None
+                and bound.experiment.snapshot_id == identifier
+            ):
+                reads.captures[identifier] = bound.snapshot
+            else:
+                try:
+                    reads.captures[identifier] = self.store.read_snapshot(identifier)
+                except ExperimentError:
+                    reads.captures[identifier] = None
+        return reads.captures[identifier]
+
+    def _inputs_problems(self, run: RunRecord, bound: _Bound | None, reads: _Reads) -> list[str]:
+        """What a run record says of its inputs, held against its experiment
+        as it was read for this request and against the capture it names."""
+        return run_inputs_problems(
+            run,
+            self._named_capture(run, bound, reads),
+            None if bound is None else bound.experiment,
+            experiment_capture_holds=(
+                bound is not None and bound.snapshot is not None and not bound.capture
+            ),
+        )
+
+    def _lineage_problems(self, run: RunRecord, bound: _Bound | None, reads: _Reads) -> list[str]:
+        """Why the run a retry names is not a run it can be the retry of: the
+        run its record names, held against it, and then the chain of retries
+        followed up — no run is its own ancestor.
+
+        Only what the RETRY's record gets wrong is charged to it. A parent
+        that exists and cannot be read, or whose own record is not the record
+        it was registered as (its definition, its request, its inputs),
+        contradicts nothing the retry says: that is the parent's, and it is
+        said where the retry is shown."""
+        if run.parent_run_id is None:
+            return []
+        parent = self._stored_run(run.experiment_id, run.parent_run_id, reads)
+        if isinstance(parent, ExperimentRunNotFoundError):
+            return run_parent_problems(run, None)
+        if isinstance(parent, ExperimentError):
+            return []
+        if run_record_problems(parent) or self._inputs_problems(parent, bound, reads):
+            return []
+        problems = run_parent_problems(run, parent)
+        if problems:
+            return problems
+        seen = {run.run_id, parent.run_id}
+        cursor = parent.parent_run_id
+        while cursor is not None:
+            if cursor in seen:
+                return ["parent of the run: the runs it retries lead back to one another"]
+            seen.add(cursor)
+            ancestor = self._stored_run(run.experiment_id, cursor, reads)
+            if not isinstance(ancestor, RunRecord):
+                break
+            cursor = ancestor.parent_run_id
+        return []
+
+    def _read_run(
+        self,
+        experiment_id: str,
+        run_id: str,
+        bound: _Bound | None,
+        reads: _Reads | None = None,
+    ) -> RunRecord:
+        """THE read of a run that is shown, exported or retried: its record
+        is still the record it was registered as — by itself (``_own_run``),
+        against the inputs it was registered on (the capture, the scenario
+        and the content of its experiment — or, when the experiment's own
+        record does not hold, of the capture the run names) and against the
+        run it retries (a run of this experiment on the same kept inputs and
+        definition). ``bound`` is the experiment as it was read for this
+        request (``None``: its record cannot be read). What the DEFINITION of
+        the experiment is today is never charged to the run."""
+        reads = reads if reads is not None else _Reads()
+        run = self._own_run(experiment_id, run_id, reads)
+        problems = [
+            *self._inputs_problems(run, bound, reads),
+            *self._lineage_problems(run, bound, reads),
+        ]
+        if problems:
+            raise self._not_as_registered(run_id, problems)
         return run
 
     def _cases(
         self, run: RunRecord, final: RunFinal | None
-    ) -> tuple[dict[str, tuple[CaseResult, PublishedFile]], dict[str, str]]:
+    ) -> tuple[dict[str, tuple[AnyCaseResult, PublishedFile]], dict[str, str]]:
         """The stored results of a run that ARE results of its cases — each
         held against the definition the run was registered with (its case,
         its position, its factors, the factors its outcome was computed
         with) — and the ones that are not, with what is wrong."""
         published, damaged = self.store.read_cases(run.experiment_id, run.run_id, final)
-        sound: dict[str, tuple[CaseResult, PublishedFile]] = {}
+        sound: dict[str, tuple[AnyCaseResult, PublishedFile]] = {}
         for case_id, (result, file) in published.items():
             problem = result_problem(run, result)
             if problem is None:
@@ -846,6 +1240,17 @@ class ExperimentService:
             None if final is not None else self.store.read_progress(run.experiment_id, run.run_id)
         )
         published, damaged = self._cases(run, final)
+        if final is not None:
+            # what the final record DERIVES (how each case ended, each
+            # difference, the counts, how the run ended) is what its
+            # published cases say — or the record is not shown as the run
+            problems = final_content_problems(run, final, published, damaged)
+            if problems:
+                raise ExperimentRecordDamagedError(
+                    f"the final record of run {run.run_id} does not say what the published "
+                    "cases of that run say — " + "; ".join(problems),
+                    problems=problems,
+                )
         if final is None and progress is not None:
             warnings.append(
                 "this run is not held by this server process: it belongs to another process, "
@@ -863,11 +1268,12 @@ class ExperimentService:
             warnings,
         )
 
-    def _summaries(self, experiment_id: str) -> list[RunSummary]:
+    def _summaries(self, experiment_id: str, bound: _Bound | None) -> list[RunSummary]:
         out: list[RunSummary] = []
+        reads = _Reads()
         for run_id in self.store.list_run_ids(experiment_id):
             try:
-                run = self._read_run(experiment_id, run_id)
+                run = self._read_run(experiment_id, run_id, bound, reads)
                 progress, final, results, _damaged, _warnings = self._run_state(run)
             except ExperimentError:
                 continue  # a damaged run is reported when it is asked for by id
@@ -884,6 +1290,8 @@ class ExperimentService:
             code, reasons = ExperimentRecordDamagedError.code, bound.problems
         elif bound.contract is not None:
             code, reasons = ExperimentContractUnsupportedError.code, [bound.contract]
+        elif not self.design_enabled and bound.experiment.definition.kind == DESIGN_KIND:
+            code, reasons = ExperimentDesignDisabledError.code, [str(self._design_disabled())]
         elif inputs.state != "OK":
             code, reasons = ExperimentInputsDamagedError.code, inputs.problems
         return NewRuns(allowed=code is None, code=code, reasons=reasons, budget=self.budget)
@@ -931,7 +1339,7 @@ class ExperimentService:
             source=source,
             inputs=inputs,
             new_runs=self._new_runs(bound, inputs),
-            runs=self._summaries(record.experiment_id),
+            runs=self._summaries(record.experiment_id, bound),
         )
 
     def get(self, experiment_id: str) -> ExperimentView:
@@ -996,7 +1404,22 @@ class ExperimentService:
             try:
                 parent = self.store.read_run(run.experiment_id, run.parent_run_id)
             except ExperimentError:
+                # (a parent the experiment does not HAVE never gets here: such
+                # a run record is refused where it is read)
                 parent = None
+                warnings.append(
+                    f"the record of run {run.parent_run_id}, which this run retries, cannot be "
+                    "read: that this run is a retry of it is what this run's own record says"
+                )
+            if parent is not None:
+                try:
+                    self._read_run(run.experiment_id, parent.run_id, bound)
+                except ExperimentRecordDamagedError:
+                    warnings.append(
+                        f"the record of run {parent.run_id}, which this run retries, is not the "
+                        "record that run was registered with: that this run is a retry of it is "
+                        "what this run's own record says"
+                    )
             if parent is not None and parent.contracts.engine_sha != run.contracts.engine_sha:
                 # the same evaluation contract computed by another commit is
                 # the same evaluation — and a reader comparing the two is told
@@ -1014,14 +1437,21 @@ class ExperimentService:
         number are the factors it was computed with. What the record of the
         experiment says today is told as a warning, never mixed in. Nothing
         is evaluated — and nothing written — because a run is looked at."""
+        return self._shown(experiment_id, run_id)[1]
+
+    def _shown(self, experiment_id: str, run_id: str) -> tuple[RunRecord, RunView]:
+        """A run as it is shown, with the record it was shown from."""
         try:
             bound: _Bound | None = self._bound(experiment_id)
         except ExperimentRecordDamagedError:
             bound = None  # the run answers for itself
-        run = self._read_run(experiment_id, run_id)
+        run = self._read_run(experiment_id, run_id, bound)
         progress, final, results, damaged, warnings = self._run_state(run)
         warnings.extend(self._run_warnings(bound, run))
-        return run_view(run, progress, final, results, damaged, warnings)
+        with self._lock:
+            held = self._executions.get(run.run_id)
+        current = held.current() if held is not None else (None, None)
+        return run, run_view(run, progress, final, results, damaged, warnings, current)
 
     def list(
         self, *, scenario_id: str | None = None, limit: int = 20, cursor: str | None = None
@@ -1050,7 +1480,8 @@ class ExperimentService:
         page = records[:limit]
         items = []
         for record in page:
-            runs = self._summaries(record.experiment_id)
+            bound, integrity = self._listed(record)
+            runs = self._summaries(record.experiment_id, bound)
             items.append(
                 ExperimentSummary(
                     experiment_id=record.experiment_id,
@@ -1061,7 +1492,7 @@ class ExperimentService:
                     case_count=len(record.definition.cases),
                     snapshot_id=record.snapshot_id,
                     content_id=record.content_id,
-                    integrity=self._integrity(record),
+                    integrity=integrity,
                     latest_run=runs[-1] if runs else None,
                 )
             )
@@ -1087,14 +1518,16 @@ class ExperimentService:
         Refused BEFORE anything is registered (no run record, no evaluation):
         records that do not belong together, an experiment or a retry parent
         recorded under a contract this build does not evaluate, a retry of a
-        run that is not a run of this experiment as it is recorded now."""
+        run that is not a run of this experiment as it is recorded now — or
+        whose own record is not the record it was registered as (its inputs,
+        or the run IT retries: PR #70 review 70-01, 70-02)."""
         request = request or RunRequest()
         self._owner()
         self._settle()
         bound = self._bound(experiment_id)
         experiment = bound.experiment
         scope = f"experiment:{experiment_id}"
-        digest = _digest({"experimentId": experiment_id, "retryOf": request.retry_of})
+        digest = run_request_digest(experiment_id, request.retry_of)
         with self._lock:
             pool = self._pool
             if self._closed or pool is None:
@@ -1114,7 +1547,7 @@ class ExperimentService:
                     claimed = claim.resource_id
             snapshot = self._require_runnable(bound)
             if request.retry_of is not None:
-                parent = self._read_run(experiment_id, request.retry_of)
+                parent = self._read_run(experiment_id, request.retry_of, bound)
                 apart = run_problems(experiment, parent)
                 if apart:
                     raise ExperimentRecordDamagedError(
@@ -1149,6 +1582,10 @@ class ExperimentService:
                     limit=self.max_pending_runs,
                 )
             self._require_space(self._run_bytes(len(experiment.definition.cases)))
+            if isinstance(snapshot, DesignCaptureRecord):
+                # one candidate at a time works in a private root: room for
+                # ONE is asked for here, and again before each candidate
+                self.workspace.require_space(work_bytes_bound(snapshot.total_bytes))
             run_id = claimed or new_id()
             now = timestamp(self._clock)
             if key is not None and claimed is None:
@@ -1187,10 +1624,34 @@ class ExperimentService:
             pool.submit(self._work, execution, snapshot)
         return self.get_run(experiment_id, run_id), True
 
-    def _work(self, execution: RunExecution, snapshot: SnapshotRecord) -> None:
+    def _source(self, run: RunRecord, capture: Capture) -> EvaluationSnapshot | CandidateWorkshop:
+        """What the cases of a run are computed FROM, from the kept bytes
+        alone: the snapshot of a what-if capture, or the workshop over the
+        kept design inputs — every kept file held against its SHA-256
+        before the first case. No mine is read."""
+        if isinstance(capture, DesignCaptureRecord):
+            definition = run.definition
+            if not isinstance(definition, DesignDefinition):
+                raise ExperimentInputsDamagedError(
+                    "the kept inputs are design inputs; the run is no design run"
+                )
+            workshop = DesignWorkshop(
+                capture,
+                definition,
+                self.store.read_blob,
+                self.workspace,
+                checkpoint=self._checkpoint,
+            )
+            workshop.verify_inputs()
+            return workshop
+        return self.restore(capture)
+
+    def _work(self, execution: RunExecution, snapshot: Capture) -> None:
         # ``snapshot`` is the record that was held against the experiment when
         # the run was registered — the worker reads no record again
-        restore: Callable[[], EvaluationSnapshot] = lambda: self.restore(snapshot)  # noqa: E731
+        restore: Callable[[], EvaluationSnapshot | CandidateWorkshop] = (  # noqa: E731
+            lambda: self._source(execution.run, snapshot)
+        )
         try:
             execution.execute(restore)
         finally:
@@ -1226,6 +1687,56 @@ class ExperimentService:
                 if execution.final_is_published:
                     self._executions.pop(run_id, None)
         return self.get_run(experiment_id, run_id)
+
+    # -- export ----------------------------------------------------------------------- #
+
+    def _capture_of(self, run: RunRecord) -> Capture | None:
+        """The record of the capture a RUN names — only when it is that very
+        capture (its digest is the one the run was registered on). A run
+        answers for itself, whatever the record of its experiment says."""
+        try:
+            capture = self.store.read_snapshot(run.snapshot_id)
+        except ExperimentError:
+            return None
+        return capture if snapshot_digest(capture) == run.snapshot_digest else None
+
+    def export_run(
+        self, experiment_id: str, run_id: str, fmt: Literal["json", "csv"]
+    ) -> ExportFile:
+        """A run that has ENDED as one file: every case of the definition the
+        run was registered with, in its recorded order — the cases that were
+        never run included — from the stored records alone. Nothing is
+        evaluated, the mine is not read, and a run that has not ended is
+        refused (409 ``EXPERIMENT_RUN_NOT_FINISHED``): what it would say
+        could still change. A run record that is not the record it was
+        registered as — by itself, against the capture it names or against
+        the run it retries — is refused like every read of it (409
+        ``EXPERIMENT_RECORD_DAMAGED``): a file never states a scenario, a
+        content or a parent that the records it names do not bear out."""
+        run, view = self._shown(experiment_id, run_id)
+        if view.status not in TERMINAL_STATUSES:
+            raise ExperimentRunNotFinishedError(
+                f"run {run_id} has not ended; an export is of a run that has"
+            )
+        document = export_document(
+            run,
+            view,
+            self._capture_of(run),
+            experiment_name=run.definition.name,
+            exported_at=timestamp(self._clock),
+        )
+        stem = f"experiment-{experiment_id}-run-{run_id}"
+        if fmt == "csv":
+            return ExportFile(
+                f"{stem}.csv",
+                "text/csv; charset=utf-8",
+                export_csv(export_rows(document)).encode("utf-8"),
+            )
+        return ExportFile(
+            f"{stem}.json",
+            "application/json",
+            json.dumps(document, ensure_ascii=False, indent=1).encode("utf-8"),
+        )
 
     def wait(self, experiment_id: str, run_id: str, timeout: float = 120.0) -> RunView:
         """Block until the run has ended (tests, scripts)."""

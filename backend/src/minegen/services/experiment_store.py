@@ -5,6 +5,8 @@ root, and nothing but that root.
         .owner.lock                       held by the server process that owns the store
         blobs/<aa>/<sha256>               kept input bytes, by content — shared, immutable
         snapshots/<snapshotId>.json       ONE capture: where each file came from, what is kept
+                                          (of a what-if, or the design inputs of a design
+                                          experiment — the record says which)
         keys/<sha256>.json                a request key and the request it was first used for
         experiments/<experimentId>/
             experiment.json               the definition on one snapshot
@@ -33,6 +35,10 @@ kept input bytes are handed out only when they still hash to their name
 (``ExperimentInputsDamagedError``). A damaged record is never repaired from a
 mine.
 
+The private roots design runs work in (Phase 24C) are NOT here: they live
+in a directory of their own beside this root and are made and removed by
+``services/experiment_design.py``. This store keeps records, and only those.
+
 No record is deleted here. A crash can leave a ``.tmp-*`` directory or a blob
 nothing refers to; neither is ever read (no listing matches them).
 """
@@ -55,6 +61,7 @@ from pydantic import ValidationError
 
 from minegen.core.models import ApiModel
 from minegen.core.publication import _fsync_directory, publish_bytes
+from minegen.experiments.design import DESIGN_KIND
 from minegen.experiments.errors import (
     ExperimentInputsDamagedError,
     ExperimentNotFoundError,
@@ -65,7 +72,11 @@ from minegen.experiments.errors import (
 from minegen.experiments.ports import PublishedFile
 from minegen.experiments.records import (
     STORE_FORMAT,
+    AnyCaseResult,
+    CandidateCaseResult,
+    Capture,
     CaseResult,
+    DesignCaptureRecord,
     ExperimentRecord,
     RunFinal,
     RunProgress,
@@ -340,7 +351,9 @@ class ExperimentStore:
     # -- reading a record ------------------------------------------------------- #
 
     @classmethod
-    def _read(cls, path: Path, model: type[Record], what: str) -> Record:
+    def _raw(cls, path: Path, what: str) -> Any:
+        """The JSON document of a record of THIS store format, not yet held
+        against a schema."""
         try:
             data = cls._bytes(path)
         except OSError as err:
@@ -355,6 +368,14 @@ class ExperimentStore:
                 f"{STORE_FORMAT!r} and rewrites nothing it does not know",
                 format=str(raw.get("formatVersion")),
             )
+        return raw
+
+    @classmethod
+    def _read(cls, path: Path, model: type[Record], what: str) -> Record:
+        return cls._validated(cls._raw(path, what), model, what)
+
+    @staticmethod
+    def _validated(raw: Any, model: type[Record], what: str) -> Record:
         try:
             return model.model_validate(raw)
         except ValidationError as err:
@@ -365,16 +386,25 @@ class ExperimentStore:
 
     # -- snapshots ---------------------------------------------------------------- #
 
-    def publish_snapshot(self, record: SnapshotRecord) -> None:
+    def publish_snapshot(self, record: Capture) -> None:
         name = f"{self._id(record.snapshot_id, 'snapshot')}.json"  # checked before anything is made
         self._mkdir(SNAPSHOTS)
         self._publish(
             self._path(SNAPSHOTS, name), _document(record), "a snapshot record", once=True
         )
 
-    def read_snapshot(self, snapshot_id: str) -> SnapshotRecord:
+    def read_snapshot(self, snapshot_id: str) -> Capture:
+        """The record of ONE capture — of the kind the record itself says it
+        is: the design inputs of a design experiment carry their ``kind``, a
+        what-if capture (as PR #69 wrote it) carries none."""
         path = self._path(SNAPSHOTS, f"{self._id(snapshot_id, 'snapshot')}.json")
-        record = self._read(path, SnapshotRecord, f"the record of snapshot {snapshot_id}")
+        what = f"the record of snapshot {snapshot_id}"
+        raw = self._raw(path, what)
+        record: Capture
+        if isinstance(raw, dict) and raw.get("kind") == DESIGN_KIND:
+            record = self._validated(raw, DesignCaptureRecord, what)
+        else:
+            record = self._validated(raw, SnapshotRecord, what)
         if record.snapshot_id != snapshot_id:
             raise ExperimentRecordDamagedError(
                 f"the record of snapshot {snapshot_id} names snapshot {record.snapshot_id!r}"
@@ -506,7 +536,7 @@ class ExperimentStore:
             directory / PROGRESS_FILE, _document(progress), "the progress of a run", once=False
         )
 
-    def publish_case(self, result: CaseResult) -> PublishedFile:
+    def publish_case(self, result: AnyCaseResult) -> PublishedFile:
         """One case result of one run — under the run its record names, never
         under a path a caller composed."""
         if not _CASE_ID.match(result.case_id) or not (1 <= result.ordinal <= 9999):
@@ -532,7 +562,7 @@ class ExperimentStore:
 
     def read_cases(
         self, experiment_id: str, run_id: str, final: RunFinal | None
-    ) -> tuple[dict[str, tuple[CaseResult, PublishedFile]], dict[str, str]]:
+    ) -> tuple[dict[str, tuple[AnyCaseResult, PublishedFile]], dict[str, str]]:
         """The published case results of a run, and the ones that cannot be
         read as published (case id → what is wrong). With the final record,
         each result is held against the size and SHA-256 that record names;
@@ -541,7 +571,7 @@ class ExperimentStore:
         expected = (
             {} if final is None else {c.case_id: c for c in final.cases if c.file is not None}
         )
-        results: dict[str, tuple[CaseResult, PublishedFile]] = {}
+        results: dict[str, tuple[AnyCaseResult, PublishedFile]] = {}
         damaged: dict[str, str] = {}
         names = sorted(p.name for p in directory.iterdir()) if directory.is_dir() else []
         for name in names:
@@ -569,7 +599,14 @@ class ExperimentStore:
                 )
                 continue
             try:
-                result = CaseResult.model_validate(json.loads(data))
+                document: Any = json.loads(data)
+                # a result says of which kind it is: a candidate's carries its
+                # ``kind``, a what-if result (as PR #69 wrote it) carries none
+                result: AnyCaseResult
+                if isinstance(document, dict) and document.get("kind") == DESIGN_KIND:
+                    result = CandidateCaseResult.model_validate(document)
+                else:
+                    result = CaseResult.model_validate(document)
             except (ValueError, ValidationError):
                 damaged[case_id] = "the stored result does not validate"
                 continue

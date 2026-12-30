@@ -1,0 +1,1841 @@
+{
+ "baseSha": "580023cc5891379121f674cb28877dde8ea4c8d5",
+ "caseBudget": 18,
+ "experiments": {
+  "107697d3fd8d885a": {
+   "contracts": {
+    "engineSha": "580023cc5891379121f674cb28877dde8ea4c8d5",
+    "evaluationContract": "evaluation-v1",
+    "storeFormat": "experiment-store-v1"
+   },
+   "createdAt": "2026-12-30T00:06:45.415Z",
+   "definition": {
+    "axes": null,
+    "baselineCaseId": "case_0c6608cf40a01c99",
+    "cases": [
+     {
+      "baseline": true,
+      "caseId": "case_0c6608cf40a01c99",
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "label": "BASE",
+      "ordinal": 1
+     },
+     {
+      "baseline": false,
+      "caseId": "case_9a6e53fb46de150e",
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.2,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "label": "D120",
+      "ordinal": 2
+     }
+    ],
+    "definitionVersion": "experiment-definition-v1",
+    "kind": "WHAT_IF",
+    "name": "pr69 BASE and D120"
+   },
+   "experimentId": "107697d3fd8d885a",
+   "inputs": {
+    "checked": "PRESENCE_AND_SIZE",
+    "problems": [],
+    "state": "OK"
+   },
+   "integrity": {
+    "problems": [],
+    "state": "OK"
+   },
+   "limits": {
+    "caseCount": 2,
+    "estimatedRunBytes": 26624,
+    "inputBytes": 1457559,
+    "maxCases": 100
+   },
+   "newRuns": {
+    "allowed": true,
+    "budget": {
+     "perCase": 20000,
+     "perRun": 500000,
+     "unit": "CASHFLOW_BUCKETS"
+    },
+    "code": null,
+    "reasons": []
+   },
+   "runs": [
+    {
+     "counts": {
+      "available": 2,
+      "evaluationFailed": 0,
+      "executionErrors": 0,
+      "notAvailable": 0,
+      "notRun": 0,
+      "total": 2
+     },
+     "createdAt": "2026-12-30T00:06:45.441Z",
+     "finishedAt": "2026-12-30T00:06:45.477Z",
+     "parentRunId": null,
+     "reasonCode": null,
+     "runId": "8da24456c9134e58",
+     "startedAt": "2026-12-30T00:06:45.443Z",
+     "status": "SUCCEEDED"
+    }
+   ],
+   "scenarioId": "fa5bacc7790c",
+   "snapshot": {
+    "capturedAt": "2026-12-30T00:06:45.415Z",
+    "contentId": "d9e6b3458392d3ff3294228477e9af3fc58292fd29a8d6bcef32f6f3cc3085ea",
+    "currencyCode": "USD",
+    "files": [
+     {
+      "kind": "SCENARIO",
+      "name": "scenario.json",
+      "present": true,
+      "revision": "574bb16c4c59c6fb",
+      "sha256": "40671cf6429d280f4789b67557bb49f14856bb724c3d63875d5c9c1f47757957",
+      "size": 6146
+     },
+     {
+      "kind": "WORLD_RECORD",
+      "name": "world.json",
+      "present": true,
+      "revision": "6de6758cc1b2e6c4",
+      "sha256": "11dfaef9f48b7cb48e413dda9f61ca774cf87714ecca7450da569d0e647feab4",
+      "size": 2430
+     },
+     {
+      "kind": "DERIVED",
+      "name": "decline_smoothed.json",
+      "present": false,
+      "revision": null,
+      "sha256": null,
+      "size": null
+     },
+     {
+      "kind": "DERIVED",
+      "name": "layout_v2.json",
+      "present": true,
+      "revision": "c128e1710a3390cd",
+      "sha256": "761dc9ed57eafafdef19c94e305ab3c7d59e17b13a28820c47373b544e84c693",
+      "size": 1141535
+     },
+     {
+      "kind": "DERIVED",
+      "name": "layout_v2_selected.json",
+      "present": true,
+      "revision": "e8a0ae6e9fa1f76b",
+      "sha256": "f342759bfb9b4abe5931b37f6aedb9a4d992637946fa9ea1943938efc20f8611",
+      "size": 54969
+     },
+     {
+      "kind": "DERIVED",
+      "name": "level_accesses.json",
+      "present": true,
+      "revision": "d23fbc687326eae2",
+      "sha256": "e8ee25b86ce0c066b2342011ca3e6a2d90ed9475f9a7dcf705aa03a2fb2d924c",
+      "size": 23890
+     },
+     {
+      "kind": "DERIVED",
+      "name": "levels.json",
+      "present": true,
+      "revision": "0612f23c3ad1396c",
+      "sha256": "338b27149747d1ba7ed297b57b1aa449ccebba094999a8a59670d81155435801",
+      "size": 55322
+     },
+     {
+      "kind": "DERIVED",
+      "name": "network.json",
+      "present": true,
+      "revision": "9d9874db7f186af1",
+      "sha256": "4204a87ccf8f6a85eb9b7e8e4a9e2ee5a606ca4f2017056a778b3ebb967a1de2",
+      "size": 47859
+     },
+     {
+      "kind": "DERIVED",
+      "name": "ramp_source.json",
+      "present": true,
+      "revision": "fe5b2918e2f8ad69",
+      "sha256": "56bf1a7100e02f6fc372aef63bee2e22c9cdf72d432dcc0030397e976bdd081f",
+      "size": 29
+     },
+     {
+      "kind": "DERIVED",
+      "name": "shafts.json",
+      "present": false,
+      "revision": null,
+      "sha256": null,
+      "size": null
+     },
+     {
+      "kind": "DERIVED",
+      "name": "stopes.json",
+      "present": true,
+      "revision": "73e74a19db68f659",
+      "sha256": "7fccfd0398420dbbc01cc74eb64ecfa204e9ecdf8daa95c9c56a1230cd264408",
+      "size": 22257
+     },
+     {
+      "kind": "DERIVED",
+      "name": "timeline.json",
+      "present": true,
+      "revision": "4e59ee18367d03f9",
+      "sha256": "e3b7aea941bae509047d757dea15dfebddb75711c8cdbe7ea64928ac6bd1bfdc",
+      "size": 102631
+     },
+     {
+      "kind": "ECONOMICS",
+      "name": "economics.json",
+      "present": true,
+      "revision": "231536475ada28e6",
+      "sha256": "0c2ef053a62b6fb8c477d5b940fdc8f6d7c0fd8bc6ddfdcc5d126affcae3406b",
+      "size": 491
+     }
+    ],
+    "formatVersion": "experiment-store-v1",
+    "inputsDigest": "7909643d4c01bec12cba87ffb67cb74bc885b101ed9068f6cb63b616467d9d65",
+    "provenance": {
+     "activeRampSource": "LAYOUT_V2",
+     "arraysRevision": "f335dea96744ab65",
+     "economicsFileRevision": "231536475ada28e6",
+     "economicsRevision": "0c2ef053a62b6fb8c477d5b940fdc8f6d7c0fd8bc6ddfdcc5d126affcae3406b",
+     "files": [
+      {
+       "name": "decline_smoothed.json",
+       "present": false,
+       "revision": null
+      },
+      {
+       "name": "layout_v2.json",
+       "present": true,
+       "revision": "c128e1710a3390cd"
+      },
+      {
+       "name": "layout_v2_selected.json",
+       "present": true,
+       "revision": "e8a0ae6e9fa1f76b"
+      },
+      {
+       "name": "level_accesses.json",
+       "present": true,
+       "revision": "d23fbc687326eae2"
+      },
+      {
+       "name": "levels.json",
+       "present": true,
+       "revision": "0612f23c3ad1396c"
+      },
+      {
+       "name": "network.json",
+       "present": true,
+       "revision": "9d9874db7f186af1"
+      },
+      {
+       "name": "ramp_source.json",
+       "present": true,
+       "revision": "fe5b2918e2f8ad69"
+      },
+      {
+       "name": "shafts.json",
+       "present": false,
+       "revision": null
+      },
+      {
+       "name": "stopes.json",
+       "present": true,
+       "revision": "73e74a19db68f659"
+      },
+      {
+       "name": "timeline.json",
+       "present": true,
+       "revision": "4e59ee18367d03f9"
+      }
+     ],
+     "scenarioId": "fa5bacc7790c",
+     "scenarioRevision": "574bb16c4c59c6fb",
+     "worldGenerated": true,
+     "worldRecord": {
+      "name": "world.json",
+      "present": true,
+      "revision": "6de6758cc1b2e6c4"
+     }
+    },
+    "scenario": {
+     "fillCycleMode": null,
+     "miningMethod": "LONGHOLE_OPEN_STOPING",
+     "name": "small",
+     "schemaVersion": 2,
+     "seed": 42
+    },
+    "scenarioId": "fa5bacc7790c",
+    "snapshotId": "10c19014b8e25ad9",
+    "sources": {
+     "economicsRevision": "0c2ef053a62b6fb8c477d5b940fdc8f6d7c0fd8bc6ddfdcc5d126affcae3406b",
+     "networkRevision": "9d9874db7f186af1",
+     "productionRevision": "73e74a19db68f659",
+     "scenarioRevision": "574bb16c4c59c6fb",
+     "timelineRevision": "4e59ee18367d03f9"
+    },
+    "totalBytes": 1457559
+   },
+   "source": {
+    "differences": [],
+    "observedAt": "2026-12-30T00:06:45.929Z",
+    "reason": null,
+    "relation": "SAME"
+   },
+   "units": {
+    "currency": "USD",
+    "factor": "MULTIPLIER",
+    "irr": "FRACTION_PER_YEAR",
+    "time": "d"
+   }
+  },
+  "517e028e418e257a": {
+   "contracts": {
+    "engineSha": "580023cc5891379121f674cb28877dde8ea4c8d5",
+    "evaluationContract": "evaluation-v1",
+    "storeFormat": "experiment-store-v1"
+   },
+   "createdAt": "2026-12-30T00:06:45.799Z",
+   "definition": {
+    "axes": null,
+    "baselineCaseId": "case_0c6608cf40a01c99",
+    "cases": [
+     {
+      "baseline": true,
+      "caseId": "case_0c6608cf40a01c99",
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "label": "BASE",
+      "ordinal": 1
+     },
+     {
+      "baseline": false,
+      "caseId": "case_a346f6679dc0fa8b",
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 0.1,
+       "processingCost": 1.0
+      },
+      "label": "SLOW",
+      "ordinal": 2
+     }
+    ],
+    "definitionVersion": "experiment-definition-v1",
+    "kind": "WHAT_IF",
+    "name": "pr69 partial"
+   },
+   "experimentId": "517e028e418e257a",
+   "inputs": {
+    "checked": "PRESENCE_AND_SIZE",
+    "problems": [],
+    "state": "OK"
+   },
+   "integrity": {
+    "problems": [],
+    "state": "OK"
+   },
+   "limits": {
+    "caseCount": 2,
+    "estimatedRunBytes": 26624,
+    "inputBytes": 1457559,
+    "maxCases": 100
+   },
+   "newRuns": {
+    "allowed": true,
+    "budget": {
+     "perCase": 20000,
+     "perRun": 500000,
+     "unit": "CASHFLOW_BUCKETS"
+    },
+    "code": null,
+    "reasons": []
+   },
+   "runs": [
+    {
+     "counts": {
+      "available": 1,
+      "evaluationFailed": 0,
+      "executionErrors": 1,
+      "notAvailable": 0,
+      "notRun": 0,
+      "total": 2
+     },
+     "createdAt": "2026-12-30T00:06:45.818Z",
+     "finishedAt": "2026-12-30T00:06:45.850Z",
+     "parentRunId": null,
+     "reasonCode": null,
+     "runId": "c3ba9c5744dc7eb4",
+     "startedAt": "2026-12-30T00:06:45.820Z",
+     "status": "PARTIAL"
+    }
+   ],
+   "scenarioId": "fa5bacc7790c",
+   "snapshot": {
+    "capturedAt": "2026-12-30T00:06:45.799Z",
+    "contentId": "d9e6b3458392d3ff3294228477e9af3fc58292fd29a8d6bcef32f6f3cc3085ea",
+    "currencyCode": "USD",
+    "files": [
+     {
+      "kind": "SCENARIO",
+      "name": "scenario.json",
+      "present": true,
+      "revision": "574bb16c4c59c6fb",
+      "sha256": "40671cf6429d280f4789b67557bb49f14856bb724c3d63875d5c9c1f47757957",
+      "size": 6146
+     },
+     {
+      "kind": "WORLD_RECORD",
+      "name": "world.json",
+      "present": true,
+      "revision": "6de6758cc1b2e6c4",
+      "sha256": "11dfaef9f48b7cb48e413dda9f61ca774cf87714ecca7450da569d0e647feab4",
+      "size": 2430
+     },
+     {
+      "kind": "DERIVED",
+      "name": "decline_smoothed.json",
+      "present": false,
+      "revision": null,
+      "sha256": null,
+      "size": null
+     },
+     {
+      "kind": "DERIVED",
+      "name": "layout_v2.json",
+      "present": true,
+      "revision": "c128e1710a3390cd",
+      "sha256": "761dc9ed57eafafdef19c94e305ab3c7d59e17b13a28820c47373b544e84c693",
+      "size": 1141535
+     },
+     {
+      "kind": "DERIVED",
+      "name": "layout_v2_selected.json",
+      "present": true,
+      "revision": "e8a0ae6e9fa1f76b",
+      "sha256": "f342759bfb9b4abe5931b37f6aedb9a4d992637946fa9ea1943938efc20f8611",
+      "size": 54969
+     },
+     {
+      "kind": "DERIVED",
+      "name": "level_accesses.json",
+      "present": true,
+      "revision": "d23fbc687326eae2",
+      "sha256": "e8ee25b86ce0c066b2342011ca3e6a2d90ed9475f9a7dcf705aa03a2fb2d924c",
+      "size": 23890
+     },
+     {
+      "kind": "DERIVED",
+      "name": "levels.json",
+      "present": true,
+      "revision": "0612f23c3ad1396c",
+      "sha256": "338b27149747d1ba7ed297b57b1aa449ccebba094999a8a59670d81155435801",
+      "size": 55322
+     },
+     {
+      "kind": "DERIVED",
+      "name": "network.json",
+      "present": true,
+      "revision": "9d9874db7f186af1",
+      "sha256": "4204a87ccf8f6a85eb9b7e8e4a9e2ee5a606ca4f2017056a778b3ebb967a1de2",
+      "size": 47859
+     },
+     {
+      "kind": "DERIVED",
+      "name": "ramp_source.json",
+      "present": true,
+      "revision": "fe5b2918e2f8ad69",
+      "sha256": "56bf1a7100e02f6fc372aef63bee2e22c9cdf72d432dcc0030397e976bdd081f",
+      "size": 29
+     },
+     {
+      "kind": "DERIVED",
+      "name": "shafts.json",
+      "present": false,
+      "revision": null,
+      "sha256": null,
+      "size": null
+     },
+     {
+      "kind": "DERIVED",
+      "name": "stopes.json",
+      "present": true,
+      "revision": "73e74a19db68f659",
+      "sha256": "7fccfd0398420dbbc01cc74eb64ecfa204e9ecdf8daa95c9c56a1230cd264408",
+      "size": 22257
+     },
+     {
+      "kind": "DERIVED",
+      "name": "timeline.json",
+      "present": true,
+      "revision": "4e59ee18367d03f9",
+      "sha256": "e3b7aea941bae509047d757dea15dfebddb75711c8cdbe7ea64928ac6bd1bfdc",
+      "size": 102631
+     },
+     {
+      "kind": "ECONOMICS",
+      "name": "economics.json",
+      "present": true,
+      "revision": "231536475ada28e6",
+      "sha256": "0c2ef053a62b6fb8c477d5b940fdc8f6d7c0fd8bc6ddfdcc5d126affcae3406b",
+      "size": 491
+     }
+    ],
+    "formatVersion": "experiment-store-v1",
+    "inputsDigest": "7909643d4c01bec12cba87ffb67cb74bc885b101ed9068f6cb63b616467d9d65",
+    "provenance": {
+     "activeRampSource": "LAYOUT_V2",
+     "arraysRevision": "f335dea96744ab65",
+     "economicsFileRevision": "231536475ada28e6",
+     "economicsRevision": "0c2ef053a62b6fb8c477d5b940fdc8f6d7c0fd8bc6ddfdcc5d126affcae3406b",
+     "files": [
+      {
+       "name": "decline_smoothed.json",
+       "present": false,
+       "revision": null
+      },
+      {
+       "name": "layout_v2.json",
+       "present": true,
+       "revision": "c128e1710a3390cd"
+      },
+      {
+       "name": "layout_v2_selected.json",
+       "present": true,
+       "revision": "e8a0ae6e9fa1f76b"
+      },
+      {
+       "name": "level_accesses.json",
+       "present": true,
+       "revision": "d23fbc687326eae2"
+      },
+      {
+       "name": "levels.json",
+       "present": true,
+       "revision": "0612f23c3ad1396c"
+      },
+      {
+       "name": "network.json",
+       "present": true,
+       "revision": "9d9874db7f186af1"
+      },
+      {
+       "name": "ramp_source.json",
+       "present": true,
+       "revision": "fe5b2918e2f8ad69"
+      },
+      {
+       "name": "shafts.json",
+       "present": false,
+       "revision": null
+      },
+      {
+       "name": "stopes.json",
+       "present": true,
+       "revision": "73e74a19db68f659"
+      },
+      {
+       "name": "timeline.json",
+       "present": true,
+       "revision": "4e59ee18367d03f9"
+      }
+     ],
+     "scenarioId": "fa5bacc7790c",
+     "scenarioRevision": "574bb16c4c59c6fb",
+     "worldGenerated": true,
+     "worldRecord": {
+      "name": "world.json",
+      "present": true,
+      "revision": "6de6758cc1b2e6c4"
+     }
+    },
+    "scenario": {
+     "fillCycleMode": null,
+     "miningMethod": "LONGHOLE_OPEN_STOPING",
+     "name": "small",
+     "schemaVersion": 2,
+     "seed": 42
+    },
+    "scenarioId": "fa5bacc7790c",
+    "snapshotId": "0e0dde0fd11ce281",
+    "sources": {
+     "economicsRevision": "0c2ef053a62b6fb8c477d5b940fdc8f6d7c0fd8bc6ddfdcc5d126affcae3406b",
+     "networkRevision": "9d9874db7f186af1",
+     "productionRevision": "73e74a19db68f659",
+     "scenarioRevision": "574bb16c4c59c6fb",
+     "timelineRevision": "4e59ee18367d03f9"
+    },
+    "totalBytes": 1457559
+   },
+   "source": {
+    "differences": [],
+    "observedAt": "2026-12-30T00:06:45.951Z",
+    "reason": null,
+    "relation": "SAME"
+   },
+   "units": {
+    "currency": "USD",
+    "factor": "MULTIPLIER",
+    "irr": "FRACTION_PER_YEAR",
+    "time": "d"
+   }
+  },
+  "7057e65d68d3011a": {
+   "contracts": {
+    "engineSha": "580023cc5891379121f674cb28877dde8ea4c8d5",
+    "evaluationContract": "evaluation-v1",
+    "storeFormat": "experiment-store-v1"
+   },
+   "createdAt": "2026-12-30T00:06:45.645Z",
+   "definition": {
+    "axes": [
+     {
+      "key": "developmentRate",
+      "unit": "FACTOR",
+      "values": [
+       0.8,
+       1.0,
+       1.2
+      ]
+     },
+     {
+      "key": "miningRate",
+      "unit": "FACTOR",
+      "values": [
+       0.8,
+       1.0,
+       1.2
+      ]
+     }
+    ],
+    "baselineCaseId": "case_0c6608cf40a01c99",
+    "cases": [
+     {
+      "baseline": false,
+      "caseId": "case_12aed921891b1de4",
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 0.8,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 0.8,
+       "processingCost": 1.0
+      },
+      "label": "developmentRate=0.8, miningRate=0.8",
+      "ordinal": 1
+     },
+     {
+      "baseline": false,
+      "caseId": "case_7c77dd3894d52aee",
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 0.8,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "label": "developmentRate=0.8, miningRate=1",
+      "ordinal": 2
+     },
+     {
+      "baseline": false,
+      "caseId": "case_0f2a430dfc25253a",
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 0.8,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.2,
+       "processingCost": 1.0
+      },
+      "label": "developmentRate=0.8, miningRate=1.2",
+      "ordinal": 3
+     },
+     {
+      "baseline": false,
+      "caseId": "case_50a582c7ed4f7604",
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 0.8,
+       "processingCost": 1.0
+      },
+      "label": "developmentRate=1, miningRate=0.8",
+      "ordinal": 4
+     },
+     {
+      "baseline": true,
+      "caseId": "case_0c6608cf40a01c99",
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "label": "developmentRate=1, miningRate=1",
+      "ordinal": 5
+     },
+     {
+      "baseline": false,
+      "caseId": "case_ef863c47fb4d826e",
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.2,
+       "processingCost": 1.0
+      },
+      "label": "developmentRate=1, miningRate=1.2",
+      "ordinal": 6
+     },
+     {
+      "baseline": false,
+      "caseId": "case_c223ba6dde0522b7",
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.2,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 0.8,
+       "processingCost": 1.0
+      },
+      "label": "developmentRate=1.2, miningRate=0.8",
+      "ordinal": 7
+     },
+     {
+      "baseline": false,
+      "caseId": "case_9a6e53fb46de150e",
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.2,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "label": "developmentRate=1.2, miningRate=1",
+      "ordinal": 8
+     },
+     {
+      "baseline": false,
+      "caseId": "case_18429d741028a811",
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.2,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.2,
+       "processingCost": 1.0
+      },
+      "label": "developmentRate=1.2, miningRate=1.2",
+      "ordinal": 9
+     }
+    ],
+    "definitionVersion": "experiment-definition-v1",
+    "kind": "WHAT_IF",
+    "name": "pr69 grid 3x3"
+   },
+   "experimentId": "7057e65d68d3011a",
+   "inputs": {
+    "checked": "PRESENCE_AND_SIZE",
+    "problems": [],
+    "state": "OK"
+   },
+   "integrity": {
+    "problems": [],
+    "state": "OK"
+   },
+   "limits": {
+    "caseCount": 9,
+    "estimatedRunBytes": 62464,
+    "inputBytes": 1457559,
+    "maxCases": 100
+   },
+   "newRuns": {
+    "allowed": true,
+    "budget": {
+     "perCase": 20000,
+     "perRun": 500000,
+     "unit": "CASHFLOW_BUCKETS"
+    },
+    "code": null,
+    "reasons": []
+   },
+   "runs": [
+    {
+     "counts": {
+      "available": 2,
+      "evaluationFailed": 0,
+      "executionErrors": 0,
+      "notAvailable": 0,
+      "notRun": 7,
+      "total": 9
+     },
+     "createdAt": "2026-12-30T00:06:45.664Z",
+     "finishedAt": "2026-12-30T00:06:45.707Z",
+     "parentRunId": null,
+     "reasonCode": "CANCELLED_BY_REQUEST",
+     "runId": "366afeb359d49736",
+     "startedAt": "2026-12-30T00:06:45.666Z",
+     "status": "CANCELLED"
+    }
+   ],
+   "scenarioId": "fa5bacc7790c",
+   "snapshot": {
+    "capturedAt": "2026-12-30T00:06:45.645Z",
+    "contentId": "d9e6b3458392d3ff3294228477e9af3fc58292fd29a8d6bcef32f6f3cc3085ea",
+    "currencyCode": "USD",
+    "files": [
+     {
+      "kind": "SCENARIO",
+      "name": "scenario.json",
+      "present": true,
+      "revision": "574bb16c4c59c6fb",
+      "sha256": "40671cf6429d280f4789b67557bb49f14856bb724c3d63875d5c9c1f47757957",
+      "size": 6146
+     },
+     {
+      "kind": "WORLD_RECORD",
+      "name": "world.json",
+      "present": true,
+      "revision": "6de6758cc1b2e6c4",
+      "sha256": "11dfaef9f48b7cb48e413dda9f61ca774cf87714ecca7450da569d0e647feab4",
+      "size": 2430
+     },
+     {
+      "kind": "DERIVED",
+      "name": "decline_smoothed.json",
+      "present": false,
+      "revision": null,
+      "sha256": null,
+      "size": null
+     },
+     {
+      "kind": "DERIVED",
+      "name": "layout_v2.json",
+      "present": true,
+      "revision": "c128e1710a3390cd",
+      "sha256": "761dc9ed57eafafdef19c94e305ab3c7d59e17b13a28820c47373b544e84c693",
+      "size": 1141535
+     },
+     {
+      "kind": "DERIVED",
+      "name": "layout_v2_selected.json",
+      "present": true,
+      "revision": "e8a0ae6e9fa1f76b",
+      "sha256": "f342759bfb9b4abe5931b37f6aedb9a4d992637946fa9ea1943938efc20f8611",
+      "size": 54969
+     },
+     {
+      "kind": "DERIVED",
+      "name": "level_accesses.json",
+      "present": true,
+      "revision": "d23fbc687326eae2",
+      "sha256": "e8ee25b86ce0c066b2342011ca3e6a2d90ed9475f9a7dcf705aa03a2fb2d924c",
+      "size": 23890
+     },
+     {
+      "kind": "DERIVED",
+      "name": "levels.json",
+      "present": true,
+      "revision": "0612f23c3ad1396c",
+      "sha256": "338b27149747d1ba7ed297b57b1aa449ccebba094999a8a59670d81155435801",
+      "size": 55322
+     },
+     {
+      "kind": "DERIVED",
+      "name": "network.json",
+      "present": true,
+      "revision": "9d9874db7f186af1",
+      "sha256": "4204a87ccf8f6a85eb9b7e8e4a9e2ee5a606ca4f2017056a778b3ebb967a1de2",
+      "size": 47859
+     },
+     {
+      "kind": "DERIVED",
+      "name": "ramp_source.json",
+      "present": true,
+      "revision": "fe5b2918e2f8ad69",
+      "sha256": "56bf1a7100e02f6fc372aef63bee2e22c9cdf72d432dcc0030397e976bdd081f",
+      "size": 29
+     },
+     {
+      "kind": "DERIVED",
+      "name": "shafts.json",
+      "present": false,
+      "revision": null,
+      "sha256": null,
+      "size": null
+     },
+     {
+      "kind": "DERIVED",
+      "name": "stopes.json",
+      "present": true,
+      "revision": "73e74a19db68f659",
+      "sha256": "7fccfd0398420dbbc01cc74eb64ecfa204e9ecdf8daa95c9c56a1230cd264408",
+      "size": 22257
+     },
+     {
+      "kind": "DERIVED",
+      "name": "timeline.json",
+      "present": true,
+      "revision": "4e59ee18367d03f9",
+      "sha256": "e3b7aea941bae509047d757dea15dfebddb75711c8cdbe7ea64928ac6bd1bfdc",
+      "size": 102631
+     },
+     {
+      "kind": "ECONOMICS",
+      "name": "economics.json",
+      "present": true,
+      "revision": "231536475ada28e6",
+      "sha256": "0c2ef053a62b6fb8c477d5b940fdc8f6d7c0fd8bc6ddfdcc5d126affcae3406b",
+      "size": 491
+     }
+    ],
+    "formatVersion": "experiment-store-v1",
+    "inputsDigest": "7909643d4c01bec12cba87ffb67cb74bc885b101ed9068f6cb63b616467d9d65",
+    "provenance": {
+     "activeRampSource": "LAYOUT_V2",
+     "arraysRevision": "f335dea96744ab65",
+     "economicsFileRevision": "231536475ada28e6",
+     "economicsRevision": "0c2ef053a62b6fb8c477d5b940fdc8f6d7c0fd8bc6ddfdcc5d126affcae3406b",
+     "files": [
+      {
+       "name": "decline_smoothed.json",
+       "present": false,
+       "revision": null
+      },
+      {
+       "name": "layout_v2.json",
+       "present": true,
+       "revision": "c128e1710a3390cd"
+      },
+      {
+       "name": "layout_v2_selected.json",
+       "present": true,
+       "revision": "e8a0ae6e9fa1f76b"
+      },
+      {
+       "name": "level_accesses.json",
+       "present": true,
+       "revision": "d23fbc687326eae2"
+      },
+      {
+       "name": "levels.json",
+       "present": true,
+       "revision": "0612f23c3ad1396c"
+      },
+      {
+       "name": "network.json",
+       "present": true,
+       "revision": "9d9874db7f186af1"
+      },
+      {
+       "name": "ramp_source.json",
+       "present": true,
+       "revision": "fe5b2918e2f8ad69"
+      },
+      {
+       "name": "shafts.json",
+       "present": false,
+       "revision": null
+      },
+      {
+       "name": "stopes.json",
+       "present": true,
+       "revision": "73e74a19db68f659"
+      },
+      {
+       "name": "timeline.json",
+       "present": true,
+       "revision": "4e59ee18367d03f9"
+      }
+     ],
+     "scenarioId": "fa5bacc7790c",
+     "scenarioRevision": "574bb16c4c59c6fb",
+     "worldGenerated": true,
+     "worldRecord": {
+      "name": "world.json",
+      "present": true,
+      "revision": "6de6758cc1b2e6c4"
+     }
+    },
+    "scenario": {
+     "fillCycleMode": null,
+     "miningMethod": "LONGHOLE_OPEN_STOPING",
+     "name": "small",
+     "schemaVersion": 2,
+     "seed": 42
+    },
+    "scenarioId": "fa5bacc7790c",
+    "snapshotId": "747b506b5e4a6849",
+    "sources": {
+     "economicsRevision": "0c2ef053a62b6fb8c477d5b940fdc8f6d7c0fd8bc6ddfdcc5d126affcae3406b",
+     "networkRevision": "9d9874db7f186af1",
+     "productionRevision": "73e74a19db68f659",
+     "scenarioRevision": "574bb16c4c59c6fb",
+     "timelineRevision": "4e59ee18367d03f9"
+    },
+    "totalBytes": 1457559
+   },
+   "source": {
+    "differences": [],
+    "observedAt": "2026-12-30T00:06:45.941Z",
+    "reason": null,
+    "relation": "SAME"
+   },
+   "units": {
+    "currency": "USD",
+    "factor": "MULTIPLIER",
+    "irr": "FRACTION_PER_YEAR",
+    "time": "d"
+   }
+  }
+ },
+ "list": {
+  "items": [
+   {
+    "caseCount": 2,
+    "contentId": "d9e6b3458392d3ff3294228477e9af3fc58292fd29a8d6bcef32f6f3cc3085ea",
+    "createdAt": "2026-12-30T00:06:45.799Z",
+    "experimentId": "517e028e418e257a",
+    "integrity": "OK",
+    "kind": "WHAT_IF",
+    "latestRun": {
+     "counts": {
+      "available": 1,
+      "evaluationFailed": 0,
+      "executionErrors": 1,
+      "notAvailable": 0,
+      "notRun": 0,
+      "total": 2
+     },
+     "createdAt": "2026-12-30T00:06:45.818Z",
+     "finishedAt": "2026-12-30T00:06:45.850Z",
+     "parentRunId": null,
+     "reasonCode": null,
+     "runId": "c3ba9c5744dc7eb4",
+     "startedAt": "2026-12-30T00:06:45.820Z",
+     "status": "PARTIAL"
+    },
+    "name": "pr69 partial",
+    "scenarioId": "fa5bacc7790c",
+    "snapshotId": "0e0dde0fd11ce281"
+   },
+   {
+    "caseCount": 9,
+    "contentId": "d9e6b3458392d3ff3294228477e9af3fc58292fd29a8d6bcef32f6f3cc3085ea",
+    "createdAt": "2026-12-30T00:06:45.645Z",
+    "experimentId": "7057e65d68d3011a",
+    "integrity": "OK",
+    "kind": "WHAT_IF",
+    "latestRun": {
+     "counts": {
+      "available": 2,
+      "evaluationFailed": 0,
+      "executionErrors": 0,
+      "notAvailable": 0,
+      "notRun": 7,
+      "total": 9
+     },
+     "createdAt": "2026-12-30T00:06:45.664Z",
+     "finishedAt": "2026-12-30T00:06:45.707Z",
+     "parentRunId": null,
+     "reasonCode": "CANCELLED_BY_REQUEST",
+     "runId": "366afeb359d49736",
+     "startedAt": "2026-12-30T00:06:45.666Z",
+     "status": "CANCELLED"
+    },
+    "name": "pr69 grid 3x3",
+    "scenarioId": "fa5bacc7790c",
+    "snapshotId": "747b506b5e4a6849"
+   },
+   {
+    "caseCount": 2,
+    "contentId": "d9e6b3458392d3ff3294228477e9af3fc58292fd29a8d6bcef32f6f3cc3085ea",
+    "createdAt": "2026-12-30T00:06:45.415Z",
+    "experimentId": "107697d3fd8d885a",
+    "integrity": "OK",
+    "kind": "WHAT_IF",
+    "latestRun": {
+     "counts": {
+      "available": 2,
+      "evaluationFailed": 0,
+      "executionErrors": 0,
+      "notAvailable": 0,
+      "notRun": 0,
+      "total": 2
+     },
+     "createdAt": "2026-12-30T00:06:45.441Z",
+     "finishedAt": "2026-12-30T00:06:45.477Z",
+     "parentRunId": null,
+     "reasonCode": null,
+     "runId": "8da24456c9134e58",
+     "startedAt": "2026-12-30T00:06:45.443Z",
+     "status": "SUCCEEDED"
+    },
+    "name": "pr69 BASE and D120",
+    "scenarioId": "fa5bacc7790c",
+    "snapshotId": "10c19014b8e25ad9"
+   }
+  ],
+  "nextCursor": null
+ },
+ "order": {
+  "cancelled": [
+   "7057e65d68d3011a",
+   "366afeb359d49736"
+  ],
+  "partial": [
+   "517e028e418e257a",
+   "c3ba9c5744dc7eb4"
+  ],
+  "succeeded": [
+   "107697d3fd8d885a",
+   "8da24456c9134e58"
+  ]
+ },
+ "runs": {
+  "366afeb359d49736": {
+   "baselineCaseId": "case_0c6608cf40a01c99",
+   "budget": {
+    "perCase": 20000,
+    "perRun": 500000,
+    "unit": "CASHFLOW_BUCKETS"
+   },
+   "cancelRequested": true,
+   "cancelRequestedAt": "2026-12-30T00:06:45.703Z",
+   "cases": [
+    {
+     "baseline": false,
+     "caseId": "case_12aed921891b1de4",
+     "difference": {
+      "baselineCaseId": "case_0c6608cf40a01c99",
+      "basis": "CASE_MINUS_BASELINE",
+      "endDay": null,
+      "firstProductionDay": null,
+      "mineDurationDays": null,
+      "planningIrrAnnualRate": null,
+      "planningNpv": null,
+      "reason": "the baseline has no result in this run",
+      "undiscountedNetCashflow": null
+     },
+     "error": null,
+     "execution": "COMPLETED",
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.0,
+      "developmentRate": 0.8,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 0.8,
+      "processingCost": 1.0
+     },
+     "finishedAt": "2026-12-30T00:06:45.691Z",
+     "label": "developmentRate=0.8, miningRate=0.8",
+     "ordinal": 1,
+     "outcome": {
+      "endDay": 603.8428627564747,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 0.8,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 0.8,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 368.9729893389812,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 603.8428627564747,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 677409.5030183475,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 775839.6196433641
+     },
+     "problem": null,
+     "startedAt": "2026-12-30T00:06:45.687Z",
+     "workUnits": 21
+    },
+    {
+     "baseline": false,
+     "caseId": "case_7c77dd3894d52aee",
+     "difference": {
+      "baselineCaseId": "case_0c6608cf40a01c99",
+      "basis": "CASE_MINUS_BASELINE",
+      "endDay": null,
+      "firstProductionDay": null,
+      "mineDurationDays": null,
+      "planningIrrAnnualRate": null,
+      "planningNpv": null,
+      "reason": "the baseline has no result in this run",
+      "undiscountedNetCashflow": null
+     },
+     "error": null,
+     "execution": "COMPLETED",
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.0,
+      "developmentRate": 0.8,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 1.0,
+      "processingCost": 1.0
+     },
+     "finishedAt": "2026-12-30T00:06:45.698Z",
+     "label": "developmentRate=0.8, miningRate=1",
+     "ordinal": 2,
+     "outcome": {
+      "endDay": 592.6689961454775,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 0.8,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 368.9729893389812,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 592.6689961454775,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 680039.5556203724,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 775951.3583094741
+     },
+     "problem": null,
+     "startedAt": "2026-12-30T00:06:45.694Z",
+     "workUnits": 20
+    },
+    {
+     "baseline": false,
+     "caseId": "case_0f2a430dfc25253a",
+     "difference": null,
+     "error": null,
+     "execution": "NOT_RUN",
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.0,
+      "developmentRate": 0.8,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 1.2,
+      "processingCost": 1.0
+     },
+     "finishedAt": null,
+     "label": "developmentRate=0.8, miningRate=1.2",
+     "ordinal": 3,
+     "outcome": null,
+     "problem": null,
+     "startedAt": null,
+     "workUnits": null
+    },
+    {
+     "baseline": false,
+     "caseId": "case_50a582c7ed4f7604",
+     "difference": null,
+     "error": null,
+     "execution": "NOT_RUN",
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.0,
+      "developmentRate": 1.0,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 0.8,
+      "processingCost": 1.0
+     },
+     "finishedAt": null,
+     "label": "developmentRate=1, miningRate=0.8",
+     "ordinal": 4,
+     "outcome": null,
+     "problem": null,
+     "startedAt": null,
+     "workUnits": null
+    },
+    {
+     "baseline": true,
+     "caseId": "case_0c6608cf40a01c99",
+     "difference": null,
+     "error": null,
+     "execution": "NOT_RUN",
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.0,
+      "developmentRate": 1.0,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 1.0,
+      "processingCost": 1.0
+     },
+     "finishedAt": null,
+     "label": "developmentRate=1, miningRate=1",
+     "ordinal": 5,
+     "outcome": null,
+     "problem": null,
+     "startedAt": null,
+     "workUnits": null
+    },
+    {
+     "baseline": false,
+     "caseId": "case_ef863c47fb4d826e",
+     "difference": null,
+     "error": null,
+     "execution": "NOT_RUN",
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.0,
+      "developmentRate": 1.0,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 1.2,
+      "processingCost": 1.0
+     },
+     "finishedAt": null,
+     "label": "developmentRate=1, miningRate=1.2",
+     "ordinal": 6,
+     "outcome": null,
+     "problem": null,
+     "startedAt": null,
+     "workUnits": null
+    },
+    {
+     "baseline": false,
+     "caseId": "case_c223ba6dde0522b7",
+     "difference": null,
+     "error": null,
+     "execution": "NOT_RUN",
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.0,
+      "developmentRate": 1.2,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 0.8,
+      "processingCost": 1.0
+     },
+     "finishedAt": null,
+     "label": "developmentRate=1.2, miningRate=0.8",
+     "ordinal": 7,
+     "outcome": null,
+     "problem": null,
+     "startedAt": null,
+     "workUnits": null
+    },
+    {
+     "baseline": false,
+     "caseId": "case_9a6e53fb46de150e",
+     "difference": null,
+     "error": null,
+     "execution": "NOT_RUN",
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.0,
+      "developmentRate": 1.2,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 1.0,
+      "processingCost": 1.0
+     },
+     "finishedAt": null,
+     "label": "developmentRate=1.2, miningRate=1",
+     "ordinal": 8,
+     "outcome": null,
+     "problem": null,
+     "startedAt": null,
+     "workUnits": null
+    },
+    {
+     "baseline": false,
+     "caseId": "case_18429d741028a811",
+     "difference": null,
+     "error": null,
+     "execution": "NOT_RUN",
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.0,
+      "developmentRate": 1.2,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 1.2,
+      "processingCost": 1.0
+     },
+     "finishedAt": null,
+     "label": "developmentRate=1.2, miningRate=1.2",
+     "ordinal": 9,
+     "outcome": null,
+     "problem": null,
+     "startedAt": null,
+     "workUnits": null
+    }
+   ],
+   "contentId": "d9e6b3458392d3ff3294228477e9af3fc58292fd29a8d6bcef32f6f3cc3085ea",
+   "contracts": {
+    "engineSha": "580023cc5891379121f674cb28877dde8ea4c8d5",
+    "evaluationContract": "evaluation-v1",
+    "storeFormat": "experiment-store-v1"
+   },
+   "counts": {
+    "available": 2,
+    "evaluationFailed": 0,
+    "executionErrors": 0,
+    "notAvailable": 0,
+    "notRun": 7,
+    "total": 9
+   },
+   "createdAt": "2026-12-30T00:06:45.664Z",
+   "evaluations": 2,
+   "experimentId": "7057e65d68d3011a",
+   "finishedAt": "2026-12-30T00:06:45.707Z",
+   "parentRunId": null,
+   "reason": "cancelled on request before every case was run",
+   "reasonCode": "CANCELLED_BY_REQUEST",
+   "runId": "366afeb359d49736",
+   "scenarioId": "fa5bacc7790c",
+   "snapshotId": "747b506b5e4a6849",
+   "startedAt": "2026-12-30T00:06:45.666Z",
+   "status": "CANCELLED",
+   "warnings": [],
+   "workUnits": 41
+  },
+  "8da24456c9134e58": {
+   "baselineCaseId": "case_0c6608cf40a01c99",
+   "budget": {
+    "perCase": 20000,
+    "perRun": 500000,
+    "unit": "CASHFLOW_BUCKETS"
+   },
+   "cancelRequested": false,
+   "cancelRequestedAt": null,
+   "cases": [
+    {
+     "baseline": true,
+     "caseId": "case_0c6608cf40a01c99",
+     "difference": {
+      "baselineCaseId": "case_0c6608cf40a01c99",
+      "basis": "CASE_MINUS_BASELINE",
+      "endDay": 0.0,
+      "firstProductionDay": 0.0,
+      "mineDurationDays": 0.0,
+      "planningIrrAnnualRate": null,
+      "planningNpv": 0.0,
+      "reason": null,
+      "undiscountedNetCashflow": 0.0
+     },
+     "error": null,
+     "execution": "COMPLETED",
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.0,
+      "developmentRate": 1.0,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 1.0,
+      "processingCost": 1.0
+     },
+     "finishedAt": "2026-12-30T00:06:45.467Z",
+     "label": "BASE",
+     "ordinal": 1,
+     "outcome": {
+      "endDay": 489.305330186093,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 296.17839147118497,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 489.305330186093,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 697172.9880322252,
+      "reason": null,
+      "scheduleRebuilt": false,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 776984.9949690679
+     },
+     "problem": null,
+     "startedAt": "2026-12-30T00:06:45.466Z",
+     "workUnits": 17
+    },
+    {
+     "baseline": false,
+     "caseId": "case_9a6e53fb46de150e",
+     "difference": {
+      "baselineCaseId": "case_0c6608cf40a01c99",
+      "basis": "CASE_MINUS_BASELINE",
+      "endDay": -68.9091106395897,
+      "firstProductionDay": -48.52973191186413,
+      "mineDurationDays": -68.9091106395897,
+      "planningIrrAnnualRate": null,
+      "planningNpv": 11578.25828629476,
+      "reason": null,
+      "undiscountedNetCashflow": 689.0911063959356
+     },
+     "error": null,
+     "execution": "COMPLETED",
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.0,
+      "developmentRate": 1.2,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 1.0,
+      "processingCost": 1.0
+     },
+     "finishedAt": "2026-12-30T00:06:45.474Z",
+     "label": "D120",
+     "ordinal": 2,
+     "outcome": {
+      "endDay": 420.3962195465033,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.2,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 247.64865955932083,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 420.3962195465033,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 708751.2463185199,
+      "reason": null,
+      "scheduleRebuilt": true,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 777674.0860754638
+     },
+     "problem": null,
+     "startedAt": "2026-12-30T00:06:45.469Z",
+     "workUnits": 15
+    }
+   ],
+   "contentId": "d9e6b3458392d3ff3294228477e9af3fc58292fd29a8d6bcef32f6f3cc3085ea",
+   "contracts": {
+    "engineSha": "580023cc5891379121f674cb28877dde8ea4c8d5",
+    "evaluationContract": "evaluation-v1",
+    "storeFormat": "experiment-store-v1"
+   },
+   "counts": {
+    "available": 2,
+    "evaluationFailed": 0,
+    "executionErrors": 0,
+    "notAvailable": 0,
+    "notRun": 0,
+    "total": 2
+   },
+   "createdAt": "2026-12-30T00:06:45.441Z",
+   "evaluations": 2,
+   "experimentId": "107697d3fd8d885a",
+   "finishedAt": "2026-12-30T00:06:45.477Z",
+   "parentRunId": null,
+   "reason": null,
+   "reasonCode": null,
+   "runId": "8da24456c9134e58",
+   "scenarioId": "fa5bacc7790c",
+   "snapshotId": "10c19014b8e25ad9",
+   "startedAt": "2026-12-30T00:06:45.443Z",
+   "status": "SUCCEEDED",
+   "warnings": [],
+   "workUnits": 32
+  },
+  "c3ba9c5744dc7eb4": {
+   "baselineCaseId": "case_0c6608cf40a01c99",
+   "budget": {
+    "perCase": 18,
+    "perRun": 500000,
+    "unit": "CASHFLOW_BUCKETS"
+   },
+   "cancelRequested": false,
+   "cancelRequestedAt": null,
+   "cases": [
+    {
+     "baseline": true,
+     "caseId": "case_0c6608cf40a01c99",
+     "difference": {
+      "baselineCaseId": "case_0c6608cf40a01c99",
+      "basis": "CASE_MINUS_BASELINE",
+      "endDay": 0.0,
+      "firstProductionDay": 0.0,
+      "mineDurationDays": 0.0,
+      "planningIrrAnnualRate": null,
+      "planningNpv": 0.0,
+      "reason": null,
+      "undiscountedNetCashflow": 0.0
+     },
+     "error": null,
+     "execution": "COMPLETED",
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.0,
+      "developmentRate": 1.0,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 1.0,
+      "processingCost": 1.0
+     },
+     "finishedAt": "2026-12-30T00:06:45.843Z",
+     "label": "BASE",
+     "ordinal": 1,
+     "outcome": {
+      "endDay": 489.305330186093,
+      "factors": {
+       "backfillCost": 1.0,
+       "developmentCost": 1.0,
+       "developmentRate": 1.0,
+       "discountRate": 1.0,
+       "grossRevenuePerMinedTonne": 1.0,
+       "initialCapital": 1.0,
+       "miningCost": 1.0,
+       "miningRate": 1.0,
+       "processingCost": 1.0
+      },
+      "firstProductionDay": 296.17839147118497,
+      "firstProductionDeltaDays": null,
+      "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+      "mineDurationDays": 489.305330186093,
+      "mineDurationDeltaDays": null,
+      "npvDelta": null,
+      "planningIrr": {
+       "annualRate": null,
+       "bracket": [
+        -0.99,
+        10.0
+       ],
+       "convention": "MID_BUCKET_MIDPOINT",
+       "name": "Planning IRR",
+       "reason": "MULTIPLE_SIGN_CHANGES",
+       "status": "NOT_DEFINED"
+      },
+      "planningNpv": 697172.9880322252,
+      "reason": null,
+      "scheduleRebuilt": false,
+      "status": "AVAILABLE",
+      "undiscountedNetCashflow": 776984.9949690679
+     },
+     "problem": null,
+     "startedAt": "2026-12-30T00:06:45.843Z",
+     "workUnits": 17
+    },
+    {
+     "baseline": false,
+     "caseId": "case_a346f6679dc0fa8b",
+     "difference": null,
+     "error": {
+      "code": "EVALUATION_BUDGET_EXCEEDED",
+      "limit": 18,
+      "needed": 30,
+      "scope": "CASE",
+      "stage": "BUDGET"
+     },
+     "execution": "ERROR",
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.0,
+      "developmentRate": 1.0,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 0.1,
+      "processingCost": 1.0
+     },
+     "finishedAt": "2026-12-30T00:06:45.849Z",
+     "label": "SLOW",
+     "ordinal": 2,
+     "outcome": null,
+     "problem": null,
+     "startedAt": "2026-12-30T00:06:45.845Z",
+     "workUnits": 0
+    }
+   ],
+   "contentId": "d9e6b3458392d3ff3294228477e9af3fc58292fd29a8d6bcef32f6f3cc3085ea",
+   "contracts": {
+    "engineSha": "580023cc5891379121f674cb28877dde8ea4c8d5",
+    "evaluationContract": "evaluation-v1",
+    "storeFormat": "experiment-store-v1"
+   },
+   "counts": {
+    "available": 1,
+    "evaluationFailed": 0,
+    "executionErrors": 1,
+    "notAvailable": 0,
+    "notRun": 0,
+    "total": 2
+   },
+   "createdAt": "2026-12-30T00:06:45.818Z",
+   "evaluations": 2,
+   "experimentId": "517e028e418e257a",
+   "finishedAt": "2026-12-30T00:06:45.850Z",
+   "parentRunId": null,
+   "reason": null,
+   "reasonCode": null,
+   "runId": "c3ba9c5744dc7eb4",
+   "scenarioId": "fa5bacc7790c",
+   "snapshotId": "0e0dde0fd11ce281",
+   "startedAt": "2026-12-30T00:06:45.820Z",
+   "status": "PARTIAL",
+   "warnings": [],
+   "workUnits": 17
+  }
+ },
+ "scenarioId": "fa5bacc7790c"
+}

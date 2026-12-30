@@ -94,10 +94,23 @@ BACKEND_SRC = REPO / "backend" / "src"
 JOB_TIMEOUT_MS = 420_000
 
 
+#: every port this module has handed out
+_HANDED_OUT: set[int] = set()
+
+
 def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
+    """A port nothing listens on — and one this module has not handed out
+    before. The ports of several servers are chosen before any of them is
+    started, and the kernel may answer the same free port twice: the backend
+    and the preview of the production bundle were then one address, the
+    preview could not start and every production test failed in its setup."""
+    while True:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = int(s.getsockname()[1])
+        if port not in _HANDED_OUT:
+            _HANDED_OUT.add(port)
+            return port
 
 
 def _wait_http(url: str, timeout: float) -> None:
@@ -717,6 +730,8 @@ def production(
         chunk("FourDResults"),
         chunk("WalkthroughRuntime"),
     )
+    # Phase 24D: the experiment workspace is a chunk of its own
+    experiments = chunk("ExperimentsWorkspace")
     fonts = sorted(p.name for p in assets.glob("DejaVuSans-*.ttf"))
     assert len(fonts) == 1, f"expected the one 3D label font asset, found {fonts}"
     label_font = fonts[0]
@@ -725,7 +740,10 @@ def production(
     assert (dist / "licenses" / "fonts-NOTICE.txt").is_file(), "the font notice must ship"
     # what index.html loads up front; a lazy chunk among them would be no lazy chunk
     entry = set(re.findall(r"/assets/([\w.-]+\.js)", (dist / "index.html").read_text()))
-    assert not entry & {analysis, fourd, walk}, entry
+    assert not entry & {analysis, fourd, walk, experiments}, entry
+    # … and it has nothing behind it but what the page loads anyway: opening
+    # Experiments downloads no charting library, no Analysis and no Walk code
+    assert static_imports(experiments) <= entry, static_imports(experiments) - entry
     # the charting chunk: imported statically by BOTH chart routes, by nothing loaded up front
     shared = (static_imports(analysis) & static_imports(fourd)) - entry
     assert len(shared) == 1, f"expected one shared charting chunk, found {shared}"
@@ -752,7 +770,13 @@ def production(
         yield {
             "web": stack["production_web"],
             "api": stack["api"],
-            "chunks": {"analysis": analysis, "fourd": fourd, "charts": shared.pop(), "walk": walk},
+            "chunks": {
+                "analysis": analysis,
+                "fourd": fourd,
+                "charts": shared.pop(),
+                "walk": walk,
+                "experiments": experiments,
+            },
             # hardening M2: the application's own 3D label font, an asset of the build
             "label_font": label_font,
         }
@@ -2234,3 +2258,1155 @@ def test_a_capacity_comparison_never_outlives_the_baseline_it_was_computed_from(
     end_a, end_b, end_a2 = ends
     seen = {(p[0], p[1]) for p in pairs}
     assert {(end_a, end_a), (end_b, None), (end_a2, None), (end_a2, end_a2)} <= seen, pairs
+
+
+# --------------------------------------------------------------------------- #
+# Phase 24D (rule 238) — the experiment workspace in a real browser (D01–D06)
+# --------------------------------------------------------------------------- #
+EXPERIMENTS = '[data-testid="experiments-workspace"]'
+RUNBAR = '[data-testid="experiment-runbar"]'
+RUN_STATUS = f'{RUNBAR} [data-testid="experiment-run-status"]'
+TERMINAL_RUNS = ("SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED")
+#: the sign a negative difference is shown with (U+2212, never a hyphen)
+MINUS_SIGN = "\u2212"
+
+
+def _planned_mine(stack: dict[str, Any], name: str) -> str:
+    """A small Longhole mine with everything an experiment reads: world,
+    layout, levels, network, production, timeline and planning economics."""
+    from tests import analysis_support as fx
+    from tests.conftest import small_scenario
+
+    document = small_scenario(with_fault=True).model_dump(
+        mode="json", by_alias=True, exclude={"id", "schema_version"}
+    )
+    document["name"] = name
+    status, created = _api_call(stack, "POST", "/scenarios", document)
+    assert status == 201, created
+    sid = str(created["id"])
+    assert _api_call(stack, "POST", f"/scenarios/{sid}/world/generate")[0] == 200
+    _to_levels(stack, sid)
+    for step in ("design/production", "network/generate", "design/timeline"):
+        status, out = _api_call(stack, "POST", f"/scenarios/{sid}/{step}")
+        assert status == 200 and out["status"] == "SUCCESS", (step, out)
+    status, _ = _api_call(
+        stack, "PUT", f"/scenarios/{sid}/analysis/economics-config", fx.config_doc()
+    )
+    assert status == 200
+    return sid
+
+
+@pytest.fixture(scope="module")
+def experiment_mine(stack: dict[str, Any]) -> dict[str, Any]:
+    """ONE mine for the experiment tests. They read it and never change it —
+    which is the point of them — so they may share it."""
+    name = "Phase 24 experiment mine"
+    sid = _planned_mine(stack, name)
+    return {"name": name, "sid": sid, "dir": stack["data_dir"] / "scenarios" / sid}
+
+
+def _open_experiments(page: Any) -> None:
+    """The ONE entry: 6 Analysis › Experiments, in the ribbon — with or without a mine."""
+    page.click('[data-testid="ribbon-tabs"] [data-step="ANALYSIS"]')
+    page.click('[data-tool="analysis-EXPERIMENTS"]')
+    page.wait_for_selector(f'{EXPERIMENTS}[data-active="true"]', timeout=60_000)
+
+
+def _wait_run(page: Any, *statuses: str, timeout: int = JOB_TIMEOUT_MS) -> str:
+    """Wait for the OPEN run (the run bar — not a badge of the history) to
+    show one of the statuses; returns the one shown."""
+    selector = ", ".join(f'{RUN_STATUS}[data-status="{s}"]' for s in statuses)
+    page.wait_for_selector(selector, timeout=timeout)
+    return str(page.locator(RUN_STATUS).get_attribute("data-status"))
+
+
+def _experiment_rows(page: Any) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = page.eval_on_selector_all(
+        '[data-testid="experiment-row"]',
+        "els => els.map(e => ({...e.dataset, text: e.innerText}))",
+    )
+    return rows
+
+
+def _experiment_requests(page: Any) -> list[Any]:
+    """Every API request of the page that names an experiment route, as it is sent."""
+    seen: list[Any] = []
+    page.on("request", lambda r: seen.append(r) if "/experiments" in r.url else None)
+    return seen
+
+
+def _posts(seen: list[Any], suffix: str) -> list[Any]:
+    return [r for r in seen if r.method == "POST" and r.url.split("?")[0].endswith(suffix)]
+
+
+def _wait_api_run(stack: dict[str, Any], eid: str, rid: str) -> dict[str, Any]:
+    deadline = time.monotonic() + JOB_TIMEOUT_MS / 1000
+    while True:
+        status, run = _api_call(stack, "GET", f"/experiments/{eid}/runs/{rid}")
+        assert status == 200, run
+        if run["status"] in TERMINAL_RUNS:
+            return dict(run)
+        assert time.monotonic() < deadline, f"run {rid} never ended: {run['status']}"
+        time.sleep(0.5)
+
+
+class _HeldGets:
+    """GET requests of one URL under the test's control: while armed they are
+    parked until ``release`` — a late answer, made on purpose."""
+
+    def __init__(self, page: Any, url: re.Pattern[str]) -> None:
+        self.armed = False
+        self.passed = 0
+        self._parked: list[Any] = []
+        page.route(url, self._handle)
+
+    def _handle(self, route: Any) -> None:
+        if route.request.method == "GET":
+            if self.armed:
+                self._parked.append(route)
+                return
+            self.passed += 1
+        route.continue_()
+
+    def wait_parked(self, page: Any) -> None:
+        deadline = time.monotonic() + 60.0
+        while not self._parked:
+            assert time.monotonic() < deadline, "no request was ever parked"
+            page.wait_for_timeout(100)
+
+    def release(self, page: Any) -> None:
+        self.armed = False
+        parked, self._parked = self._parked, []
+        for route in parked:
+            route.continue_()
+        page.wait_for_timeout(600)
+
+
+def test_d01_d03_d04_a_factor_experiment_is_defined_run_compared_saved_and_opened_again(
+    chromium: Any, stack: dict[str, Any], experiment_mine: dict[str, Any], tmp_path: Path
+) -> None:
+    """Directive §8 D01 / D03 / D04 (and the request half of D02), in a real
+    browser over the real API. The Experiments entry is ONE ribbon tool that
+    works with no mine open and downloads nothing until it is opened; opening
+    it completes no stage. A 3 × 3 factor experiment is defined step by step
+    (a bad value is refused beside its input, the request is what was
+    reviewed and carries a key), an answer that is lost is asked for again
+    with the SAME key and makes ONE experiment, two clicks register ONE run,
+    and the run is followed until it has ended and then no more. The
+    comparison is the stored run: rows, grid and scatter are the same cases,
+    a selection never moves the baseline, sorting and filtering change the
+    list only, a Planning IRR that is not defined is said so. Both files are
+    saved, parsed by ordinary parsers and held against the API. A new browser
+    with no mine open reads the same experiment back — with GET requests only
+    and not one byte of the experiment store changed. The mine is byte- and
+    stat-identical afterwards."""
+    sid, name = experiment_mine["sid"], experiment_mine["name"]
+    data_dir: Path = stack["data_dir"]
+    before = _tree(experiment_mine["dir"])
+    analysis = _api_call(stack, "GET", f"/scenarios/{sid}/analysis")[1]
+
+    context = chromium.new_context(viewport={"width": 1900, "height": 1100}, accept_downloads=True)
+    guard = _ExternalGuard(context, (stack["web"], stack["api"]))
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    modules: list[str] = []
+    page.on("request", lambda r: modules.append(r.url) if "/src/experiments/" in r.url else None)
+    seen = _experiment_requests(page)
+    try:
+        # -- the entry, with no mine open --------------------------------------- #
+        page.goto(stack["web"])
+        page.wait_for_selector('[data-testid="flow-graph"]', timeout=60_000)
+        page.click('[data-testid="ribbon-tabs"] [data-step="ANALYSIS"]')
+        tools = page.eval_on_selector_all(
+            '[data-group="analysis-tabs"] [data-tool]',
+            "els => els.map(e => [e.dataset.tool, e.disabled])",
+        )
+        assert [t for t, disabled in tools if not disabled] == ["analysis-EXPERIMENTS"], tools
+        assert sum(1 for t, _ in tools if "EXPERIMENT" in t) == 1
+        assert modules == [], "the experiment workspace was downloaded before it was opened"
+        page.click('[data-tool="analysis-EXPERIMENTS"]')
+        page.wait_for_selector(f'{EXPERIMENTS}[data-active="true"]', timeout=60_000)
+        assert any("ExperimentsWorkspace" in url for url in modules)
+        assert "No mine is open" in page.locator('[data-testid="experiments-no-mine"]').inner_text()
+        assert page.locator('[data-testid="experiment-new"]').is_disabled()
+        assert (
+            "Open a mine to define an experiment on it."
+            in page.locator('[data-testid="experiment-new-blocked"]').inner_text()
+        )
+        _assert_single_primary(page, "experiments with no mine")
+
+        # -- with the mine: opening the experiments completes nothing ----------- #
+        _open_saved(page, stack["web"], name, "SCHEDULE", "DONE")
+        analysis_glyph = _glyphs(page)["ANALYSIS"]
+        assert analysis_glyph != "DONE"
+        _open_experiments(page)
+        page.wait_for_selector('[data-testid="experiments-empty"]')
+        assert _glyphs(page)["ANALYSIS"] == analysis_glyph, "opening Experiments completed Analysis"
+        assert page.locator(EXPERIMENTS).get_attribute("data-layout") == "WIDE"
+
+        # -- define: mine → kind → cases → review ------------------------------- #
+        page.click('[data-testid="experiment-new"]')
+        mine_step = page.locator('[data-testid="experiment-step-mine"]')
+        mine_step.wait_for()
+        shown = mine_step.inner_text()
+        assert name in shown and analysis["sources"]["scenarioRevision"] in shown
+        assert "This experiment does not change the source mine." in shown
+        page.click('[data-testid="experiment-wizard-next"]')
+        assert page.locator('[data-testid="experiment-wizard-next"]').is_disabled()
+        page.check('[data-testid="experiment-kind-WHAT_IF"]')
+        page.click('[data-testid="experiment-wizard-next"]')
+        # the worked examples are definitions: the list, then the grid again
+        page.click('[data-testid="experiment-preset-BASE_D120"]')
+        assert page.locator('[data-testid="experiment-case-count"]').inner_text() == "2 cases"
+        assert page.locator('[data-testid="experiment-case-label-0"]').input_value() == "D120"
+        page.click('[data-testid="experiment-preset-GRID_3X3"]')
+        assert page.locator('[data-testid="experiment-case-count"]').inner_text() == "9 cases"
+        # a value that is no multiplier is refused beside its input
+        page.fill('[data-testid="experiment-axis-values-0"]', "0.8, 1, 12")
+        problems = page.locator('[data-testid="experiment-wizard-problems"]').inner_text()
+        assert "Development rate: 12 is outside the range" in problems
+        assert page.locator('[data-testid="experiment-wizard-next"]').is_disabled()
+        page.fill('[data-testid="experiment-axis-values-0"]', "0.8, 1, 1.2")
+        page.click('[data-testid="experiment-wizard-next"]')
+        page.fill('[data-testid="experiment-name"]', "Schedule rates 3 x 3")
+        review = page.locator('[data-testid="experiment-step-review"]').inner_text()
+        assert "Known after the inputs are kept" in review
+        assert page.locator('[data-testid="experiment-review-cases"] li').count() == 9
+        assert _posts(seen, "/experiments") == [], "nothing is sent before the inputs are kept"
+
+        # -- keep the inputs: the first answer is LOST, the same request is sent again -- #
+        lost = {"n": 0}
+
+        def lose_the_first_answer(route: Any) -> None:
+            if route.request.method == "POST" and lost["n"] == 0:
+                lost["n"] += 1
+                route.fetch()  # the server made the experiment …
+                route.abort()  # … and the answer never arrives
+                return
+            route.continue_()
+
+        page.route(re.compile(rf".*/scenarios/{sid}/experiments$"), lose_the_first_answer)
+        page.click('[data-testid="experiment-freeze"]')
+        refused = page.locator('[data-testid="experiment-wizard-refused"]')
+        refused.wait_for()
+        assert "NO_ANSWER" in refused.inner_text()
+        with page.expect_response(
+            lambda r: r.url.endswith(f"/scenarios/{sid}/experiments") and r.request.method == "POST"
+        ) as answered:
+            page.click('[data-testid="experiment-freeze"]')
+        assert answered.value.status == 200, "the key names the experiment the lost request made"
+        kept = answered.value.json()
+        eid = kept["experimentId"]
+        sent = _posts(seen, f"/scenarios/{sid}/experiments")
+        assert len(sent) == 2
+        assert sent[0].headers["idempotency-key"] == sent[1].headers["idempotency-key"]
+        assert (
+            sent[0].post_data_json
+            == sent[1].post_data_json
+            == {
+                "kind": "WHAT_IF",
+                "expectedScenarioRevision": analysis["sources"]["scenarioRevision"],
+                "expectedSources": {
+                    "networkRevision": analysis["sources"]["networkRevision"],
+                    "productionRevision": analysis["sources"]["productionRevision"],
+                    "timelineRevision": analysis["sources"]["timelineRevision"],
+                    "economicsRevision": analysis["sources"]["economicsRevision"],
+                },
+                "name": "Schedule rates 3 x 3",
+                "axes": [
+                    {"key": "developmentRate", "values": [0.8, 1, 1.2]},
+                    {"key": "miningRate", "values": [0.8, 1, 1.2]},
+                ],
+            }
+        )
+        listed = _api_call(stack, "GET", f"/experiments?scenarioId={sid}")[1]["items"]
+        assert [i["experimentId"] for i in listed] == [eid], "two requests made two experiments"
+        # kept and not run: the definition and its limits as the server answered them
+        page.wait_for_selector('[data-testid="experiment-no-run"]')
+        assert (
+            page.locator('[data-testid="experiment-detail"]').get_attribute("data-experiment")
+            == eid
+        )
+        record = page.locator('[data-testid="experiment-record"]').inner_text()
+        assert "9 of at most 100" in record and "20,000 per case" in record
+        assert "not a check of every byte" in record
+        start = page.locator('[data-testid="experiment-start-run"]')
+        assert (
+            start.get_attribute("data-emphasis") == "emphasis"
+            and start.inner_text() == "START THE RUN"
+        )
+        assert page.locator('button[data-emphasis="emphasis"]:enabled').count() == 1
+        _assert_single_primary(page, "an experiment that was kept")
+
+        # -- run: two clicks, one run; followed to its end, then no more --------- #
+        run_url = re.compile(rf".*/experiments/{eid}/runs/[0-9a-f]+$")
+        start.dblclick()
+        assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+        registered = _posts(seen, f"/experiments/{eid}/runs")
+        assert 1 <= len(registered) <= 2
+        assert len({r.headers["idempotency-key"] for r in registered}) == 1
+        runs = _api_call(stack, "GET", f"/experiments/{eid}")[1]["runs"]
+        assert len(runs) == 1, "two clicks registered two runs"
+        rid = runs[0]["runId"]
+        run = _api_call(stack, "GET", f"/experiments/{eid}/runs/{rid}")[1]
+        polls = [r for r in seen if r.method == "GET" and run_url.match(r.url)]
+        asked = len(polls)
+        assert asked >= 1
+        page.wait_for_timeout(4000)
+        assert len([r for r in seen if r.method == "GET" and run_url.match(r.url)]) == asked, (
+            "a run that has ended is still asked for"
+        )
+
+        # -- D03: the comparison is the stored run ------------------------------- #
+        cases = run["cases"]
+        by_id = {c["caseId"]: c for c in cases}
+        rows = _experiment_rows(page)
+        assert [r["case"] for r in rows] == [c["caseId"] for c in cases]
+        assert [r["ordinal"] for r in rows] == [str(n) for n in range(1, 10)]
+        assert [r["case"] for r in rows if r["baseline"] == "true"] == [run["baselineCaseId"]]
+        # a row is a row: the case column keeps a width of its own (a title that
+        # may break anywhere was squeezed to a letter a line by the other columns)
+        first_row = page.locator('[data-testid="experiment-row"]').first
+        case_cell, whole_row = first_row.locator("th").bounding_box(), first_row.bounding_box()
+        assert case_cell is not None and whole_row is not None
+        assert case_cell["width"] >= 150 and whole_row["height"] <= 110, (case_cell, whole_row)
+        cells = page.locator('[data-testid="experiment-heat-cell"]')
+        assert cells.count() == 9
+        assert cells.evaluate_all("els => els.map(e => e.dataset.case)") == [
+            c["caseId"] for c in cases
+        ]
+        # the first row that is not the baseline is open; grid, table and detail agree
+        selected = [r["case"] for r in rows if r["selected"] == "true"]
+        assert selected == [cases[0]["caseId"]]
+        assert cells.nth(0).get_attribute("aria-pressed") == "true"
+        detail = page.locator('[data-testid="experiment-selected-detail"]')
+        assert detail.get_attribute("data-case") == cases[0]["caseId"]
+        # select the ninth in the GRID, by keyboard: table and detail follow
+        cells.nth(8).focus()
+        page.keyboard.press("Enter")
+        rows = _experiment_rows(page)
+        assert [r["case"] for r in rows if r["selected"] == "true"] == [cases[8]["caseId"]]
+        assert detail.get_attribute("data-case") == cases[8]["caseId"]
+        assert [r["case"] for r in rows if r["baseline"] == "true"] == [run["baselineCaseId"]]
+        ninth = cases[8]
+        npv_card = page.locator('[data-testid="experiment-summary-card"][data-card="planningNpv"]')
+        sign = "+" if ninth["difference"]["planningNpv"] > 0 else MINUS_SIGN
+        assert f"vs baseline {sign}" in npv_card.inner_text()
+        assert f"{ninth['outcome']['planningNpv']:,.0f}" in detail.inner_text()
+        assert f"{abs(ninth['difference']['planningNpv']):,.0f}" in detail.inner_text()
+        # a Planning IRR that is not defined is said so, with its reason — never 0 %
+        irr = ninth["outcome"]["planningIrr"]
+        shown_irr = page.locator('[data-testid="experiment-selected-irr"]').inner_text()
+        if irr["status"] == "NOT_DEFINED":
+            assert shown_irr == f"Not defined · {irr['reason']}"
+            assert "0 %" not in page.locator('[data-testid="experiment-table"]').inner_text()
+        else:
+            assert shown_irr == f"{irr['annualRate'] * 100:,.2f}".rstrip("0").rstrip(".") + " %"
+        # the other value of the grid is the other stored number
+        first_cell = cells.nth(0).inner_text()
+        page.select_option('[data-testid="experiment-metric"]', "mineDurationDays")
+        assert cells.nth(0).inner_text() != first_cell
+        assert f"{cases[0]['outcome']['mineDurationDays']:,.1f}".rstrip("0").rstrip(".") in (
+            cells.nth(0).inner_text()
+        )
+        # a sort and a filter change the LIST: not the grid, the baseline or the selection
+        page.select_option('[data-testid="experiment-sort"]', "NPV_DESC")
+        ordered = sorted(cases, key=lambda c: -c["outcome"]["planningNpv"])
+        rows = _experiment_rows(page)
+        assert [r["case"] for r in rows] == [c["caseId"] for c in ordered]
+        assert cells.evaluate_all("els => els.map(e => e.dataset.case)") == [
+            c["caseId"] for c in cases
+        ]
+        assert [r["case"] for r in rows if r["baseline"] == "true"] == [run["baselineCaseId"]]
+        assert [r["case"] for r in rows if r["selected"] == "true"] == [cases[8]["caseId"]]
+        page.select_option('[data-testid="experiment-filter"]', "WITHOUT_NUMBERS")
+        assert _experiment_rows(page) == []
+        assert (
+            "The run still has 9 case(s)."
+            in page.locator('[data-testid="experiment-table-empty"]').inner_text()
+        )
+        assert cells.count() == 9
+        page.click('[data-testid="experiment-reset-view"]')
+        assert [r["ordinal"] for r in _experiment_rows(page)] == [str(n) for n in range(1, 10)]
+        page.click('[data-testid="experiment-goto-baseline"]')
+        rows = _experiment_rows(page)
+        assert [r["case"] for r in rows if r["selected"] == "true"] == [run["baselineCaseId"]]
+        assert "This is the baseline" in npv_card.inner_text()
+        # the scatter is the same nine cases; a point is chosen with the keyboard
+        page.select_option('[data-testid="experiment-plot-kind"]', "SCATTER")
+        points = page.locator('[data-testid="experiment-scatter-point"]')
+        assert points.evaluate_all("els => els.map(e => e.dataset.case)") == [
+            c["caseId"] for c in cases
+        ]
+        points.nth(2).focus()
+        page.keyboard.press("Enter")
+        assert detail.get_attribute("data-case") == cases[2]["caseId"]
+        assert points.nth(2).get_attribute("aria-pressed") == "true"
+        assert by_id[run["baselineCaseId"]]["baseline"] is True
+
+        # -- a re-read the server REFUSES is said; what is shown is the last answer -- #
+        refusing = {"on": True}
+
+        def refuse_the_reread(route: Any) -> None:
+            if refusing["on"] and route.request.method == "GET":
+                route.fulfill(
+                    status=409,
+                    content_type="application/json",
+                    headers={"access-control-allow-origin": stack["web"]},
+                    body=json.dumps(
+                        {
+                            "detail": {
+                                "code": "EXPERIMENT_RECORD_DAMAGED",
+                                "message": "the record of this experiment cannot be read",
+                            }
+                        }
+                    ),
+                )
+                return
+            route.continue_()
+
+        reread_url = re.compile(rf".*/experiments/{eid}$")
+        page.route(reread_url, refuse_the_reread)
+        page.click('[data-testid="experiments-refresh"]')
+        reread = page.locator('[data-testid="experiment-reread-problem"]')
+        reread.wait_for()
+        assert "EXPERIMENT_RECORD_DAMAGED" in reread.inner_text()
+        assert "the last answer" in reread.inner_text()
+        assert [r["case"] for r in _experiment_rows(page)] == [c["caseId"] for c in cases]
+        refusing["on"] = False
+        page.click('[data-testid="experiments-refresh"]')
+        reread.wait_for(state="detached")
+        page.unroute(reread_url, refuse_the_reread)
+
+        # -- D04: both files, parsed by ordinary parsers, held against the API --- #
+        with page.expect_download() as saved_csv:
+            page.click('[data-testid="experiment-export-csv"]')
+        csv_path = tmp_path / saved_csv.value.suggested_filename
+        saved_csv.value.save_as(csv_path)
+        assert csv_path.suffix == ".csv" and rid in csv_path.name
+        import csv as csv_module
+
+        text = csv_path.read_text(encoding="utf-8")
+        parsed = list(csv_module.DictReader(text.splitlines()))
+        assert [r["ordinal"] for r in parsed] == [str(n) for n in range(1, 10)]
+        assert [r["caseId"] for r in parsed] == [c["caseId"] for c in cases]
+        for row, case in zip(parsed, cases, strict=True):
+            assert float(row["planningNpv"]) == case["outcome"]["planningNpv"]
+            assert float(row["mineDurationDays"]) == case["outcome"]["mineDurationDays"]
+            assert float(row["difference.planningNpv"]) == case["difference"]["planningNpv"]
+            assert row["baseline"] == str(case["baseline"]).lower()
+            assert row["planningIrrStatus"] == case["outcome"]["planningIrr"]["status"]
+            assert row["irrReason"] == (case["outcome"]["planningIrr"]["reason"] or "")
+            assert row["currencyCode"] == "USD" and row["timeUnit"] == "d"
+            assert row["runStatus"] == "SUCCEEDED" and row["experimentId"] == eid
+            assert float(row["factor.developmentRate"]) == case["factors"]["developmentRate"]
+        with page.expect_download() as saved_json:
+            page.click('[data-testid="experiment-export-json"]')
+        json_path = tmp_path / saved_json.value.suggested_filename
+        saved_json.value.save_as(json_path)
+        document = json.loads(json_path.read_text(encoding="utf-8"))
+        assert document["exportFormat"] == "experiment-run-export-v1"
+        assert [c["outcome"] for c in document["cases"]] == [c["outcome"] for c in cases]
+        assert [c["difference"] for c in document["cases"]] == [c["difference"] for c in cases]
+        # the two files say the same raw values
+        assert [float(r["planningNpv"]) for r in parsed] == [
+            c["outcome"]["planningNpv"] for c in document["cases"]
+        ]
+        assert str(data_dir) not in text and str(data_dir) not in json_path.read_text()
+        assert errors == [], errors
+        assert guard.problems() == []
+    finally:
+        context.close()
+
+    # -- D01: a NEW browser with no mine open reads it back, and computes nothing -- #
+    store_before = _tree(data_dir / "experiments")
+    context = chromium.new_context(viewport={"width": 1900, "height": 1100})
+    guard = _ExternalGuard(context, (stack["web"], stack["api"]))
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    api_requests: list[Any] = []
+    page.on("request", lambda r: api_requests.append(r) if "/api/v1/" in r.url else None)
+    try:
+        page.goto(stack["web"])
+        page.wait_for_selector('[data-testid="flow-graph"]', timeout=60_000)
+        _open_experiments(page)
+        item = page.locator(f'[data-testid="experiment-history-item"][data-experiment="{eid}"]')
+        item.wait_for()
+        assert "Schedule rates 3 x 3" in item.inner_text() and sid in item.inner_text()
+        item.click()
+        assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+        page.wait_for_selector('[data-testid="experiment-heat-cell"]')
+        rows = _experiment_rows(page)
+        assert [r["case"] for r in rows] == [c["caseId"] for c in cases]
+        assert [r["case"] for r in rows if r["baseline"] == "true"] == [run["baselineCaseId"]]
+        table = page.locator('[data-testid="experiment-table"]').inner_text()
+        for case in cases:
+            assert f"USD {case['outcome']['planningNpv']:,.0f}" in table
+        assert "USD" in page.locator('[data-testid="experiment-summary"]').inner_text()
+        context_line = page.locator('[data-testid="experiment-context"]').inner_text()
+        assert "9 cases on one kept input set of" in context_line and "#5" in context_line
+        assert page.locator('[data-testid="experiment-notices"] [role="alert"]').count() == 0
+        assert (
+            "Last answer from the server"
+            in page.locator('[data-testid="experiments-status"]').inner_text()
+        )
+        # looking is reading: GET requests only, and not one stored byte moved
+        assert {r.method for r in api_requests} == {"GET"}
+        assert _tree(data_dir / "experiments") == store_before
+        assert errors == [], errors
+        assert guard.problems() == []
+    finally:
+        context.close()
+    assert _tree(experiment_mine["dir"]) == before, "the experiment changed the mine"
+    work = data_dir / "experiments-work"
+    assert not work.exists() or list(work.iterdir()) == []
+
+
+def test_d01_d02_design_candidates_are_compared_stopped_retried_and_never_mixed(
+    chromium: Any, stack: dict[str, Any], experiment_mine: dict[str, Any]
+) -> None:
+    """Directive §8 D01 (second kind) / D02 / C06 in a real browser. Two
+    layout candidates are picked with the baseline said apart from the
+    candidate the mine has selected; the run shows the candidate and the
+    stage the server reports; while it runs no file is offered and the API
+    refuses one. The comparison is a scatter of the same two cases as the
+    table. A second run is stopped: what the cancel request answered and the
+    CANCELLED run are two things, its cases say they were not run, and it is
+    retried as a NEW run that names its parent. An answer that arrives late
+    for one run is never shown in place of the run that is open, going
+    A → B → A shows A, and a run that has ended is not asked for again. The
+    mine, its catalogue and its selected candidate are what they were."""
+    sid, name = experiment_mine["sid"], experiment_mine["name"]
+    data_dir: Path = stack["data_dir"]
+    before = _tree(experiment_mine["dir"])
+    catalogue_before = _api_call(stack, "GET", f"/scenarios/{sid}/design/layout-v2")[1]
+    listing = _api_call(stack, "GET", f"/scenarios/{sid}/experiments/design-candidates")[1]
+    assert listing["supported"] is True, listing["reasons"]
+    eligible = [c for c in listing["candidates"] if c["eligible"]]
+    first, third = eligible[0]["candidateId"], eligible[2]["candidateId"]
+    # another kept experiment of the mine, to go to and come back from
+    status, other = _api_call(
+        stack,
+        "POST",
+        f"/scenarios/{sid}/experiments",
+        {
+            "kind": "WHAT_IF",
+            "expectedScenarioRevision": listing["scenarioRevision"],
+            "name": "The other experiment",
+            "cases": [{"label": "BASE", "factors": {}}, {"factors": {"miningCost": 1.1}}],
+        },
+    )
+    assert status == 201, other
+    other_id = other["experimentId"]
+
+    context = chromium.new_context(viewport={"width": 1900, "height": 1100})
+    guard = _ExternalGuard(context, (stack["web"], stack["api"]))
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    seen = _experiment_requests(page)
+    try:
+        _open_saved(page, stack["web"], name, "SCHEDULE", "DONE")
+        _open_experiments(page)
+        page.click('[data-testid="experiment-new"]')
+        page.click('[data-testid="experiment-wizard-next"]')
+        page.check('[data-testid="experiment-kind-LAYOUT_CANDIDATE"]')
+        page.click('[data-testid="experiment-wizard-next"]')
+        table = page.locator('[data-testid="experiment-candidate-table"]')
+        table.wait_for()
+        options = table.locator('[data-testid="experiment-candidate-option"]')
+        assert options.evaluate_all("els => els.map(e => e.dataset.candidate)") == [
+            c["candidateId"] for c in eligible
+        ]
+        # the candidate the MINE has selected is marked — and is no baseline until one is chosen
+        marked = table.locator(
+            '[data-testid="experiment-candidate-option"]:has-text("Selected in the mine")'
+        )
+        assert marked.evaluate_all("els => els.map(e => e.dataset.candidate)") == [
+            c["candidateId"] for c in eligible if c["selectedInSource"]
+        ]
+        assert page.locator('[data-testid="experiment-wizard-next"]').is_disabled()
+        picks = table.locator('[data-testid="experiment-candidate-pick"]')
+        picks.nth(2).check()
+        picks.nth(0).check()
+        # the first one picked is the baseline until another is chosen: choose it by hand
+        baselines = table.locator('[data-testid="experiment-baseline-pick"]')
+        assert baselines.nth(2).is_checked()
+        baselines.nth(0).check()
+        others = page.locator('[data-testid="experiment-candidates-ineligible"]')
+        assert (
+            f"{len(listing['candidates']) - len(eligible)} other candidate(s)"
+            in others.inner_text()
+        )
+        page.click('[data-testid="experiment-wizard-next"]')
+        review = page.locator('[data-testid="experiment-step-review"]').inner_text()
+        assert listing["layoutRevision"] in review and "20,000 per case" in review
+        with page.expect_response(
+            lambda r: r.url.endswith(f"/scenarios/{sid}/experiments") and r.request.method == "POST"
+        ) as answered:
+            page.click('[data-testid="experiment-freeze"]')
+        assert answered.value.status == 201
+        assert answered.value.request.post_data_json == {
+            "kind": "LAYOUT_CANDIDATE",
+            "expectedScenarioRevision": listing["scenarioRevision"],
+            "expectedLayoutRevision": listing["layoutRevision"],
+            "candidateIds": [third, first],
+            "baselineCandidateId": first,
+        }
+        eid = answered.value.json()["experimentId"]
+        page.wait_for_selector('[data-testid="experiment-no-run"]')
+
+        def register() -> str:
+            with page.expect_response(
+                lambda r: r.url.endswith(f"/experiments/{eid}/runs") and r.request.method == "POST"
+            ) as registered:
+                page.click('[data-testid="experiment-start-run"]')
+            assert registered.value.status == 202, registered.value.text()
+            return str(registered.value.json()["runId"])
+
+        # -- run 1: the candidate and the stage the server says; no file meanwhile -- #
+        run1 = register()
+        page.wait_for_selector('[data-testid="experiment-progress-stage"]', timeout=60_000)
+        assert "candidate" in page.locator('[data-testid="experiment-progress-stage"]').inner_text()
+        assert _wait_run(page, "QUEUED", "RUNNING", *TERMINAL_RUNS) in (
+            "QUEUED",
+            "RUNNING",
+            "SUCCEEDED",
+        )
+        if page.locator(RUN_STATUS).get_attribute("data-status") in ("QUEUED", "RUNNING"):
+            assert page.locator('[data-testid="experiment-export-csv"]').is_disabled()
+            refused, detail = _api_call(
+                stack, "GET", f"/experiments/{eid}/runs/{run1}/export?format=csv"
+            )
+            if refused != 200:  # the run may have ended between the two looks
+                assert refused == 409 and detail["detail"]["code"] == "EXPERIMENT_RUN_NOT_FINISHED"
+        assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+        stored = _api_call(stack, "GET", f"/experiments/{eid}/runs/{run1}")[1]
+        cases = stored["cases"]
+        assert [c["candidateId"] for c in cases] == [third, first]
+        assert stored["baselineCaseId"] == cases[1]["caseId"]
+        points = page.locator('[data-testid="experiment-scatter-point"]')
+        points.first.wait_for()
+        assert page.locator('[data-testid="experiment-heat-cell"]').count() == 0
+        assert points.evaluate_all("els => els.map(e => e.dataset.case)") == [
+            c["caseId"] for c in cases
+        ]
+        rows = _experiment_rows(page)
+        assert [r["case"] for r in rows] == [c["caseId"] for c in cases]
+        assert [r["case"] for r in rows if r["baseline"] == "true"] == [cases[1]["caseId"]]
+        # what is open is the candidate that is NOT the baseline; table, plot and detail agree
+        assert [r["case"] for r in rows if r["selected"] == "true"] == [cases[0]["caseId"]]
+        assert points.nth(0).get_attribute("aria-pressed") == "true"
+        detail = page.locator('[data-testid="experiment-selected-detail"]')
+        assert detail.get_attribute("data-case") == cases[0]["caseId"]
+        shown = detail.inner_text()
+        assert third in shown and f"{abs(cases[0]['difference']['planningNpv']):,.0f}" in shown
+        negative = cases[0]["difference"]["planningNpv"] < 0
+        assert (f"{MINUS_SIGN}USD" if negative else "+USD") in shown
+        for stage in ("RESTORE", "ACTIVATE", "LEVELS", "NETWORK", "TIMELINE", "EVALUATE"):
+            assert stage in page.locator('[data-testid="experiment-selected-stages"]').inner_text()
+        for word in ("best", "winner", "recommend", "optimal"):
+            assert (
+                word not in page.locator('[data-testid="experiment-detail"]').inner_text().lower()
+            )
+
+        # -- run 2 is stopped: "accepted" and CANCELLED are two things ----------- #
+        assert page.locator('[data-testid="experiment-start-run"]').inner_text() == "RUN AGAIN"
+        run2 = register()
+        assert run2 != run1
+        _wait_run(page, "QUEUED", "RUNNING")
+        with page.expect_response(
+            lambda r: r.url.endswith(f"/runs/{run2}/cancel") and r.request.method == "POST"
+        ) as stopped:
+            page.click('[data-testid="experiment-cancel-run"]')
+        assert stopped.value.status == 200
+        accepted = stopped.value.json()
+        assert accepted["cancelRequested"] is True
+        assert accepted["status"] in ("QUEUED", "RUNNING", "CANCELLED")
+        assert _wait_run(page, *TERMINAL_RUNS) == "CANCELLED"
+        notice = page.locator('[data-testid="experiment-notice-run"]').inner_text()
+        assert "This run was cancelled." in notice and "CANCELLED_BY_REQUEST" in notice
+        assert page.locator('[data-testid="experiment-notice-cancel"]').count() == 0
+        assert page.locator('[data-testid="experiment-cancel-run"]').count() == 0
+        cancelled = _api_call(stack, "GET", f"/experiments/{eid}/runs/{run2}")[1]
+        rows = _experiment_rows(page)
+        assert [r["execution"] for r in rows] == [c["execution"] for c in cancelled["cases"]]
+        assert "NOT_RUN" in {r["execution"] for r in rows}
+        assert "Not run" in page.locator('[data-testid="experiment-table"]').inner_text()
+        # the run that had succeeded is what it was
+        page.select_option('[data-testid="experiment-run-select"]', run1)
+        assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+        assert [r["execution"] for r in _experiment_rows(page)] == ["COMPLETED", "COMPLETED"]
+        page.select_option('[data-testid="experiment-run-select"]', run2)
+        assert _wait_run(page, *TERMINAL_RUNS) == "CANCELLED"
+
+        # -- run 3 is the RETRY of run 2; a late answer for it is never shown for run 1 -- #
+        assert page.locator('[data-testid="experiment-start-run"]').inner_text() == "RETRY THIS RUN"
+        run3 = register()
+        retried = _posts(seen, f"/experiments/{eid}/runs")[-1]
+        assert retried.post_data_json == {"retryOf": run2}
+        assert run3 not in (run1, run2)
+        _wait_run(page, "QUEUED", "RUNNING")
+        parent = page.locator('[data-testid="experiment-run-parent"]').inner_text()
+        assert "Run 2" in parent and run2 in parent
+        held = _HeldGets(page, re.compile(rf".*/experiments/{eid}/runs/{run3}$"))
+        held.armed = True
+        held.wait_parked(page)
+        page.select_option('[data-testid="experiment-run-select"]', run1)
+        assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+        held.release(page)  # the answer for run 3 arrives while run 1 is open
+        assert page.locator(RUN_STATUS).get_attribute("data-status") == "SUCCEEDED"
+        assert run1 in page.locator('[data-testid="experiment-run-facts"]').inner_text()
+        assert [r["case"] for r in _experiment_rows(page)] == [c["caseId"] for c in cases]
+        assert [r["execution"] for r in _experiment_rows(page)] == ["COMPLETED", "COMPLETED"]
+        # run 3 ends on the server while run 1 is what is open. Nothing asks for
+        # run 3 — the experiment is asked until it says run 3 has ended, and
+        # then another run is offered; what is open stays run 1
+        assert _wait_api_run(stack, eid, run3)["status"] == "SUCCEEDED"
+        page.wait_for_selector('[data-testid="experiment-start-run"]:enabled', timeout=30_000)
+        assert page.locator('[data-testid="experiment-start-run"]').inner_text() == "RUN AGAIN"
+        assert page.locator(RUN_STATUS).get_attribute("data-status") == "SUCCEEDED"
+        assert run1 in page.locator('[data-testid="experiment-run-facts"]').inner_text()
+
+        # -- A → B → A: what is shown is A -------------------------------------- #
+        page.click(f'[data-testid="experiment-history-item"][data-experiment="{other_id}"]')
+        # a run registered in A holds back nothing in B: B's first run is offered,
+        # and what is registered is a run of B
+        page.wait_for_selector(f'[data-testid="experiment-detail"][data-experiment="{other_id}"]')
+        page.wait_for_selector('[data-testid="experiment-no-run"]')
+        offered = page.locator('[data-testid="experiment-start-run"]')
+        assert offered.inner_text() == "START THE RUN" and offered.is_enabled(), (
+            "a run registered in one experiment held back the first run of another"
+        )
+        with page.expect_response(
+            lambda r: r.url.endswith(f"/experiments/{other_id}/runs") and r.request.method == "POST"
+        ) as other_run:
+            offered.click()
+        assert other_run.value.status == 202, other_run.value.text()
+        page.click(f'[data-testid="experiment-history-item"][data-experiment="{eid}"]')
+        page.wait_for_selector(f'[data-testid="experiment-detail"][data-experiment="{eid}"]')
+        assert page.locator('[data-testid="experiment-detail"]').get_attribute("data-kind") == (
+            "LAYOUT_CANDIDATE"
+        )
+        page.select_option('[data-testid="experiment-run-select"]', run3)
+        assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+        # … and the run registered in B holds back nothing in A
+        page.wait_for_selector('[data-testid="experiment-start-run"]:enabled')
+        assert page.locator('[data-testid="experiment-start-run"]').inner_text() == "RUN AGAIN"
+        other_runs = _api_call(stack, "GET", f"/experiments/{other_id}")[1]["runs"]
+        assert [r["runId"] for r in other_runs] == [other_run.value.json()["runId"]]
+        final = _api_call(stack, "GET", f"/experiments/{eid}/runs/{run3}")[1]
+        assert final["parentRunId"] == run2
+        assert [c["outcome"] for c in final["cases"]] == [c["outcome"] for c in cases], (
+            "a retry on the kept inputs is another answer"
+        )
+        # an ended run is not asked for again
+        asked = held.passed
+        page.wait_for_timeout(4000)
+        assert held.passed == asked
+        assert errors == [], errors
+        assert guard.problems() == []
+    finally:
+        context.close()
+
+    # -- the mine, its catalogue and its selection are what they were ------------ #
+    assert _tree(experiment_mine["dir"]) == before, "a design experiment changed the mine"
+    assert _api_call(stack, "GET", f"/scenarios/{sid}/design/layout-v2")[1] == catalogue_before
+    work = data_dir / "experiments-work"
+    assert not work.exists() or list(work.iterdir()) == []
+    runs = _api_call(stack, "GET", f"/experiments/{eid}")[1]["runs"]
+    assert [r["status"] for r in runs] == ["SUCCEEDED", "CANCELLED", "SUCCEEDED"]
+
+
+def test_d05_d06_experiments_in_the_production_bundle_korean_narrow_keyboard_and_switched_off(
+    chromium: Any,
+    stack: dict[str, Any],
+    production: dict[str, Any],
+    experiment_mine: dict[str, Any],
+    tmp_path: Path,
+) -> None:
+    """Directive §8 D05 / D06 on the production bundle, with every other
+    origin blocked. The workspace is its own chunk: not loaded with the page,
+    asked for when the tab is first opened, and with nothing behind it but
+    what the page loads anyway. It starts in Korean (the bundle's default) with the glossary's
+    words. A hundred cases are listed in the experiment order and one is
+    chosen with the keyboard; the detail drawer of a narrow panel returns the
+    keyboard to the row it was opened from; at 1440 × 900 and 1280 × 720 and
+    with the side panels closed the layout follows the workspace's own width
+    and the page never scrolls sideways; a long identifier is copied whole.
+    A design run goes on while the person looks at another tab and at the 4D
+    view, and is found ended on return. With design experiments switched off
+    in a server, what is kept is read, a new design is refused with the
+    reason, and a factor experiment is defined and run as ever."""
+    sid, name = experiment_mine["sid"], experiment_mine["name"]
+    chunk = production["chunks"]["experiments"]
+    listing = _api_call(stack, "GET", f"/scenarios/{sid}/experiments/design-candidates")[1]
+    eligible = [c["candidateId"] for c in listing["candidates"] if c["eligible"]]
+    # a hundred cases, through the API (the screen is asked to LIST them)
+    status, hundred = _api_call(
+        stack,
+        "POST",
+        f"/scenarios/{sid}/experiments",
+        {
+            "kind": "WHAT_IF",
+            "expectedScenarioRevision": listing["scenarioRevision"],
+            "name": "A hundred cases",
+            "cases": [{"label": "BASE", "factors": {}}]
+            + [{"factors": {"developmentCost": 1 + n / 1000}} for n in range(1, 100)],
+        },
+    )
+    assert status == 201, hundred
+    hundred_id = hundred["experimentId"]
+    status, registered = _api_call(stack, "POST", f"/experiments/{hundred_id}/runs", {})
+    assert status == 202, registered
+    big = _wait_api_run(stack, hundred_id, registered["runId"])
+    assert big["status"] == "SUCCEEDED" and big["counts"]["available"] == 100
+    status, design = _api_call(
+        stack,
+        "POST",
+        f"/scenarios/{sid}/experiments",
+        {
+            "kind": "LAYOUT_CANDIDATE",
+            "expectedScenarioRevision": listing["scenarioRevision"],
+            "expectedLayoutRevision": listing["layoutRevision"],
+            "name": "Followed from another tab",
+            "candidateIds": eligible[:2],
+            "baselineCandidateId": eligible[0],
+        },
+    )
+    assert status == 201, design
+    design_id = design["experimentId"]
+
+    # -- Korean by default, the chunk asked for on demand, nothing external ------ #
+    with _session(chromium, production, locale=None) as (page, errors, guard):
+        page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+        # wide enough for the history to be a column (it is a drawer below 1120 px)
+        page.set_viewport_size({"width": 1900, "height": 1100})
+        loaded: list[str] = []
+        page.on("request", lambda r: loaded.append(r.url) if r.url.endswith(".js") else None)
+        runs_asked: list[str] = []
+        page.on(
+            "request",
+            lambda r: (
+                runs_asked.append(r.url)
+                if r.method == "GET" and re.search(r"/experiments/[0-9a-f]+/runs/[0-9a-f]+$", r.url)
+                else None
+            ),
+        )
+        page.goto(production["web"])
+        page.wait_for_selector('[data-testid="flow-graph"]', timeout=60_000)
+        assert page.locator("html").get_attribute("lang") == "ko"
+        page.click("header button[aria-haspopup]")
+        page.click('[role="menu"] [role="menuitem"]:has-text("열기")')
+        page.locator('[role="menu"] ul [role="menuitem"]', has_text=name).first.click()
+        _wait_glyph(page, "SCHEDULE", "DONE")
+        assert not any(chunk in url for url in loaded), "the experiment chunk came with the page"
+        assert not any(production["chunks"]["charts"] in url for url in loaded), (
+            "the charting library came with the page"
+        )
+        page.click('[data-testid="ribbon-tabs"] [data-step="ANALYSIS"]')
+        tool = page.locator('[data-tool="analysis-EXPERIMENTS"]')
+        assert tool.inner_text().strip() == "실험"
+        tool.click()
+        page.wait_for_selector(f'{EXPERIMENTS}[data-active="true"]', timeout=60_000)
+        assert any(chunk in url for url in loaded)
+        # the tab lives in the Analysis workspace, whose own chunk (and the
+        # charting chunk it has always imported) is what opening Analysis
+        # loads; the experiment chunk itself has nothing behind it but the
+        # page (the ``production`` fixture reads that from the build), and
+        # nothing of the walkthrough is touched
+        assert not any(production["chunks"]["walk"] in url for url in loaded)
+        page.click(f'[data-testid="experiment-history-item"][data-experiment="{hundred_id}"]')
+        assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+        workspace = page.locator(EXPERIMENTS).inner_text()
+        for korean in (
+            "실험",
+            "새 실험",
+            "기준",
+            "배율 실험",
+            "완료",
+            "계획 NPV",
+            "광산 수명",
+            "실험 순서",
+        ):
+            assert korean in workspace, korean
+        assert "달리기" not in workspace, "the Walk key was used for an experiment's run"
+        irr = big["cases"][0]["outcome"]["planningIrr"]
+        if irr["status"] == "NOT_DEFINED":
+            assert f"미정의 · {irr['reason']}" in workspace
+        page.click('[data-testid="locale-switch"] [data-locale="en"]')
+        assert page.locator("html").get_attribute("lang") == "en"
+
+        # -- a hundred rows, in the experiment order; one chosen with the keyboard -- #
+        # (the language switch draws the application again; the open experiment is found again)
+        page.wait_for_selector(f'[data-testid="experiment-detail"][data-experiment="{hundred_id}"]')
+        page.wait_for_selector('[data-testid="experiment-row"][data-ordinal="100"]')
+        rows = _experiment_rows(page)
+        assert [r["ordinal"] for r in rows] == [str(n) for n in range(1, 101)]
+        assert [r["ordinal"] for r in rows if r["baseline"] == "true"] == ["1"]
+        assert page.locator('[data-testid="experiment-heat-cell"]').count() == 0
+        assert page.locator('[data-testid="experiment-scatter-point"]').count() == 100
+        last = page.locator('[data-testid="experiment-row"][data-ordinal="100"] button')
+        last.scroll_into_view_if_needed()
+        last.focus()
+        started = time.monotonic()
+        page.keyboard.press("Enter")
+        page.wait_for_selector(
+            '[data-testid="experiment-row"][data-ordinal="100"][data-selected="true"]'
+        )
+        assert time.monotonic() - started < 2.0, "selecting one of a hundred rows took too long"
+        assert (
+            page.locator('[data-testid="experiment-selected-detail"]').get_attribute("data-case")
+            == big["cases"][99]["caseId"]
+        )
+        page.fill('[data-testid="experiment-search"]', "no such case")
+        assert "0 of 100 listed" in (
+            page.locator('[data-testid="experiment-listed-count"]').text_content() or ""
+        )
+        page.click('[data-testid="experiment-goto-baseline"]')
+        assert "100 of 100 listed" in (
+            page.locator('[data-testid="experiment-listed-count"]').text_content() or ""
+        )
+        assert (
+            page.locator(
+                '[data-testid="experiment-row"][data-ordinal="1"][data-selected="true"]'
+            ).count()
+            == 1
+        )
+        # a long identifier is shown whole and copied whole
+        page.locator('[data-testid="experiment-record"] summary').click()
+        page.locator(
+            '[data-testid="experiment-record"] button[aria-label="Copy Kept inputs ID"]'
+        ).click()
+        assert page.evaluate("navigator.clipboard.readText()") == hundred["snapshot"]["contentId"]
+
+        # -- the layout follows the workspace's own width; the page never scrolls sideways -- #
+        def measured() -> tuple[str, int, bool]:
+            page.wait_for_timeout(350)
+            width = int(page.locator(EXPERIMENTS).evaluate("e => e.getBoundingClientRect().width"))
+            sideways = bool(
+                page.evaluate(
+                    "document.documentElement.scrollWidth > document.documentElement.clientWidth"
+                )
+            )
+            return str(page.locator(EXPERIMENTS).get_attribute("data-layout")), width, sideways
+
+        seen_layouts: dict[str, int] = {}
+        for size in ((1900, 1100), (1650, 1000), (1440, 900), (1280, 720)):
+            page.set_viewport_size({"width": size[0], "height": size[1]})
+            layout, width, sideways = measured()
+            assert not sideways, f"the page scrolls sideways at {size}"
+            content = width - 32  # the workspace's own padding
+            assert layout == (
+                "WIDE" if content >= 1120 else "MEDIUM" if content >= 800 else "NARROW"
+            )
+            seen_layouts[layout] = width
+        assert set(seen_layouts) == {"WIDE", "MEDIUM", "NARROW"}, seen_layouts
+        # narrow: the history is a drawer, the detail is a drawer; Escape returns the keyboard
+        assert page.locator(EXPERIMENTS).get_attribute("data-layout") == "NARROW"
+        page.click('[data-testid="experiments-history-open"]')
+        drawer = page.locator('[data-testid="experiments-history-drawer"]')
+        drawer.wait_for()
+        box = drawer.bounding_box()
+        assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= 1280
+        assert drawer.locator('[data-testid="experiment-history-item"]').count() >= 2
+        page.click('[data-testid="experiments-history-close"]')
+        drawer.wait_for(state="detached")
+        # … and with the keyboard alone: the drawer takes the keyboard when it
+        # opens, Escape closes it at once and the keyboard is back on its opener
+        history_opener = page.locator('[data-testid="experiments-history-open"]')
+        history_opener.focus()
+        page.keyboard.press("Enter")
+        drawer.wait_for()
+        page.wait_for_function(
+            "document.activeElement && document.activeElement.closest("
+            "'[data-testid=\"experiments-history-drawer\"]') !== null"
+        )
+        page.keyboard.press("Escape")
+        drawer.wait_for(state="detached")
+        page.wait_for_function(
+            "document.activeElement && document.activeElement.getAttribute('data-testid')"
+            " === 'experiments-history-open'"
+        )
+        # closed and opened again in ONE turn of the page: whatever closing a
+        # drawer leaves to be done, it is done WITH the close — nothing arrives
+        # afterwards and takes the keyboard out of the drawer that is open now
+        # (a focus returned by a timer did; under load the first full gate run
+        # of this very test failed on it)
+        history_opener.click()
+        drawer.wait_for()
+        page.evaluate(
+            """() => {
+                document.querySelector('[data-testid="experiments-history-close"]').click()
+                document.querySelector('[data-testid="experiments-history-open"]').click()
+            }"""
+        )
+        drawer.wait_for()
+        page.wait_for_timeout(400)  # every timer a close could have set has fired by now
+        assert page.evaluate(
+            "document.activeElement !== null && document.activeElement.closest("
+            "'[data-testid=\"experiments-history-drawer\"]') !== null"
+        ), "the keyboard was taken out of a drawer that had just been opened"
+        page.keyboard.press("Escape")
+        drawer.wait_for(state="detached")
+        page.wait_for_function(
+            "document.activeElement && document.activeElement.getAttribute('data-testid')"
+            " === 'experiments-history-open'"
+        )
+        row = page.locator('[data-testid="experiment-row"][data-ordinal="3"] button')
+        row.scroll_into_view_if_needed()
+        row.focus()
+        page.keyboard.press("Enter")
+        opener = page.locator('[data-testid="experiment-detail-open"]')
+        opener.scroll_into_view_if_needed()
+        opener.focus()
+        page.keyboard.press("Enter")
+        detail_drawer = page.locator('[data-testid="experiment-detail-drawer"]')
+        detail_drawer.wait_for()
+        box = detail_drawer.bounding_box()
+        assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= 1280
+        assert big["cases"][2]["caseId"] in detail_drawer.inner_text()
+        # the keyboard is IN the drawer the moment it opens: Escape closes it
+        # without a walk through the plot and the hundred rows under it
+        page.wait_for_function(
+            "document.activeElement && document.activeElement.closest("
+            "'[data-testid=\"experiment-detail-drawer\"]') !== null"
+        )
+        page.keyboard.press("Escape")
+        detail_drawer.wait_for(state="detached")
+        page.wait_for_function(
+            "document.activeElement && document.activeElement.closest("
+            '\'[data-testid="experiment-row"][data-ordinal="3"]\') !== null'
+        )
+        page.set_viewport_size({"width": 1900, "height": 1100})
+
+        # -- D06: a design run goes on while the person is elsewhere ----------------- #
+        page.click(f'[data-testid="experiment-history-item"][data-experiment="{design_id}"]')
+        page.wait_for_selector('[data-testid="experiment-no-run"]')
+        with page.expect_response(
+            lambda r: (
+                r.url.endswith(f"/experiments/{design_id}/runs") and r.request.method == "POST"
+            )
+        ) as answered:
+            page.click('[data-testid="experiment-start-run"]')
+        followed = str(answered.value.json()["runId"])
+        _wait_run(page, "QUEUED", "RUNNING", *TERMINAL_RUNS)
+        page.locator('[data-testid="analysis-center"] [role="tab"]', has_text="Overview").click()
+        page.wait_for_selector('[data-testid="analysis-kpis"]', timeout=JOB_TIMEOUT_MS)
+        assert page.locator(EXPERIMENTS).is_hidden()
+        asked_away = len(runs_asked)
+        page.wait_for_timeout(2500)
+        assert len(runs_asked) == asked_away, "a run was asked for while its screen was not shown"
+        page.locator('[data-testid="analysis-center"] [role="tab"]', has_text="Layouts").click()
+        page.wait_for_selector(
+            '[data-testid="layout-comparison-table"], [data-testid="layout-comparison-disclaimer"]',
+            timeout=JOB_TIMEOUT_MS,
+        )
+        page.click('[data-testid="ribbon-tabs"] [data-step="VIEW"]')
+        page.click('[data-tool="view-4D"]')
+        assert _pressed_view(page) == "4D"
+        page.click('[data-tool="view-3D"]')
+        _assert_shell_alive_with_mine(page, "after 4D during a design run")
+        _wait_api_run(stack, design_id, followed)
+        _open_experiments(page)
+        page.wait_for_selector(f'[data-testid="experiment-detail"][data-experiment="{design_id}"]')
+        assert _wait_run(page, *TERMINAL_RUNS, timeout=30_000) == "SUCCEEDED"
+        assert page.locator('[data-testid="experiment-scatter-point"]').count() == 2
+        assert errors == [], errors
+        assert guard.problems() == []
+
+    # -- design experiments switched off in a server ------------------------------- #
+    off_dir = tmp_path / "data-off"
+    shutil.copytree(stack["data_dir"], off_dir, copy_function=shutil.copy2)
+    off_port = _free_port()
+    off_api = f"http://127.0.0.1:{off_port}"
+    with contextlib.ExitStack() as servers:
+        start_server(
+            servers,
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "minegen.main:app",
+                "--app-dir",
+                str(BACKEND_SRC),
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(off_port),
+                "--log-level",
+                "warning",
+            ],
+            env={
+                **os.environ,
+                "MINEGEN_DATA_DIR": str(off_dir),
+                "MINEGEN_CORS_ORIGINS": json.dumps([production["web"]]),
+                "MINEGEN_DEMOS_AUTOBAKE": "0",
+                "MINEGEN_EXPERIMENTS_DESIGN_ENABLED": "0",
+            },
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        _wait_http(f"{off_api}/api/v1/health", 60)
+        off = {"api": off_api}
+        with _session(chromium, production) as (page, errors, guard):
+            page.set_viewport_size({"width": 1900, "height": 1100})
+            # the same bundle, answered by the server that has the switch off
+            page.route(
+                f"{production['api']}/**",
+                lambda route: route.continue_(
+                    url=route.request.url.replace(production["api"], off_api)
+                ),
+            )
+            _open_saved(page, production["web"], name, "SCHEDULE", "DONE")
+            _open_experiments(page)
+            page.click(f'[data-testid="experiment-history-item"][data-experiment="{design_id}"]')
+            assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+            # what is kept is read and can be saved; it is not run again, and says why
+            assert page.locator('[data-testid="experiment-scatter-point"]').count() == 2
+            assert not page.locator('[data-testid="experiment-export-csv"]').is_disabled()
+            refusal = page.locator('[data-testid="experiment-notice-newruns"]').inner_text()
+            assert "Design experiments are switched off in this server." in refusal
+            assert "EXPERIMENT_DESIGN_DISABLED" in refusal
+            assert page.locator('[data-testid="experiment-start-run"]').is_disabled()
+            # a new design is not offered; a factor experiment is defined and run as ever
+            page.click('[data-testid="experiment-new"]')
+            page.click('[data-testid="experiment-wizard-next"]')
+            blocked = page.locator('[data-testid="experiment-kind-blocked"]')
+            blocked.wait_for()
+            assert "Design experiments are switched off in this server." in blocked.inner_text()
+            assert page.locator('[data-testid="experiment-kind-LAYOUT_CANDIDATE"]').is_disabled()
+            page.check('[data-testid="experiment-kind-WHAT_IF"]')
+            page.click('[data-testid="experiment-wizard-next"]')
+            page.click('[data-testid="experiment-preset-BASE_D120"]')
+            page.click('[data-testid="experiment-wizard-next"]')
+            page.click('[data-testid="experiment-freeze"]')
+            page.wait_for_selector('[data-testid="experiment-no-run"]')
+            page.click('[data-testid="experiment-start-run"]')
+            assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+            assert [r["ordinal"] for r in _experiment_rows(page)] == ["1", "2"]
+            assert errors == [], errors
+        # the request itself is refused too — the screen is not what keeps it out
+        refused, detail = _api_call(
+            off,
+            "POST",
+            f"/scenarios/{sid}/experiments",
+            {
+                "kind": "LAYOUT_CANDIDATE",
+                "expectedScenarioRevision": listing["scenarioRevision"],
+                "expectedLayoutRevision": listing["layoutRevision"],
+                "candidateIds": eligible[:2],
+                "baselineCandidateId": eligible[0],
+            },
+        )
+        assert refused == 403 and detail["detail"]["code"] == "EXPERIMENT_DESIGN_DISABLED"
+        refused, detail = _api_call(off, "POST", f"/experiments/{design_id}/runs", {})
+        assert refused == 403 and detail["detail"]["code"] == "EXPERIMENT_DESIGN_DISABLED"
+
+
+def _assert_shell_alive_with_mine(page: Any, where: str) -> None:
+    """The application shell around an open (editable) mine is still mounted."""
+    for testid in ("ribbon-band", "controls-column", "results-column", "flow-graph"):
+        assert page.locator(f'[data-testid="{testid}"]').count() == 1, f"{testid} gone {where}"

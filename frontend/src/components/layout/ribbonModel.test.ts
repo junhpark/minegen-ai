@@ -118,11 +118,23 @@ describe('ribbon band — the step tabs', () => {
     const three = command('ANALYSIS', c, 'analysis-3d')
     expect(three.active).toBe(true)
     expect(three.command).toEqual({ type: 'ANALYSIS_3D', show: false })
-    // without a mine the workspace tabs are disabled with a reason
-    const none = tools('ANALYSIS', ctx({ hasScenario: false, hasScene: false }), 'analysis-tabs')
+    // without a mine the tabs that show the open mine are disabled with a
+    // reason; the kept experiments are read with no mine open (Phase 24D)
+    const none = tools(
+      'ANALYSIS',
+      ctx({ hasScenario: false, hasScene: false }),
+      'analysis-tabs',
+    ) as readonly CommandTool[]
+    const open = none.filter((t) => !t.disabled)
+    expect(open.map((t) => t.id)).toEqual(['analysis-EXPERIMENTS'])
+    expect(open[0]?.reason).toBeUndefined()
     expect(
-      none.every((t) => t.kind === 'COMMAND' && t.disabled && t.reason === 'Open a mine first'),
+      none
+        .filter((t) => t.id !== 'analysis-EXPERIMENTS')
+        .every((t) => t.disabled && t.reason === 'Open a mine first'),
     ).toBe(true)
+    // with a mine every tab is offered
+    expect(tabs.every((t) => !t.disabled)).toBe(true)
   })
 
   it('Export offers the results import (Analysis › Simulation Results)', () => {

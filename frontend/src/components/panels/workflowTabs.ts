@@ -42,6 +42,7 @@ export type AnalysisTab =
   | 'RULES'
   | 'LAYOUT_COMPARISON'
   | 'SIMULATION'
+  | 'EXPERIMENTS'
 
 /** hardening PR-2 H3 §8: the full-screen Analysis workspace tabs — Sensitivity
  * (read-only what-if grid) and Schedule (timeline + time series) join; the
@@ -56,7 +57,17 @@ export const ANALYSIS_TABS: readonly PanelTab<AnalysisTab>[] = [
   // Phase 23C: external simulation results imported over MineExchange
   // bundles and overlaid on the mine — a separate container, no new AppMode
   { id: 'SIMULATION', label: 'Simulation Results' },
+  // Phase 24D (rule 238): kept experiments — several cases on one kept copy
+  // of a mine, defined, run and compared. A separate, lazily loaded container
+  // (`experiments/`), usable with no mine open; no new AppMode
+  { id: 'EXPERIMENTS', label: 'Experiments' },
 ]
+
+/** the Analysis tabs that show the OPEN mine — every one but the kept
+ * experiments, which are read whether or not a mine is open */
+export function analysisTabNeedsMine(tab: AnalysisTab): boolean {
+  return tab !== 'EXPERIMENTS'
+}
 
 export const DESIGN_PANEL_ID = 'design-workflow-panel'
 export const ANALYSIS_PANEL_ID = 'analysis-workflow-panel'

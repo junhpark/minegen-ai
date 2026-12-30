@@ -2916,3 +2916,94 @@ path list, size, `mtime_ns`, content hash.
   in-memory reschedule before it is bounded by the mine (its task count), not
   by a factor, and is not counted. The live what-if has no budget: a
   schedule-rate factor far below 1 is as long there as it always was.
+
+## Design experiments — two candidates designed again, and the experiment workspace (Phase 24 PR 2, rule 238)
+
+PR 1 made several what-if cases on one kept input set an object that is
+stored. PR 2 adds a second kind of case — a layout CANDIDATE, designed again
+from the same geology — and the screen on which both kinds are defined, run,
+compared and saved. Nothing of PR 1 moved: a what-if experiment is requested,
+answered, stored and read as before, and a store written by the PR #69 code is
+opened and run again unchanged (`backend/tests/fixtures/phase24/pr69`).
+
+```mermaid
+flowchart TD
+    C["GET …/experiments/design-candidates"] --> O["DesignInputs.candidates — one observation of five files, the catalogue's candidates and why one is not eligible"]
+    R["POST /scenarios/{id}/experiments  kind = LAYOUT_CANDIDATE"] --> K["check_design_request — two candidates, a baseline among them; no mine read"]
+    K --> D["DesignInputs.capture — the five files at the two expected revisions, held against their rules, observed again"]
+    D --> W["kept by content; capture record; experiment record LAST"]
+    S["POST /experiments/{id}/runs"] --> G["space asked for; run registered → 202"]
+    G --> Q["the ONE worker"]
+    Q --> P["per candidate: a private root → the five kept files, with their recorded times"]
+    P --> X["the existing services on that root: activate → levels → network → capability → production → timeline"]
+    X --> E["capture (rule 236) → the default evaluation → case result; the root is removed"]
+    E --> F["final.json LAST"]
+    V["GET …/runs/{runId}/export?format=csv|json"] --> L["the stored records, and nothing else"]
+```
+
+| owner | decides | may not |
+| --- | --- | --- |
+| `experiments/design.py` | what a design request means, the case identity, the definition and its stages — pure | read a mine, a catalogue file or a clock |
+| `experiments/export.py` | the columns and the document of an export, from a run view | open a store, a mine or a path |
+| `services/experiment_design.py` | the ONE observation of the original mine (`DesignInputs`), the private root and its life (`DesignWorkspace`), one candidate designed in it (`DesignWorkshop`) | write below a scenario root of the application, link into it, change a global setting, call this server |
+| `services/experiment_service.py` | when a design is defined, run, refused (the switch, the space), and what is exported | design anything itself |
+| `frontend/src/experiments/**` | what the stored answers look like on a screen | calculate a number, write a mine, write a cache another view reads, persist anything |
+
+**Why a private root, and not the mine with its selection switched and
+switched back.** The design services are written against a scenario root:
+they read what is there and publish beside it. Run on the original, a
+candidate's levels and network would replace the mine's own for the length of
+a run — and a reader in between, a crash, or a second run would find a mine
+that is neither. So the five files a design starts from are restored into a
+directory of the candidate's own, `<data>/experiments-work/<runId>/<nnnn>-<token>/scenarios/<sid>/`,
+with the SAME names and the RECORDED modification times (a file revision is
+`sha256(name:size:mtime_ns)`, and `derived/world.json` binds the scenario and
+the arrays by revision — restored with other times the world would read as
+stale). A `ScenarioStore` and the ordinary services are built on that root and
+called in the ordinary order. No formula exists twice: what designs a
+candidate is what designs the mine.
+
+**What is proved about the original.** Every write of a design run is recorded
+at its real path (`tests/experiment_support.WrittenPaths`, also for
+directory-relative deletes) and must lie below the experiment root or the work
+root; a control test that makes the workshop write into the mine is caught by
+the same watch. Before and after a run — and while the mine is read and its
+candidates are designed at the same time — every file of the mine has the same
+size, `mtime_ns` and SHA-256, and the catalogue's ranking, winner and selected
+candidate are the same.
+
+**What a result is, and what it is not.** The outcome is the `WhatIfOutcome`
+of the default evaluation on the candidate's regenerated mine; the difference
+is this run's stored case − baseline. Two designs of one candidate give the
+same numbers (alone, first, second, as the baseline or not). They do NOT give
+the same `evaluationContentId`: a regenerated artifact carries the revisions
+of the files it was made from, and those are times. The identity of a case is
+therefore made of what was ASKED (kind, design inputs, catalogue, candidate),
+not of what was produced.
+
+**The workspace.** One entry — Analysis › Experiments — in the existing
+ribbon and tab row. `AnalysisWorkspace` mounts `ExperimentsMount` beside its
+other containers with an `active` flag; the mount asks for the chunk the first
+time the tab is opened and keeps it mounted afterwards. The tab is the only
+one that needs no mine, and it completes no stage (the Analysis stage is
+completed by an ANALYSIS tab being shown). The container
+(`ExperimentsWorkspace.tsx`) makes every request; the rest are pure functions
+of what it was answered:
+
+| module | what it is |
+| --- | --- |
+| `model.ts` | rows of a run, listing (sort · filter · search — display only), the grid and the scatter, the layout for a width, how long to wait before asking again |
+| `draft.ts` | the draft of a new experiment and the request it makes; one key per request as written |
+| `session.ts` | which experiment and run are open, in memory — so that leaving the Analysis step is not a new start |
+| `readouts.ts`, `parts.tsx`, `plots.tsx` | how a stored number is read, the buttons and badges, the two hand-drawn plots |
+| `History.tsx`, `NewExperiment.tsx`, `ExperimentDetail.tsx`, `CompareView.tsx` | the four screens, as pure bodies |
+
+The chunk imports nothing but what the page loads anyway (the production
+build is read for that in the browser test). It is reached through the
+Analysis workspace, whose own chunk and charting chunk load as they always
+did when Analysis is opened.
+
+Limits of this PR, on purpose: exactly two candidates and one baseline; no
+shaft; one candidate at a time; no ranking, recommendation or optimisation of
+candidates (24E is a separate decision); the experiment list answers the
+latest run of an experiment, not how many it has.

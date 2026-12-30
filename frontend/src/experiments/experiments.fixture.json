@@ -1,0 +1,2957 @@
+{
+  "candidates": {
+    "budget": {
+      "perCase": 20000,
+      "perRun": 500000,
+      "unit": "CASHFLOW_BUCKETS"
+    },
+    "candidateCount": 2,
+    "candidates": [
+      {
+        "candidateId": "SWITCHBACK-k1-p+20-CW-g0.120",
+        "eligible": true,
+        "family": "SWITCHBACK",
+        "rank": 1,
+        "reasons": [],
+        "selectedInSource": true,
+        "status": "FEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p+0-CW-g0.120",
+        "eligible": true,
+        "family": "SWITCHBACK",
+        "rank": 2,
+        "reasons": [],
+        "selectedInSource": false,
+        "status": "FEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p+0-CCW-g0.120",
+        "eligible": true,
+        "family": "SWITCHBACK",
+        "rank": 3,
+        "reasons": [],
+        "selectedInSource": false,
+        "status": "FEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p-20-CW-g0.120",
+        "eligible": true,
+        "family": "SWITCHBACK",
+        "rank": 4,
+        "reasons": [],
+        "selectedInSource": false,
+        "status": "FEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p-20-CW-g0.120",
+        "eligible": true,
+        "family": "SWITCHBACK",
+        "rank": 5,
+        "reasons": [],
+        "selectedInSource": false,
+        "status": "FEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p-20-CCW-g0.120",
+        "eligible": true,
+        "family": "SWITCHBACK",
+        "rank": 6,
+        "reasons": [],
+        "selectedInSource": false,
+        "status": "FEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p-20-CW-g0.100",
+        "eligible": true,
+        "family": "SWITCHBACK",
+        "rank": 7,
+        "reasons": [],
+        "selectedInSource": false,
+        "status": "FEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p+0-CW-g0.100",
+        "eligible": true,
+        "family": "SWITCHBACK",
+        "rank": 8,
+        "reasons": [],
+        "selectedInSource": false,
+        "status": "FEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p+0-CCW-g0.100",
+        "eligible": true,
+        "family": "SWITCHBACK",
+        "rank": 9,
+        "reasons": [],
+        "selectedInSource": false,
+        "status": "FEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p-20-CW-g0.100",
+        "eligible": true,
+        "family": "SWITCHBACK",
+        "rank": 10,
+        "reasons": [],
+        "selectedInSource": false,
+        "status": "FEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p-20-CCW-g0.100",
+        "eligible": true,
+        "family": "SWITCHBACK",
+        "rank": 11,
+        "reasons": [],
+        "selectedInSource": false,
+        "status": "FEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "LONGITUDINAL-STRIKE_NEGATIVE-FOOTWALL-g0.100",
+        "eligible": false,
+        "family": "LONGITUDINAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEVEL_SERVICE_INFEASIBLE)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "LONGITUDINAL-STRIKE_NEGATIVE-FOOTWALL-g0.120",
+        "eligible": false,
+        "family": "LONGITUDINAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEVEL_SERVICE_INFEASIBLE)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "LONGITUDINAL-STRIKE_NEGATIVE-HANGING_WALL-g0.100",
+        "eligible": false,
+        "family": "LONGITUDINAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEVEL_SERVICE_INFEASIBLE)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "LONGITUDINAL-STRIKE_NEGATIVE-HANGING_WALL-g0.120",
+        "eligible": false,
+        "family": "LONGITUDINAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEVEL_SERVICE_INFEASIBLE)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "LONGITUDINAL-STRIKE_POSITIVE-FOOTWALL-g0.100",
+        "eligible": false,
+        "family": "LONGITUDINAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (WORLD_BOUNDS, LEVEL_SERVICE_INFEASIBLE)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "LONGITUDINAL-STRIKE_POSITIVE-FOOTWALL-g0.120",
+        "eligible": false,
+        "family": "LONGITUDINAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (WORLD_BOUNDS, LEVEL_SERVICE_INFEASIBLE)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "LONGITUDINAL-STRIKE_POSITIVE-HANGING_WALL-g0.100",
+        "eligible": false,
+        "family": "LONGITUDINAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEVEL_SERVICE_INFEASIBLE)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "LONGITUDINAL-STRIKE_POSITIVE-HANGING_WALL-g0.120",
+        "eligible": false,
+        "family": "LONGITUDINAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEVEL_SERVICE_INFEASIBLE)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n1-CCW-e+0-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (APPROACH_INFEASIBLE)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n1-CCW-e+0-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n1-CCW-e+45-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n1-CCW-e+45-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (GRADE_LIMIT)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n1-CCW-e-45-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n1-CCW-e-45-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (GRADE_LIMIT, TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n1-CW-e+0-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (APPROACH_INFEASIBLE)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n1-CW-e+0-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (GRADE_LIMIT, TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n1-CW-e+45-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (GRADE_LIMIT, TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n1-CW-e+45-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (GRADE_LIMIT)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n1-CW-e-45-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n1-CW-e-45-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n1.5-CCW-e+0-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n1.5-CCW-e+0-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n1.5-CCW-e+45-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n1.5-CCW-e+45-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n1.5-CCW-e-45-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n1.5-CCW-e-45-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEVEL_ACCESS_INFEASIBLE)",
+          "the catalogue does not rank it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n1.5-CW-e+0-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n1.5-CW-e+0-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n1.5-CW-e+45-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n1.5-CW-e+45-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n1.5-CW-e-45-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n1.5-CW-e-45-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n2-CCW-e+0-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n2-CCW-e+0-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n2-CCW-e+45-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n2-CCW-e+45-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n2-CCW-e-45-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n2-CCW-e-45-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n2-CW-e+0-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n2-CW-e+0-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n2-CW-e+45-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n2-CW-e+45-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SPIRAL-n2-CW-e-45-g0.100",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SPIRAL-n2-CW-e-45-g0.120",
+        "eligible": false,
+        "family": "SPIRAL",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (TURN_RADIUS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p+0-CCW-s50-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p+0-CCW-s50-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p+0-CW-s50-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p+0-CW-s50-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (APPROACH_INFEASIBLE)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p+20-CCW-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p+20-CCW-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p+20-CCW-s50-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (WORLD_BOUNDS)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p+20-CCW-s50-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p+20-CW-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p+20-CW-s50-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (APPROACH_INFEASIBLE)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p+20-CW-s50-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (APPROACH_INFEASIBLE)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p-20-CCW-s50-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p-20-CCW-s50-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p-20-CW-s50-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k1-p-20-CW-s50-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p+0-CCW-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p+0-CCW-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p+0-CCW-s50-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEG_TOO_SHORT)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p+0-CCW-s50-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEG_TOO_SHORT)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p+0-CW-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p+0-CW-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p+0-CW-s50-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEG_TOO_SHORT)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p+0-CW-s50-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEG_TOO_SHORT)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p+20-CCW-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p+20-CCW-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p+20-CCW-s50-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEG_TOO_SHORT)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p+20-CCW-s50-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEG_TOO_SHORT)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p+20-CW-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p+20-CW-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p+20-CW-s50-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEG_TOO_SHORT)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p+20-CW-s50-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEG_TOO_SHORT)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p-20-CCW-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p-20-CCW-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as NOT_VALIDATED",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "NOT_VALIDATED",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p-20-CCW-s50-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEG_TOO_SHORT)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p-20-CCW-s50-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEG_TOO_SHORT)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p-20-CW-s50-g0.100",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEG_TOO_SHORT)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.1
+      },
+      {
+        "candidateId": "SWITCHBACK-k2-p-20-CW-s50-g0.120",
+        "eligible": false,
+        "family": "SWITCHBACK",
+        "rank": null,
+        "reasons": [
+          "the catalogue records it as INFEASIBLE (LEG_TOO_SHORT)",
+          "the catalogue does not rank it",
+          "the catalogue carries no satisfied clearance certification for it"
+        ],
+        "selectedInSource": false,
+        "status": "INFEASIBLE",
+        "targetGradient": 0.12
+      }
+    ],
+    "currencyCode": "USD",
+    "inputBytes": 1648332,
+    "layoutRevision": "c128e1710a3390cd",
+    "reasons": [],
+    "scenarioId": "fa5bacc7790c",
+    "scenarioRevision": "574bb16c4c59c6fb",
+    "selectedCandidateId": "SWITCHBACK-k1-p+20-CW-g0.120",
+    "supported": true,
+    "winnerId": "SWITCHBACK-k1-p+20-CW-g0.120",
+    "workBytesPerCandidate": 35202764
+  },
+  "design": {
+    "experiment": {
+      "contracts": {
+        "engineSha": null,
+        "evaluationContract": "evaluation-v1",
+        "storeFormat": "experiment-store-v1"
+      },
+      "createdAt": "2026-12-30T01:20:33.447Z",
+      "definition": {
+        "baselineCaseId": "case_762dfd02682e55cf",
+        "cases": [
+          {
+            "baseline": true,
+            "candidateId": "SWITCHBACK-k1-p+20-CW-g0.120",
+            "caseId": "case_762dfd02682e55cf",
+            "family": "SWITCHBACK",
+            "label": null,
+            "ordinal": 1,
+            "rank": 1,
+            "targetGradient": 0.12
+          },
+          {
+            "baseline": false,
+            "candidateId": "SWITCHBACK-k1-p+0-CCW-g0.120",
+            "caseId": "case_9aefaef6c68cd428",
+            "family": "SWITCHBACK",
+            "label": null,
+            "ordinal": 2,
+            "rank": 3,
+            "targetGradient": 0.12
+          }
+        ],
+        "catalogue": {
+          "candidateCount": 92,
+          "feasibleCount": 11,
+          "layoutRevision": "c128e1710a3390cd",
+          "sha256": "761dc9ed57eafafdef19c94e305ab3c7d59e17b13a28820c47373b544e84c693",
+          "size": 1141535,
+          "winnerId": "SWITCHBACK-k1-p+20-CW-g0.120"
+        },
+        "definitionVersion": "design-definition-v1",
+        "designInputsId": "912ac736750d5f73f3cc400fa5522a2158f9c2cc506f6829f4f09ee02e96626d",
+        "kind": "LAYOUT_CANDIDATE",
+        "name": "Rank 1 against rank 3",
+        "procedure": "design-regeneration-v1"
+      },
+      "experimentId": "33fa9ebf45590d33",
+      "inputs": {
+        "checked": "PRESENCE_AND_SIZE",
+        "problems": [],
+        "state": "OK"
+      },
+      "integrity": {
+        "problems": [],
+        "state": "OK"
+      },
+      "limits": {
+        "caseCount": 2,
+        "estimatedRunBytes": 26624,
+        "inputBytes": 1648332,
+        "maxCases": 2
+      },
+      "newRuns": {
+        "allowed": true,
+        "budget": {
+          "perCase": 20000,
+          "perRun": 500000,
+          "unit": "CASHFLOW_BUCKETS"
+        },
+        "code": null,
+        "reasons": []
+      },
+      "runs": [
+        {
+          "counts": {
+            "available": 2,
+            "evaluationFailed": 0,
+            "executionErrors": 0,
+            "notAvailable": 0,
+            "notRun": 0,
+            "total": 2
+          },
+          "createdAt": "2026-12-30T01:20:33.462Z",
+          "finishedAt": "2026-12-30T01:20:40.920Z",
+          "parentRunId": null,
+          "reasonCode": null,
+          "runId": "9f697eda92e81426",
+          "startedAt": "2026-12-30T01:20:33.464Z",
+          "status": "SUCCEEDED"
+        }
+      ],
+      "scenarioId": "fa5bacc7790c",
+      "snapshot": {
+        "capturedAt": "2026-12-30T01:20:33.447Z",
+        "catalogue": {
+          "candidateCount": 92,
+          "feasibleCount": 11,
+          "layoutRevision": "c128e1710a3390cd",
+          "sha256": "761dc9ed57eafafdef19c94e305ab3c7d59e17b13a28820c47373b544e84c693",
+          "size": 1141535,
+          "winnerId": "SWITCHBACK-k1-p+20-CW-g0.120"
+        },
+        "contentId": "912ac736750d5f73f3cc400fa5522a2158f9c2cc506f6829f4f09ee02e96626d",
+        "currencyCode": "USD",
+        "files": [
+          {
+            "kind": "SCENARIO",
+            "mtimeNs": 1798589201829429388,
+            "name": "scenario.json",
+            "present": true,
+            "revision": "574bb16c4c59c6fb",
+            "sha256": "40671cf6429d280f4789b67557bb49f14856bb724c3d63875d5c9c1f47757957",
+            "size": 6146
+          },
+          {
+            "kind": "ARRAYS",
+            "mtimeNs": 1798589201867372534,
+            "name": "arrays.npz",
+            "present": true,
+            "revision": "f335dea96744ab65",
+            "sha256": "698076f94d046dc60994b1087fbc23647a8230bfaf3e3c25928aa6316354d856",
+            "size": 497730
+          },
+          {
+            "kind": "WORLD_RECORD",
+            "mtimeNs": 1798589201873625489,
+            "name": "derived/world.json",
+            "present": true,
+            "revision": "6de6758cc1b2e6c4",
+            "sha256": "11dfaef9f48b7cb48e413dda9f61ca774cf87714ecca7450da569d0e647feab4",
+            "size": 2430
+          },
+          {
+            "kind": "CATALOGUE",
+            "mtimeNs": 1798589204993870407,
+            "name": "derived/layout_v2.json",
+            "present": true,
+            "revision": "c128e1710a3390cd",
+            "sha256": "761dc9ed57eafafdef19c94e305ab3c7d59e17b13a28820c47373b544e84c693",
+            "size": 1141535
+          },
+          {
+            "kind": "ECONOMICS",
+            "mtimeNs": 1798589205156419900,
+            "name": "economics.json",
+            "present": true,
+            "revision": "231536475ada28e6",
+            "sha256": "0c2ef053a62b6fb8c477d5b940fdc8f6d7c0fd8bc6ddfdcc5d126affcae3406b",
+            "size": 491
+          }
+        ],
+        "formatVersion": "experiment-store-v1",
+        "inputsFormat": "design-inputs-v1",
+        "kind": "LAYOUT_CANDIDATE",
+        "scenario": {
+          "fillCycleMode": null,
+          "miningMethod": "LONGHOLE_OPEN_STOPING",
+          "name": "small",
+          "schemaVersion": 2,
+          "seed": 42
+        },
+        "scenarioId": "fa5bacc7790c",
+        "snapshotId": "fb3b429229589a77",
+        "totalBytes": 1648332
+      },
+      "source": {
+        "differences": [],
+        "observedAt": "2026-12-30T01:20:40.938Z",
+        "reason": null,
+        "relation": "SAME"
+      },
+      "units": {
+        "currency": "USD",
+        "factor": "MULTIPLIER",
+        "irr": "FRACTION_PER_YEAR",
+        "time": "d"
+      }
+    },
+    "run": {
+      "baselineCaseId": "case_762dfd02682e55cf",
+      "budget": {
+        "perCase": 20000,
+        "perRun": 500000,
+        "unit": "CASHFLOW_BUCKETS"
+      },
+      "cancelRequested": false,
+      "cancelRequestedAt": null,
+      "cases": [
+        {
+          "baseline": true,
+          "candidateId": "SWITCHBACK-k1-p+20-CW-g0.120",
+          "caseId": "case_762dfd02682e55cf",
+          "difference": {
+            "baselineCaseId": "case_762dfd02682e55cf",
+            "basis": "CASE_MINUS_BASELINE",
+            "endDay": 0.0,
+            "firstProductionDay": 0.0,
+            "mineDurationDays": 0.0,
+            "planningIrrAnnualRate": null,
+            "planningNpv": 0.0,
+            "reason": null,
+            "undiscountedNetCashflow": 0.0
+          },
+          "error": null,
+          "execution": "COMPLETED",
+          "family": "SWITCHBACK",
+          "finishedAt": "2026-12-30T01:20:37.205Z",
+          "label": null,
+          "ordinal": 1,
+          "outcome": {
+            "endDay": 489.305330186093,
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 1.0,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 1.0,
+              "processingCost": 1.0
+            },
+            "firstProductionDay": 296.17839147118497,
+            "firstProductionDeltaDays": null,
+            "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+            "mineDurationDays": 489.305330186093,
+            "mineDurationDeltaDays": null,
+            "npvDelta": null,
+            "planningIrr": {
+              "annualRate": null,
+              "bracket": [-0.99, 10.0],
+              "convention": "MID_BUCKET_MIDPOINT",
+              "name": "Planning IRR",
+              "reason": "MULTIPLE_SIGN_CHANGES",
+              "status": "NOT_DEFINED"
+            },
+            "planningNpv": 697172.9880322252,
+            "reason": null,
+            "scheduleRebuilt": false,
+            "status": "AVAILABLE",
+            "undiscountedNetCashflow": 776984.9949690679
+          },
+          "problem": null,
+          "provenance": {
+            "artifacts": [
+              {
+                "name": "derived/capability_graph.json",
+                "sha256": "7ab2e253c2f7b38b0a261983268751ecdb1035b6729b32eacbf7f1b43eafcdf2",
+                "size": 48674
+              },
+              {
+                "name": "derived/layout_v2_selected.json",
+                "sha256": "f342759bfb9b4abe5931b37f6aedb9a4d992637946fa9ea1943938efc20f8611",
+                "size": 54969
+              },
+              {
+                "name": "derived/level_accesses.json",
+                "sha256": "e8ee25b86ce0c066b2342011ca3e6a2d90ed9475f9a7dcf705aa03a2fb2d924c",
+                "size": 23890
+              },
+              {
+                "name": "derived/levels.json",
+                "sha256": "a3b983ed02223c263a37b751b5c6bff8b3c36ea1e6321a3b97c5665231bb89c4",
+                "size": 55322
+              },
+              {
+                "name": "derived/network.json",
+                "sha256": "5af58d92d2b7cec14a20fbe768bf47a35874f5cd597e93d0695faa3b1f5c84d9",
+                "size": 47859
+              },
+              {
+                "name": "derived/ramp_source.json",
+                "sha256": "56bf1a7100e02f6fc372aef63bee2e22c9cdf72d432dcc0030397e976bdd081f",
+                "size": 29
+              },
+              {
+                "name": "derived/stopes.json",
+                "sha256": "aade9db73eab6a2a549e86fda05ba1f51d7bc1ff5367d8f5e412cf32d91ed645",
+                "size": 22257
+              },
+              {
+                "name": "derived/timeline.json",
+                "sha256": "bb85cef50fc39c878e24b8d41694f535284b34a34491fd0d93d0d85abe01a03a",
+                "size": 102631
+              }
+            ],
+            "catalogueSha256": "761dc9ed57eafafdef19c94e305ab3c7d59e17b13a28820c47373b544e84c693",
+            "designInputsId": "912ac736750d5f73f3cc400fa5522a2158f9c2cc506f6829f4f09ee02e96626d",
+            "evaluationContentId": "2ef94f16958f49ac1f60bfa0eb9b5df92d856c427a7b805c3bcffe432552784e",
+            "procedure": "design-regeneration-v1",
+            "timelineBuiltInDesign": true,
+            "workBytes": 2003963,
+            "workRootRemoved": true
+          },
+          "rank": 1,
+          "stages": [
+            {
+              "seconds": 0.005526,
+              "stage": "RESTORE",
+              "status": "COMPLETED"
+            },
+            {
+              "seconds": 3.562716,
+              "stage": "ACTIVATE",
+              "status": "COMPLETED"
+            },
+            {
+              "seconds": 0.051642,
+              "stage": "LEVELS",
+              "status": "COMPLETED"
+            },
+            {
+              "seconds": 0.014087,
+              "stage": "NETWORK",
+              "status": "COMPLETED"
+            },
+            {
+              "seconds": 0.006063,
+              "stage": "CAPABILITY",
+              "status": "COMPLETED"
+            },
+            {
+              "seconds": 0.012347,
+              "stage": "PRODUCTION",
+              "status": "COMPLETED"
+            },
+            {
+              "seconds": 0.016318,
+              "stage": "TIMELINE",
+              "status": "COMPLETED"
+            },
+            {
+              "seconds": 0.008689,
+              "stage": "CAPTURE",
+              "status": "COMPLETED"
+            },
+            {
+              "seconds": 0.00035,
+              "stage": "EVALUATE",
+              "status": "COMPLETED"
+            }
+          ],
+          "startedAt": "2026-12-30T01:20:33.512Z",
+          "targetGradient": 0.12,
+          "workUnits": 17
+        },
+        {
+          "baseline": false,
+          "candidateId": "SWITCHBACK-k1-p+0-CCW-g0.120",
+          "caseId": "case_9aefaef6c68cd428",
+          "difference": {
+            "baselineCaseId": "case_762dfd02682e55cf",
+            "basis": "CASE_MINUS_BASELINE",
+            "endDay": -8.422066120665477,
+            "firstProductionDay": -11.683783603544896,
+            "mineDurationDays": -8.422066120665477,
+            "planningIrrAnnualRate": null,
+            "planningNpv": -26.222597804153338,
+            "reason": null,
+            "undiscountedNetCashflow": -316.68051520874724
+          },
+          "error": null,
+          "execution": "COMPLETED",
+          "family": "SWITCHBACK",
+          "finishedAt": "2026-12-30T01:20:40.918Z",
+          "label": null,
+          "ordinal": 2,
+          "outcome": {
+            "endDay": 480.8832640654275,
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 1.0,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 1.0,
+              "processingCost": 1.0
+            },
+            "firstProductionDay": 284.49460786764007,
+            "firstProductionDeltaDays": null,
+            "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+            "mineDurationDays": 480.8832640654275,
+            "mineDurationDeltaDays": null,
+            "npvDelta": null,
+            "planningIrr": {
+              "annualRate": null,
+              "bracket": [-0.99, 10.0],
+              "convention": "MID_BUCKET_MIDPOINT",
+              "name": "Planning IRR",
+              "reason": "MULTIPLE_SIGN_CHANGES",
+              "status": "NOT_DEFINED"
+            },
+            "planningNpv": 697146.765434421,
+            "reason": null,
+            "scheduleRebuilt": false,
+            "status": "AVAILABLE",
+            "undiscountedNetCashflow": 776668.3144538591
+          },
+          "problem": null,
+          "provenance": {
+            "artifacts": [
+              {
+                "name": "derived/capability_graph.json",
+                "sha256": "a3318de54b8f78e42c9fd7939caf31a7ffd484d7467cf8606013d9558faac1d3",
+                "size": 48675
+              },
+              {
+                "name": "derived/layout_v2_selected.json",
+                "sha256": "a0cd2c0e772d364816f61bb16ff3343f4be0e5457ecd9f0e2d25c670fe5341c5",
+                "size": 55116
+              },
+              {
+                "name": "derived/level_accesses.json",
+                "sha256": "d9e0d8a22c475651992bea0c3cafd4fa0cb53468a6f36c9ddcd7edb99dddb3a8",
+                "size": 25394
+              },
+              {
+                "name": "derived/levels.json",
+                "sha256": "21e1293854c72fd50e58c6e5af8cc2be72fd4450ef42087c2e9913473a8f1af8",
+                "size": 55286
+              },
+              {
+                "name": "derived/network.json",
+                "sha256": "45c1e0018f7740747eeda239a4a819e8ba26f4ede098c3f65e9704f14557e0ae",
+                "size": 47866
+              },
+              {
+                "name": "derived/ramp_source.json",
+                "sha256": "56bf1a7100e02f6fc372aef63bee2e22c9cdf72d432dcc0030397e976bdd081f",
+                "size": 29
+              },
+              {
+                "name": "derived/stopes.json",
+                "sha256": "d3e019a74650c9c27680ac39b63db076590c75f6fb123f2c8cdbc7ce910b946a",
+                "size": 22237
+              },
+              {
+                "name": "derived/timeline.json",
+                "sha256": "753f10f1e976947a2373339e48fada2caa4e9239edd8b1b760aea7b045f522d7",
+                "size": 103109
+              }
+            ],
+            "catalogueSha256": "761dc9ed57eafafdef19c94e305ab3c7d59e17b13a28820c47373b544e84c693",
+            "designInputsId": "912ac736750d5f73f3cc400fa5522a2158f9c2cc506f6829f4f09ee02e96626d",
+            "evaluationContentId": "05f7306cb1ed99b7845a8af1de386be754970534749ae83a40ccc2033376fc4c",
+            "procedure": "design-regeneration-v1",
+            "timelineBuiltInDesign": true,
+            "workBytes": 2006044,
+            "workRootRemoved": true
+          },
+          "rank": 3,
+          "stages": [
+            {
+              "seconds": 0.004955,
+              "stage": "RESTORE",
+              "status": "COMPLETED"
+            },
+            {
+              "seconds": 3.585767,
+              "stage": "ACTIVATE",
+              "status": "COMPLETED"
+            },
+            {
+              "seconds": 0.050383,
+              "stage": "LEVELS",
+              "status": "COMPLETED"
+            },
+            {
+              "seconds": 0.012293,
+              "stage": "NETWORK",
+              "status": "COMPLETED"
+            },
+            {
+              "seconds": 0.006025,
+              "stage": "CAPABILITY",
+              "status": "COMPLETED"
+            },
+            {
+              "seconds": 0.011961,
+              "stage": "PRODUCTION",
+              "status": "COMPLETED"
+            },
+            {
+              "seconds": 0.015986,
+              "stage": "TIMELINE",
+              "status": "COMPLETED"
+            },
+            {
+              "seconds": 0.009785,
+              "stage": "CAPTURE",
+              "status": "COMPLETED"
+            },
+            {
+              "seconds": 0.000371,
+              "stage": "EVALUATE",
+              "status": "COMPLETED"
+            }
+          ],
+          "startedAt": "2026-12-30T01:20:37.207Z",
+          "targetGradient": 0.12,
+          "workUnits": 17
+        }
+      ],
+      "contentId": "912ac736750d5f73f3cc400fa5522a2158f9c2cc506f6829f4f09ee02e96626d",
+      "contracts": {
+        "engineSha": null,
+        "evaluationContract": "evaluation-v1",
+        "storeFormat": "experiment-store-v1"
+      },
+      "counts": {
+        "available": 2,
+        "evaluationFailed": 0,
+        "executionErrors": 0,
+        "notAvailable": 0,
+        "notRun": 0,
+        "total": 2
+      },
+      "createdAt": "2026-12-30T01:20:33.462Z",
+      "current": null,
+      "design": {
+        "catalogue": {
+          "candidateCount": 92,
+          "feasibleCount": 11,
+          "layoutRevision": "c128e1710a3390cd",
+          "sha256": "761dc9ed57eafafdef19c94e305ab3c7d59e17b13a28820c47373b544e84c693",
+          "size": 1141535,
+          "winnerId": "SWITCHBACK-k1-p+20-CW-g0.120"
+        },
+        "designInputsId": "912ac736750d5f73f3cc400fa5522a2158f9c2cc506f6829f4f09ee02e96626d",
+        "procedure": "design-regeneration-v1"
+      },
+      "evaluations": 2,
+      "experimentId": "33fa9ebf45590d33",
+      "finishedAt": "2026-12-30T01:20:40.920Z",
+      "kind": "LAYOUT_CANDIDATE",
+      "parentRunId": null,
+      "reason": null,
+      "reasonCode": null,
+      "runId": "9f697eda92e81426",
+      "scenarioId": "fa5bacc7790c",
+      "snapshotId": "fb3b429229589a77",
+      "startedAt": "2026-12-30T01:20:33.464Z",
+      "status": "SUCCEEDED",
+      "warnings": [],
+      "workUnits": 34
+    }
+  },
+  "list": {
+    "items": [
+      {
+        "caseCount": 2,
+        "contentId": "912ac736750d5f73f3cc400fa5522a2158f9c2cc506f6829f4f09ee02e96626d",
+        "createdAt": "2026-12-30T01:20:33.447Z",
+        "experimentId": "33fa9ebf45590d33",
+        "integrity": "OK",
+        "kind": "LAYOUT_CANDIDATE",
+        "latestRun": {
+          "counts": {
+            "available": 2,
+            "evaluationFailed": 0,
+            "executionErrors": 0,
+            "notAvailable": 0,
+            "notRun": 0,
+            "total": 2
+          },
+          "createdAt": "2026-12-30T01:20:33.462Z",
+          "finishedAt": "2026-12-30T01:20:40.920Z",
+          "parentRunId": null,
+          "reasonCode": null,
+          "runId": "9f697eda92e81426",
+          "startedAt": "2026-12-30T01:20:33.464Z",
+          "status": "SUCCEEDED"
+        },
+        "name": "Rank 1 against rank 3",
+        "scenarioId": "fa5bacc7790c",
+        "snapshotId": "fb3b429229589a77"
+      },
+      {
+        "caseCount": 9,
+        "contentId": "d9e6b3458392d3ff3294228477e9af3fc58292fd29a8d6bcef32f6f3cc3085ea",
+        "createdAt": "2026-12-30T01:20:33.237Z",
+        "experimentId": "0ff99813b878ad9c",
+        "integrity": "OK",
+        "kind": "WHAT_IF",
+        "latestRun": {
+          "counts": {
+            "available": 9,
+            "evaluationFailed": 0,
+            "executionErrors": 0,
+            "notAvailable": 0,
+            "notRun": 0,
+            "total": 9
+          },
+          "createdAt": "2026-12-30T01:20:33.259Z",
+          "finishedAt": "2026-12-30T01:20:33.407Z",
+          "parentRunId": null,
+          "reasonCode": null,
+          "runId": "a72738bd64fc4d9f",
+          "startedAt": "2026-12-30T01:20:33.261Z",
+          "status": "SUCCEEDED"
+        },
+        "name": "Schedule rates 3 x 3",
+        "scenarioId": "fa5bacc7790c",
+        "snapshotId": "5ceb54acb9897a50"
+      }
+    ],
+    "nextCursor": null
+  },
+  "note": "generated from the backend (scripts in the PR body); never edited by hand",
+  "scenarioId": "fa5bacc7790c",
+  "whatIf": {
+    "experiment": {
+      "contracts": {
+        "engineSha": null,
+        "evaluationContract": "evaluation-v1",
+        "storeFormat": "experiment-store-v1"
+      },
+      "createdAt": "2026-12-30T01:20:33.237Z",
+      "definition": {
+        "axes": [
+          {
+            "key": "developmentRate",
+            "unit": "FACTOR",
+            "values": [0.8, 1.0, 1.2]
+          },
+          {
+            "key": "miningRate",
+            "unit": "FACTOR",
+            "values": [0.8, 1.0, 1.2]
+          }
+        ],
+        "baselineCaseId": "case_0c6608cf40a01c99",
+        "cases": [
+          {
+            "baseline": false,
+            "caseId": "case_12aed921891b1de4",
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 0.8,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 0.8,
+              "processingCost": 1.0
+            },
+            "label": "developmentRate=0.8, miningRate=0.8",
+            "ordinal": 1
+          },
+          {
+            "baseline": false,
+            "caseId": "case_7c77dd3894d52aee",
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 0.8,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 1.0,
+              "processingCost": 1.0
+            },
+            "label": "developmentRate=0.8, miningRate=1",
+            "ordinal": 2
+          },
+          {
+            "baseline": false,
+            "caseId": "case_0f2a430dfc25253a",
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 0.8,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 1.2,
+              "processingCost": 1.0
+            },
+            "label": "developmentRate=0.8, miningRate=1.2",
+            "ordinal": 3
+          },
+          {
+            "baseline": false,
+            "caseId": "case_50a582c7ed4f7604",
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 1.0,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 0.8,
+              "processingCost": 1.0
+            },
+            "label": "developmentRate=1, miningRate=0.8",
+            "ordinal": 4
+          },
+          {
+            "baseline": true,
+            "caseId": "case_0c6608cf40a01c99",
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 1.0,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 1.0,
+              "processingCost": 1.0
+            },
+            "label": "developmentRate=1, miningRate=1",
+            "ordinal": 5
+          },
+          {
+            "baseline": false,
+            "caseId": "case_ef863c47fb4d826e",
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 1.0,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 1.2,
+              "processingCost": 1.0
+            },
+            "label": "developmentRate=1, miningRate=1.2",
+            "ordinal": 6
+          },
+          {
+            "baseline": false,
+            "caseId": "case_c223ba6dde0522b7",
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 1.2,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 0.8,
+              "processingCost": 1.0
+            },
+            "label": "developmentRate=1.2, miningRate=0.8",
+            "ordinal": 7
+          },
+          {
+            "baseline": false,
+            "caseId": "case_9a6e53fb46de150e",
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 1.2,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 1.0,
+              "processingCost": 1.0
+            },
+            "label": "developmentRate=1.2, miningRate=1",
+            "ordinal": 8
+          },
+          {
+            "baseline": false,
+            "caseId": "case_18429d741028a811",
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 1.2,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 1.2,
+              "processingCost": 1.0
+            },
+            "label": "developmentRate=1.2, miningRate=1.2",
+            "ordinal": 9
+          }
+        ],
+        "definitionVersion": "experiment-definition-v1",
+        "kind": "WHAT_IF",
+        "name": "Schedule rates 3 x 3"
+      },
+      "experimentId": "0ff99813b878ad9c",
+      "inputs": {
+        "checked": "PRESENCE_AND_SIZE",
+        "problems": [],
+        "state": "OK"
+      },
+      "integrity": {
+        "problems": [],
+        "state": "OK"
+      },
+      "limits": {
+        "caseCount": 9,
+        "estimatedRunBytes": 62464,
+        "inputBytes": 1457559,
+        "maxCases": 100
+      },
+      "newRuns": {
+        "allowed": true,
+        "budget": {
+          "perCase": 20000,
+          "perRun": 500000,
+          "unit": "CASHFLOW_BUCKETS"
+        },
+        "code": null,
+        "reasons": []
+      },
+      "runs": [
+        {
+          "counts": {
+            "available": 9,
+            "evaluationFailed": 0,
+            "executionErrors": 0,
+            "notAvailable": 0,
+            "notRun": 0,
+            "total": 9
+          },
+          "createdAt": "2026-12-30T01:20:33.259Z",
+          "finishedAt": "2026-12-30T01:20:33.407Z",
+          "parentRunId": null,
+          "reasonCode": null,
+          "runId": "a72738bd64fc4d9f",
+          "startedAt": "2026-12-30T01:20:33.261Z",
+          "status": "SUCCEEDED"
+        }
+      ],
+      "scenarioId": "fa5bacc7790c",
+      "snapshot": {
+        "capturedAt": "2026-12-30T01:20:33.237Z",
+        "contentId": "d9e6b3458392d3ff3294228477e9af3fc58292fd29a8d6bcef32f6f3cc3085ea",
+        "currencyCode": "USD",
+        "files": [
+          {
+            "kind": "SCENARIO",
+            "name": "scenario.json",
+            "present": true,
+            "revision": "574bb16c4c59c6fb",
+            "sha256": "40671cf6429d280f4789b67557bb49f14856bb724c3d63875d5c9c1f47757957",
+            "size": 6146
+          },
+          {
+            "kind": "WORLD_RECORD",
+            "name": "world.json",
+            "present": true,
+            "revision": "6de6758cc1b2e6c4",
+            "sha256": "11dfaef9f48b7cb48e413dda9f61ca774cf87714ecca7450da569d0e647feab4",
+            "size": 2430
+          },
+          {
+            "kind": "DERIVED",
+            "name": "decline_smoothed.json",
+            "present": false,
+            "revision": null,
+            "sha256": null,
+            "size": null
+          },
+          {
+            "kind": "DERIVED",
+            "name": "layout_v2.json",
+            "present": true,
+            "revision": "c128e1710a3390cd",
+            "sha256": "761dc9ed57eafafdef19c94e305ab3c7d59e17b13a28820c47373b544e84c693",
+            "size": 1141535
+          },
+          {
+            "kind": "DERIVED",
+            "name": "layout_v2_selected.json",
+            "present": true,
+            "revision": "e8a0ae6e9fa1f76b",
+            "sha256": "f342759bfb9b4abe5931b37f6aedb9a4d992637946fa9ea1943938efc20f8611",
+            "size": 54969
+          },
+          {
+            "kind": "DERIVED",
+            "name": "level_accesses.json",
+            "present": true,
+            "revision": "d23fbc687326eae2",
+            "sha256": "e8ee25b86ce0c066b2342011ca3e6a2d90ed9475f9a7dcf705aa03a2fb2d924c",
+            "size": 23890
+          },
+          {
+            "kind": "DERIVED",
+            "name": "levels.json",
+            "present": true,
+            "revision": "0612f23c3ad1396c",
+            "sha256": "338b27149747d1ba7ed297b57b1aa449ccebba094999a8a59670d81155435801",
+            "size": 55322
+          },
+          {
+            "kind": "DERIVED",
+            "name": "network.json",
+            "present": true,
+            "revision": "9d9874db7f186af1",
+            "sha256": "4204a87ccf8f6a85eb9b7e8e4a9e2ee5a606ca4f2017056a778b3ebb967a1de2",
+            "size": 47859
+          },
+          {
+            "kind": "DERIVED",
+            "name": "ramp_source.json",
+            "present": true,
+            "revision": "fe5b2918e2f8ad69",
+            "sha256": "56bf1a7100e02f6fc372aef63bee2e22c9cdf72d432dcc0030397e976bdd081f",
+            "size": 29
+          },
+          {
+            "kind": "DERIVED",
+            "name": "shafts.json",
+            "present": false,
+            "revision": null,
+            "sha256": null,
+            "size": null
+          },
+          {
+            "kind": "DERIVED",
+            "name": "stopes.json",
+            "present": true,
+            "revision": "73e74a19db68f659",
+            "sha256": "7fccfd0398420dbbc01cc74eb64ecfa204e9ecdf8daa95c9c56a1230cd264408",
+            "size": 22257
+          },
+          {
+            "kind": "DERIVED",
+            "name": "timeline.json",
+            "present": true,
+            "revision": "4e59ee18367d03f9",
+            "sha256": "e3b7aea941bae509047d757dea15dfebddb75711c8cdbe7ea64928ac6bd1bfdc",
+            "size": 102631
+          },
+          {
+            "kind": "ECONOMICS",
+            "name": "economics.json",
+            "present": true,
+            "revision": "231536475ada28e6",
+            "sha256": "0c2ef053a62b6fb8c477d5b940fdc8f6d7c0fd8bc6ddfdcc5d126affcae3406b",
+            "size": 491
+          }
+        ],
+        "formatVersion": "experiment-store-v1",
+        "inputsDigest": "7909643d4c01bec12cba87ffb67cb74bc885b101ed9068f6cb63b616467d9d65",
+        "provenance": {
+          "activeRampSource": "LAYOUT_V2",
+          "arraysRevision": "f335dea96744ab65",
+          "economicsFileRevision": "231536475ada28e6",
+          "economicsRevision": "0c2ef053a62b6fb8c477d5b940fdc8f6d7c0fd8bc6ddfdcc5d126affcae3406b",
+          "files": [
+            {
+              "name": "decline_smoothed.json",
+              "present": false,
+              "revision": null
+            },
+            {
+              "name": "layout_v2.json",
+              "present": true,
+              "revision": "c128e1710a3390cd"
+            },
+            {
+              "name": "layout_v2_selected.json",
+              "present": true,
+              "revision": "e8a0ae6e9fa1f76b"
+            },
+            {
+              "name": "level_accesses.json",
+              "present": true,
+              "revision": "d23fbc687326eae2"
+            },
+            {
+              "name": "levels.json",
+              "present": true,
+              "revision": "0612f23c3ad1396c"
+            },
+            {
+              "name": "network.json",
+              "present": true,
+              "revision": "9d9874db7f186af1"
+            },
+            {
+              "name": "ramp_source.json",
+              "present": true,
+              "revision": "fe5b2918e2f8ad69"
+            },
+            {
+              "name": "shafts.json",
+              "present": false,
+              "revision": null
+            },
+            {
+              "name": "stopes.json",
+              "present": true,
+              "revision": "73e74a19db68f659"
+            },
+            {
+              "name": "timeline.json",
+              "present": true,
+              "revision": "4e59ee18367d03f9"
+            }
+          ],
+          "scenarioId": "fa5bacc7790c",
+          "scenarioRevision": "574bb16c4c59c6fb",
+          "worldGenerated": true,
+          "worldRecord": {
+            "name": "world.json",
+            "present": true,
+            "revision": "6de6758cc1b2e6c4"
+          }
+        },
+        "scenario": {
+          "fillCycleMode": null,
+          "miningMethod": "LONGHOLE_OPEN_STOPING",
+          "name": "small",
+          "schemaVersion": 2,
+          "seed": 42
+        },
+        "scenarioId": "fa5bacc7790c",
+        "snapshotId": "5ceb54acb9897a50",
+        "sources": {
+          "economicsRevision": "0c2ef053a62b6fb8c477d5b940fdc8f6d7c0fd8bc6ddfdcc5d126affcae3406b",
+          "networkRevision": "9d9874db7f186af1",
+          "productionRevision": "73e74a19db68f659",
+          "scenarioRevision": "574bb16c4c59c6fb",
+          "timelineRevision": "4e59ee18367d03f9"
+        },
+        "totalBytes": 1457559
+      },
+      "source": {
+        "differences": [],
+        "observedAt": "2026-12-30T01:20:40.936Z",
+        "reason": null,
+        "relation": "SAME"
+      },
+      "units": {
+        "currency": "USD",
+        "factor": "MULTIPLIER",
+        "irr": "FRACTION_PER_YEAR",
+        "time": "d"
+      }
+    },
+    "run": {
+      "baselineCaseId": "case_0c6608cf40a01c99",
+      "budget": {
+        "perCase": 20000,
+        "perRun": 500000,
+        "unit": "CASHFLOW_BUCKETS"
+      },
+      "cancelRequested": false,
+      "cancelRequestedAt": null,
+      "cases": [
+        {
+          "baseline": false,
+          "caseId": "case_12aed921891b1de4",
+          "difference": {
+            "baselineCaseId": "case_0c6608cf40a01c99",
+            "basis": "CASE_MINUS_BASELINE",
+            "endDay": 114.5375325703817,
+            "firstProductionDay": 72.79459786779626,
+            "mineDurationDays": 114.5375325703817,
+            "planningIrrAnnualRate": null,
+            "planningNpv": -19763.485013877624,
+            "reason": null,
+            "undiscountedNetCashflow": -1145.3753257037606
+          },
+          "error": null,
+          "execution": "COMPLETED",
+          "factors": {
+            "backfillCost": 1.0,
+            "developmentCost": 1.0,
+            "developmentRate": 0.8,
+            "discountRate": 1.0,
+            "grossRevenuePerMinedTonne": 1.0,
+            "initialCapital": 1.0,
+            "miningCost": 1.0,
+            "miningRate": 0.8,
+            "processingCost": 1.0
+          },
+          "finishedAt": "2026-12-30T01:20:33.352Z",
+          "label": "developmentRate=0.8, miningRate=0.8",
+          "ordinal": 1,
+          "outcome": {
+            "endDay": 603.8428627564747,
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 0.8,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 0.8,
+              "processingCost": 1.0
+            },
+            "firstProductionDay": 368.9729893389812,
+            "firstProductionDeltaDays": null,
+            "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+            "mineDurationDays": 603.8428627564747,
+            "mineDurationDeltaDays": null,
+            "npvDelta": null,
+            "planningIrr": {
+              "annualRate": null,
+              "bracket": [-0.99, 10.0],
+              "convention": "MID_BUCKET_MIDPOINT",
+              "name": "Planning IRR",
+              "reason": "MULTIPLE_SIGN_CHANGES",
+              "status": "NOT_DEFINED"
+            },
+            "planningNpv": 677409.5030183475,
+            "reason": null,
+            "scheduleRebuilt": true,
+            "status": "AVAILABLE",
+            "undiscountedNetCashflow": 775839.6196433641
+          },
+          "problem": null,
+          "startedAt": "2026-12-30T01:20:33.346Z",
+          "workUnits": 21
+        },
+        {
+          "baseline": false,
+          "caseId": "case_7c77dd3894d52aee",
+          "difference": {
+            "baselineCaseId": "case_0c6608cf40a01c99",
+            "basis": "CASE_MINUS_BASELINE",
+            "endDay": 103.36366595938455,
+            "firstProductionDay": 72.79459786779626,
+            "mineDurationDays": 103.36366595938455,
+            "planningIrrAnnualRate": null,
+            "planningNpv": -17133.43241185276,
+            "reason": null,
+            "undiscountedNetCashflow": -1033.636659593787
+          },
+          "error": null,
+          "execution": "COMPLETED",
+          "factors": {
+            "backfillCost": 1.0,
+            "developmentCost": 1.0,
+            "developmentRate": 0.8,
+            "discountRate": 1.0,
+            "grossRevenuePerMinedTonne": 1.0,
+            "initialCapital": 1.0,
+            "miningCost": 1.0,
+            "miningRate": 1.0,
+            "processingCost": 1.0
+          },
+          "finishedAt": "2026-12-30T01:20:33.359Z",
+          "label": "developmentRate=0.8, miningRate=1",
+          "ordinal": 2,
+          "outcome": {
+            "endDay": 592.6689961454775,
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 0.8,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 1.0,
+              "processingCost": 1.0
+            },
+            "firstProductionDay": 368.9729893389812,
+            "firstProductionDeltaDays": null,
+            "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+            "mineDurationDays": 592.6689961454775,
+            "mineDurationDeltaDays": null,
+            "npvDelta": null,
+            "planningIrr": {
+              "annualRate": null,
+              "bracket": [-0.99, 10.0],
+              "convention": "MID_BUCKET_MIDPOINT",
+              "name": "Planning IRR",
+              "reason": "MULTIPLE_SIGN_CHANGES",
+              "status": "NOT_DEFINED"
+            },
+            "planningNpv": 680039.5556203724,
+            "reason": null,
+            "scheduleRebuilt": true,
+            "status": "AVAILABLE",
+            "undiscountedNetCashflow": 775951.3583094741
+          },
+          "problem": null,
+          "startedAt": "2026-12-30T01:20:33.355Z",
+          "workUnits": 20
+        },
+        {
+          "baseline": false,
+          "caseId": "case_0f2a430dfc25253a",
+          "difference": {
+            "baselineCaseId": "case_0c6608cf40a01c99",
+            "basis": "CASE_MINUS_BASELINE",
+            "endDay": 95.91442155205323,
+            "firstProductionDay": 72.79459786779626,
+            "mineDurationDays": 95.91442155205323,
+            "planningIrrAnnualRate": null,
+            "planningNpv": -15454.780585181084,
+            "reason": null,
+            "undiscountedNetCashflow": -959.1442155204713
+          },
+          "error": null,
+          "execution": "COMPLETED",
+          "factors": {
+            "backfillCost": 1.0,
+            "developmentCost": 1.0,
+            "developmentRate": 0.8,
+            "discountRate": 1.0,
+            "grossRevenuePerMinedTonne": 1.0,
+            "initialCapital": 1.0,
+            "miningCost": 1.0,
+            "miningRate": 1.2,
+            "processingCost": 1.0
+          },
+          "finishedAt": "2026-12-30T01:20:33.365Z",
+          "label": "developmentRate=0.8, miningRate=1.2",
+          "ordinal": 3,
+          "outcome": {
+            "endDay": 585.2197517381462,
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 0.8,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 1.2,
+              "processingCost": 1.0
+            },
+            "firstProductionDay": 368.9729893389812,
+            "firstProductionDeltaDays": null,
+            "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+            "mineDurationDays": 585.2197517381462,
+            "mineDurationDeltaDays": null,
+            "npvDelta": null,
+            "planningIrr": {
+              "annualRate": null,
+              "bracket": [-0.99, 10.0],
+              "convention": "MID_BUCKET_MIDPOINT",
+              "name": "Planning IRR",
+              "reason": "MULTIPLE_SIGN_CHANGES",
+              "status": "NOT_DEFINED"
+            },
+            "planningNpv": 681718.2074470441,
+            "reason": null,
+            "scheduleRebuilt": true,
+            "status": "AVAILABLE",
+            "undiscountedNetCashflow": 776025.8507535474
+          },
+          "problem": null,
+          "startedAt": "2026-12-30T01:20:33.361Z",
+          "workUnits": 20
+        },
+        {
+          "baseline": false,
+          "caseId": "case_50a582c7ed4f7604",
+          "difference": {
+            "baselineCaseId": "case_0c6608cf40a01c99",
+            "basis": "CASE_MINUS_BASELINE",
+            "endDay": 11.173866610997038,
+            "firstProductionDay": 0.0,
+            "mineDurationDays": 11.173866610997038,
+            "planningIrrAnnualRate": null,
+            "planningNpv": -3110.480307518388,
+            "reason": null,
+            "undiscountedNetCashflow": -111.73866610997356
+          },
+          "error": null,
+          "execution": "COMPLETED",
+          "factors": {
+            "backfillCost": 1.0,
+            "developmentCost": 1.0,
+            "developmentRate": 1.0,
+            "discountRate": 1.0,
+            "grossRevenuePerMinedTonne": 1.0,
+            "initialCapital": 1.0,
+            "miningCost": 1.0,
+            "miningRate": 0.8,
+            "processingCost": 1.0
+          },
+          "finishedAt": "2026-12-30T01:20:33.372Z",
+          "label": "developmentRate=1, miningRate=0.8",
+          "ordinal": 4,
+          "outcome": {
+            "endDay": 500.47919679709,
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 1.0,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 0.8,
+              "processingCost": 1.0
+            },
+            "firstProductionDay": 296.17839147118497,
+            "firstProductionDeltaDays": null,
+            "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+            "mineDurationDays": 500.47919679709,
+            "mineDurationDeltaDays": null,
+            "npvDelta": null,
+            "planningIrr": {
+              "annualRate": null,
+              "bracket": [-0.99, 10.0],
+              "convention": "MID_BUCKET_MIDPOINT",
+              "name": "Planning IRR",
+              "reason": "MULTIPLE_SIGN_CHANGES",
+              "status": "NOT_DEFINED"
+            },
+            "planningNpv": 694062.5077247068,
+            "reason": null,
+            "scheduleRebuilt": true,
+            "status": "AVAILABLE",
+            "undiscountedNetCashflow": 776873.2563029579
+          },
+          "problem": null,
+          "startedAt": "2026-12-30T01:20:33.366Z",
+          "workUnits": 17
+        },
+        {
+          "baseline": true,
+          "caseId": "case_0c6608cf40a01c99",
+          "difference": {
+            "baselineCaseId": "case_0c6608cf40a01c99",
+            "basis": "CASE_MINUS_BASELINE",
+            "endDay": 0.0,
+            "firstProductionDay": 0.0,
+            "mineDurationDays": 0.0,
+            "planningIrrAnnualRate": null,
+            "planningNpv": 0.0,
+            "reason": null,
+            "undiscountedNetCashflow": 0.0
+          },
+          "error": null,
+          "execution": "COMPLETED",
+          "factors": {
+            "backfillCost": 1.0,
+            "developmentCost": 1.0,
+            "developmentRate": 1.0,
+            "discountRate": 1.0,
+            "grossRevenuePerMinedTonne": 1.0,
+            "initialCapital": 1.0,
+            "miningCost": 1.0,
+            "miningRate": 1.0,
+            "processingCost": 1.0
+          },
+          "finishedAt": "2026-12-30T01:20:33.378Z",
+          "label": "developmentRate=1, miningRate=1",
+          "ordinal": 5,
+          "outcome": {
+            "endDay": 489.305330186093,
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 1.0,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 1.0,
+              "processingCost": 1.0
+            },
+            "firstProductionDay": 296.17839147118497,
+            "firstProductionDeltaDays": null,
+            "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+            "mineDurationDays": 489.305330186093,
+            "mineDurationDeltaDays": null,
+            "npvDelta": null,
+            "planningIrr": {
+              "annualRate": null,
+              "bracket": [-0.99, 10.0],
+              "convention": "MID_BUCKET_MIDPOINT",
+              "name": "Planning IRR",
+              "reason": "MULTIPLE_SIGN_CHANGES",
+              "status": "NOT_DEFINED"
+            },
+            "planningNpv": 697172.9880322252,
+            "reason": null,
+            "scheduleRebuilt": false,
+            "status": "AVAILABLE",
+            "undiscountedNetCashflow": 776984.9949690679
+          },
+          "problem": null,
+          "startedAt": "2026-12-30T01:20:33.377Z",
+          "workUnits": 17
+        },
+        {
+          "baseline": false,
+          "caseId": "case_ef863c47fb4d826e",
+          "difference": {
+            "baselineCaseId": "case_0c6608cf40a01c99",
+            "basis": "CASE_MINUS_BASELINE",
+            "endDay": -7.449244407331435,
+            "firstProductionDay": 0.0,
+            "mineDurationDays": -7.449244407331435,
+            "planningIrrAnnualRate": null,
+            "planningNpv": 1403.0474142763996,
+            "reason": null,
+            "undiscountedNetCashflow": 74.49244407331571
+          },
+          "error": null,
+          "execution": "COMPLETED",
+          "factors": {
+            "backfillCost": 1.0,
+            "developmentCost": 1.0,
+            "developmentRate": 1.0,
+            "discountRate": 1.0,
+            "grossRevenuePerMinedTonne": 1.0,
+            "initialCapital": 1.0,
+            "miningCost": 1.0,
+            "miningRate": 1.2,
+            "processingCost": 1.0
+          },
+          "finishedAt": "2026-12-30T01:20:33.384Z",
+          "label": "developmentRate=1, miningRate=1.2",
+          "ordinal": 6,
+          "outcome": {
+            "endDay": 481.85608577876155,
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 1.0,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 1.2,
+              "processingCost": 1.0
+            },
+            "firstProductionDay": 296.17839147118497,
+            "firstProductionDeltaDays": null,
+            "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+            "mineDurationDays": 481.85608577876155,
+            "mineDurationDeltaDays": null,
+            "npvDelta": null,
+            "planningIrr": {
+              "annualRate": null,
+              "bracket": [-0.99, 10.0],
+              "convention": "MID_BUCKET_MIDPOINT",
+              "name": "Planning IRR",
+              "reason": "MULTIPLE_SIGN_CHANGES",
+              "status": "NOT_DEFINED"
+            },
+            "planningNpv": 698576.0354465016,
+            "reason": null,
+            "scheduleRebuilt": true,
+            "status": "AVAILABLE",
+            "undiscountedNetCashflow": 777059.4874131412
+          },
+          "problem": null,
+          "startedAt": "2026-12-30T01:20:33.380Z",
+          "workUnits": 17
+        },
+        {
+          "baseline": false,
+          "caseId": "case_c223ba6dde0522b7",
+          "difference": {
+            "baselineCaseId": "case_0c6608cf40a01c99",
+            "basis": "CASE_MINUS_BASELINE",
+            "endDay": -57.73524402859266,
+            "firstProductionDay": -48.52973191186413,
+            "mineDurationDays": -57.73524402859266,
+            "planningIrrAnnualRate": null,
+            "planningNpv": 8300.283760236809,
+            "reason": null,
+            "undiscountedNetCashflow": 577.3524402859621
+          },
+          "error": null,
+          "execution": "COMPLETED",
+          "factors": {
+            "backfillCost": 1.0,
+            "developmentCost": 1.0,
+            "developmentRate": 1.2,
+            "discountRate": 1.0,
+            "grossRevenuePerMinedTonne": 1.0,
+            "initialCapital": 1.0,
+            "miningCost": 1.0,
+            "miningRate": 0.8,
+            "processingCost": 1.0
+          },
+          "finishedAt": "2026-12-30T01:20:33.391Z",
+          "label": "developmentRate=1.2, miningRate=0.8",
+          "ordinal": 7,
+          "outcome": {
+            "endDay": 431.5700861575003,
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 1.2,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 0.8,
+              "processingCost": 1.0
+            },
+            "firstProductionDay": 247.64865955932083,
+            "firstProductionDeltaDays": null,
+            "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+            "mineDurationDays": 431.5700861575003,
+            "mineDurationDeltaDays": null,
+            "npvDelta": null,
+            "planningIrr": {
+              "annualRate": null,
+              "bracket": [-0.99, 10.0],
+              "convention": "MID_BUCKET_MIDPOINT",
+              "name": "Planning IRR",
+              "reason": "MULTIPLE_SIGN_CHANGES",
+              "status": "NOT_DEFINED"
+            },
+            "planningNpv": 705473.271792462,
+            "reason": null,
+            "scheduleRebuilt": true,
+            "status": "AVAILABLE",
+            "undiscountedNetCashflow": 777562.3474093538
+          },
+          "problem": null,
+          "startedAt": "2026-12-30T01:20:33.387Z",
+          "workUnits": 15
+        },
+        {
+          "baseline": false,
+          "caseId": "case_9a6e53fb46de150e",
+          "difference": {
+            "baselineCaseId": "case_0c6608cf40a01c99",
+            "basis": "CASE_MINUS_BASELINE",
+            "endDay": -68.9091106395897,
+            "firstProductionDay": -48.52973191186413,
+            "mineDurationDays": -68.9091106395897,
+            "planningIrrAnnualRate": null,
+            "planningNpv": 11578.25828629476,
+            "reason": null,
+            "undiscountedNetCashflow": 689.0911063959356
+          },
+          "error": null,
+          "execution": "COMPLETED",
+          "factors": {
+            "backfillCost": 1.0,
+            "developmentCost": 1.0,
+            "developmentRate": 1.2,
+            "discountRate": 1.0,
+            "grossRevenuePerMinedTonne": 1.0,
+            "initialCapital": 1.0,
+            "miningCost": 1.0,
+            "miningRate": 1.0,
+            "processingCost": 1.0
+          },
+          "finishedAt": "2026-12-30T01:20:33.397Z",
+          "label": "developmentRate=1.2, miningRate=1",
+          "ordinal": 8,
+          "outcome": {
+            "endDay": 420.3962195465033,
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 1.2,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 1.0,
+              "processingCost": 1.0
+            },
+            "firstProductionDay": 247.64865955932083,
+            "firstProductionDeltaDays": null,
+            "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+            "mineDurationDays": 420.3962195465033,
+            "mineDurationDeltaDays": null,
+            "npvDelta": null,
+            "planningIrr": {
+              "annualRate": null,
+              "bracket": [-0.99, 10.0],
+              "convention": "MID_BUCKET_MIDPOINT",
+              "name": "Planning IRR",
+              "reason": "MULTIPLE_SIGN_CHANGES",
+              "status": "NOT_DEFINED"
+            },
+            "planningNpv": 708751.2463185199,
+            "reason": null,
+            "scheduleRebuilt": true,
+            "status": "AVAILABLE",
+            "undiscountedNetCashflow": 777674.0860754638
+          },
+          "problem": null,
+          "startedAt": "2026-12-30T01:20:33.393Z",
+          "workUnits": 15
+        },
+        {
+          "baseline": false,
+          "caseId": "case_18429d741028a811",
+          "difference": {
+            "baselineCaseId": "case_0c6608cf40a01c99",
+            "basis": "CASE_MINUS_BASELINE",
+            "endDay": -76.35835504692113,
+            "firstProductionDay": -48.52973191186413,
+            "mineDurationDays": -76.35835504692113,
+            "planningIrrAnnualRate": null,
+            "planningNpv": 12470.778871270479,
+            "reason": null,
+            "undiscountedNetCashflow": 763.5835504692513
+          },
+          "error": null,
+          "execution": "COMPLETED",
+          "factors": {
+            "backfillCost": 1.0,
+            "developmentCost": 1.0,
+            "developmentRate": 1.2,
+            "discountRate": 1.0,
+            "grossRevenuePerMinedTonne": 1.0,
+            "initialCapital": 1.0,
+            "miningCost": 1.0,
+            "miningRate": 1.2,
+            "processingCost": 1.0
+          },
+          "finishedAt": "2026-12-30T01:20:33.405Z",
+          "label": "developmentRate=1.2, miningRate=1.2",
+          "ordinal": 9,
+          "outcome": {
+            "endDay": 412.94697513917185,
+            "factors": {
+              "backfillCost": 1.0,
+              "developmentCost": 1.0,
+              "developmentRate": 1.2,
+              "discountRate": 1.0,
+              "grossRevenuePerMinedTonne": 1.0,
+              "initialCapital": 1.0,
+              "miningCost": 1.0,
+              "miningRate": 1.2,
+              "processingCost": 1.0
+            },
+            "firstProductionDay": 247.64865955932083,
+            "firstProductionDeltaDays": null,
+            "label": "WHAT-IF OVERRIDE \u2014 NOT SCENARIO VALUE",
+            "mineDurationDays": 412.94697513917185,
+            "mineDurationDeltaDays": null,
+            "npvDelta": null,
+            "planningIrr": {
+              "annualRate": null,
+              "bracket": [-0.99, 10.0],
+              "convention": "MID_BUCKET_MIDPOINT",
+              "name": "Planning IRR",
+              "reason": "MULTIPLE_SIGN_CHANGES",
+              "status": "NOT_DEFINED"
+            },
+            "planningNpv": 709643.7669034956,
+            "reason": null,
+            "scheduleRebuilt": true,
+            "status": "AVAILABLE",
+            "undiscountedNetCashflow": 777748.5785195371
+          },
+          "problem": null,
+          "startedAt": "2026-12-30T01:20:33.401Z",
+          "workUnits": 14
+        }
+      ],
+      "contentId": "d9e6b3458392d3ff3294228477e9af3fc58292fd29a8d6bcef32f6f3cc3085ea",
+      "contracts": {
+        "engineSha": null,
+        "evaluationContract": "evaluation-v1",
+        "storeFormat": "experiment-store-v1"
+      },
+      "counts": {
+        "available": 9,
+        "evaluationFailed": 0,
+        "executionErrors": 0,
+        "notAvailable": 0,
+        "notRun": 0,
+        "total": 9
+      },
+      "createdAt": "2026-12-30T01:20:33.259Z",
+      "evaluations": 9,
+      "experimentId": "0ff99813b878ad9c",
+      "finishedAt": "2026-12-30T01:20:33.407Z",
+      "parentRunId": null,
+      "reason": null,
+      "reasonCode": null,
+      "runId": "a72738bd64fc4d9f",
+      "scenarioId": "fa5bacc7790c",
+      "snapshotId": "5ceb54acb9897a50",
+      "startedAt": "2026-12-30T01:20:33.261Z",
+      "status": "SUCCEEDED",
+      "warnings": [],
+      "workUnits": 156
+    }
+  }
+}

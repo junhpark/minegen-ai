@@ -1,5 +1,5 @@
 import type { AnalysisTab } from '@/components/panels/workflowTabs'
-import { ANALYSIS_TABS } from '@/components/panels/workflowTabs'
+import { ANALYSIS_TABS, analysisTabNeedsMine } from '@/components/panels/workflowTabs'
 import type { IconName } from '@/components/ui/icons'
 import type { LayerId } from '@/types/enums'
 import type { StageId, ViewMode, WorkflowStep } from '@/types/workflow'
@@ -270,6 +270,7 @@ const ANALYSIS_ICON: Record<AnalysisTab, IconName> = {
   RULES: 'rules',
   LAYOUT_COMPARISON: 'layouts',
   SIMULATION: 'simulation',
+  EXPERIMENTS: 'experiments',
 }
 
 function stageTools(stages: readonly StageId[], ctx: RibbonContext): StageTool[] {
@@ -343,8 +344,10 @@ export function ribbonBand(tab: RibbonTab, ctx: RibbonContext): RibbonGroup[] {
         {
           id: 'analysis-tabs',
           label: 'Workspace',
-          tools: ANALYSIS_TABS.map((t) =>
-            command(
+          tools: ANALYSIS_TABS.map((t) => {
+            // Phase 24D: the kept experiments are read with no mine open
+            const blocked = !ctx.hasScenario && analysisTabNeedsMine(t.id)
+            return command(
               `analysis-${t.id}`,
               t.label,
               ANALYSIS_ICON[t.id],
@@ -352,11 +355,11 @@ export function ribbonBand(tab: RibbonTab, ctx: RibbonContext): RibbonGroup[] {
               { type: 'ANALYSIS_TAB', tab: t.id },
               {
                 active: ctx.analysisTab === t.id,
-                disabled: !ctx.hasScenario,
-                reason: ctx.hasScenario ? undefined : 'Open a mine first',
+                disabled: blocked,
+                reason: blocked ? 'Open a mine first' : undefined,
               },
-            ),
-          ),
+            )
+          }),
         },
         {
           id: 'analysis-view',

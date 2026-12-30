@@ -4215,3 +4215,171 @@ code, the code and the rule win and the map is corrected.
          request that changes something); `close_experiment_service` stops
          THE service of the process — its worker and its lock — and forgets
          it, and the lifespan calls it when the application stops.
+
+238. Design experiments and the experiment workspace (Phase 24 PR 2 — 24C
+     candidates designed again in a private root, 24D the workspace;
+     `docs/architecture.md` "Design experiments").
+     (a) A SECOND KIND, AND THE FIRST IS WHAT IT WAS. `LAYOUT_CANDIDATE`
+         compares two candidates of ONE layout catalogue; `WHAT_IF` keeps its
+         request, its status codes, its REFUSALS (a body that fails
+         validation is validated by the same model the same way — the create
+         route dispatches on `kind` by hand, never through a union that
+         would name its member in every error path), its records and its
+         views BYTE FOR BYTE
+         (`tests/fixtures/phase24/pr69`: a store written by the PR #69 code
+         is read, answered and run again unchanged). A kind has its OWN
+         models, told apart by `kind`; no field is ever added to a WHAT_IF
+         record or view (`extra="forbid"` would make every older reader
+         refuse it). A WHAT_IF run view still says no `kind`.
+     (b) A DESIGN DEFINITION IS TWO CANDIDATES AND AN EXPLICIT BASELINE.
+         Exactly two different candidate ids and `baselineCandidateId` among
+         them, checked before any mine is read; each must be FEASIBLE, ranked
+         and certified IN THE CAPTURED CATALOGUE. A candidate that is not is
+         refused by name — the winner is never put in its place. `caseId` =
+         the kind, the design inputs id, the catalogue's SHA-256 and the
+         candidate id: not the order, not which one is the baseline, not a
+         label. The same two candidates in another order, or with the other
+         baseline, are the same two cases with the difference's sign turned.
+     (c) THE DESIGN INPUTS ARE FIVE FILES, OBSERVED ONCE. `scenario.json`,
+         `arrays.npz`, `derived/world.json`, `derived/layout_v2.json` and
+         `economics.json`, read through the artifact reader in ONE observation
+         at the two revisions the request names (`expectedScenarioRevision`,
+         `expectedLayoutRevision`), held against their own rules (the world
+         record binds the scenario and the arrays; the catalogue is VALID),
+         observed AGAIN before anything is kept, and kept by content beside
+         the what-if captures with each file's `mtime_ns`. A mine that
+         declares a shaft, or a catalogue that is no success, is 422
+         `EXPERIMENT_DESIGN_UNSUPPORTED` with the reasons — never a design
+         with a part left out. The request key, the kept bytes, the capture
+         record and the experiment record (LAST) are written in that order; a
+         refusal leaves nothing.
+     (d) EACH CANDIDATE IS DESIGNED AGAIN IN A ROOT OF ITS OWN.
+         `<data>/experiments-work/<runId>/<nnnn>-<token>/scenarios/<sid>/` is
+         made for one candidate and removed after it: the five kept files are
+         published there (`publish_bytes`, then the recorded `mtime_ns`, so
+         every revision is the recorded one and the world record still
+         binds), a `ScenarioStore` and the EXISTING services are built on
+         that root, and they are called in the existing order — activate →
+         levels → network → capability → production → timeline → capture
+         (rule 236) → the default evaluation. No link into the original, no
+         switch of a global setting, no request to this server, no second
+         copy of a formula. One candidate at a time. A stage that fails is
+         THAT candidate's `ERROR` with its stage — the other candidate is
+         designed as if alone; kept inputs that are not what was kept stop
+         the run (`FAILED` / `INPUTS_DAMAGED`); a cancellation is honoured
+         between two stages and leaves no result for the candidate it
+         interrupts. The space is asked for before a run is registered (507)
+         and before each candidate; what a killed process left is swept at
+         the next start. A generating stage whose answer is FAILED — the
+         capability graph included — is a stage that failed. The scenario id
+         a capture record holds is ONE directory name or the record is no
+         design capture (`is_directory_name`: integrity DAMAGED, no run; the
+         workshop makes no directory of another name, and every restored
+         file is inside its private root) — a stored value is checked where
+         it becomes a path, whatever identifiers and digests say.
+     (e) THE ORIGINAL MINE IS READ, AND NOTHING ELSE. A design run writes
+         below the experiment root and the work root only (write-authority
+         table: `DesignWorkshop._restore` / `.design`, `DesignWorkspace.remove`
+         / `.sweep`, `ExperimentService._create_design`); the mine's files —
+         path, size, `mtime_ns`, content — its catalogue, its ranking, its
+         selected candidate and its active ramp are what they were, while it
+         is used and while its candidates are designed.
+     (f) WHAT A CANDIDATE'S RESULT IS. The same `WhatIfOutcome` an evaluation
+         stores, the stored case − baseline difference of THIS run, the
+         stages with their seconds, and where it came from (`designInputsId`,
+         `catalogueSha256`, `procedure`, the bytes of the work root).
+         `evaluationContentId` identifies the inputs that evaluation read and
+         is NOT reproducible across two designs of the same candidate: the
+         regenerated artifacts carry revisions of the files they were made
+         from. The numbers are; they are held against an independent
+         reference (`scripts/phase24_reference.py design`, `design-reference`,
+         `design-selftest` — the reference file is never written by the
+         program and never committed).
+     (g) A FILE IS MADE FROM WHAT IS STORED.
+         `GET /experiments/{id}/runs/{runId}/export?format=csv|json` writes
+         every case of ONE ended run in its defined order — whatever the
+         screen sorts or hides — from the records alone: no mine is opened,
+         nothing is evaluated, a run that has not ended is 409
+         `EXPERIMENT_RUN_NOT_FINISHED`. Fixed columns with units; a missing
+         number is an empty cell with its reason beside it, never 0; raw
+         values (an IRR is a fraction per year); text that a spreadsheet
+         would run is quoted; no path, no request key. A row that has
+         numbers and no difference says why in `difference.reason`.
+     (g2) A FINAL RECORD SAYS WHAT ITS PUBLISHED CASES SAY (both kinds).
+         Everything a final record DERIVES — how each case ended, each
+         difference, the counts, the work, how the run ended — is derived
+         again from the published case results by `build_final` itself and
+         held against the record (`integrity.final_content_problems`); a
+         record that says otherwise is not shown, exported or retried as the
+         run (409 `EXPERIMENT_RECORD_DAMAGED`). What it only STATES (when,
+         why it was interrupted) is taken from it. A store nobody edited is
+         answered exactly as before.
+     (g3) A RUN RECORD SAYS WHAT THE RECORDS IT NAMES SAY (both kinds — PR
+         #70 review 70-01, 70-02). Wherever a run is shown, exported or
+         retried its record is held against (`integrity.run_record_problems`,
+         `run_inputs_problems`, `run_parent_problems`): the REQUEST it was
+         registered by (its experiment and the run it retries as one digest
+         — the value every record since PR #69 holds); its INPUTS (the
+         capture, the scenario and the content are its experiment's while
+         that record and its capture are one — else those of the capture the
+         run names, when that is the capture it was registered on — else
+         what its experiment says of the same capture — else nothing is
+         charged to it); its PARENT (a run of the same experiment on the same
+         kept inputs and definition; never itself, never a run that
+         experiment does not have, never one of its own retries). A record
+         that says otherwise is not the record that was registered: 409
+         `EXPERIMENT_RECORD_DAMAGED` for the run, for both exports and for a
+         retry of it; nothing is computed or written, and its experiment
+         does not list it. WHICH RECORD CHANGED DECIDES WHAT IS REFUSED: a
+         run whose experiment changed since, whose capture record is gone,
+         or whose parent's record changed or cannot be read is still the run
+         it was — shown from its own records with that said (rule 237,
+         unchanged). A store nobody edited is answered exactly as before,
+         and each run record is read once per request. Records made to agree
+         with one another throughout are not told apart (there is no
+         signature).
+     (h) THE SWITCH. `MINEGEN_EXPERIMENTS_DESIGN_ENABLED=0`: no design
+         experiment is defined and no candidate is designed again (403
+         `EXPERIMENT_DESIGN_DISABLED`; `newRuns` and the candidates view say
+         so first). What is stored is read and exported as it was, nothing
+         is converted or deleted, and WHAT_IF does not know the switch.
+     (i) THE WORKSPACE IS ONE ENTRY AND ITS OWN CHUNK. Analysis ›
+         Experiments, the only Analysis tab that needs no mine; opening it
+         completes no stage and starts nothing. `frontend/src/experiments/`
+         is imported by `components/panels/ExperimentsMount.tsx` and by
+         nothing else (FE-02), through `LazySection`, when the tab is first
+         opened; its chunk imports only what the page loads anyway (no
+         charting library — its plots are drawn by hand, its read-outs are
+         its own and held equal to the Analysis ones by a test). It makes the
+         three requests of the experiment store and no other write, reads
+         the open mine's identity and changes nothing of the application,
+         keeps its results under query keys that begin with `experiments`,
+         never writes a cache another view reads and persists nothing in the
+         browser. No AppMode, no scenario state, no WebGL canvas.
+     (j) WHAT THE SCREEN SHOWS IS WHAT IS STORED. A difference is the stored
+         `difference` — nothing is subtracted in the browser, and a what-if's
+         own deltas are not shown as it. Sorting, filtering and searching
+         change the LIST; the run, its order, its baseline and the plots do
+         not move. The baseline is a fixed badge, a selection an outline. A
+         case without a number says why; a Planning IRR that is not defined
+         is "Not defined" with its reason, never 0 %, and a difference of two
+         rates is in percentage points. No case is called best, winner or
+         recommended. A size or a limit the server has not said is "known
+         after the inputs are kept". A grid is made only when EVERY row sits
+         under the multipliers of its cell — a definition that is not the one
+         the rows were evaluated with gives no grid, never a number under a
+         multiplier it was not computed with.
+     (k) ONE REQUEST, ONE KEY. Keeping the inputs and registering a run carry
+         an `Idempotency-Key`: the same request sent again after a lost
+         answer uses the same key and makes nothing twice; only another
+         request is another key. A run that has not ended is asked for again
+         with a growing delay (slower while the tab is hidden, not at all
+         while its screen is not shown, never once it has ended), an answer
+         is shown only for what is open, and "the stop was accepted" is not
+         "cancelled". A run asked for AFTER a run the page has seen is another
+         request (the newest known run is part of what the key stands for);
+         what a run registered holds back, it holds back in ITS experiment
+         only; a run that ends while another run is open is learned from the
+         experiment, which is asked again while such a run is going; and a
+         re-read the server refuses is SAID beside the last answer — never
+         left looking current, never asked for again and again.

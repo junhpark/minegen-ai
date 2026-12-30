@@ -8,6 +8,12 @@
 69-04  an evaluation contract this build does not evaluate: read-only; a
        retry of a run recorded under one: refused; another commit of the same
        contract: allowed, and said
+70-01  (PR #70 review) a RUN record that names another mine, other content
+       or another capture than its experiment: not shown, not exported, not
+       retried — the other mine's name is never put beside this mine's numbers
+70-02  a run that says it retries itself, a run of another experiment or one
+       of its own retries: refused the same way; a sound chain of retries is
+       what it was
 budget a schedule-rate factor keeps its range; a run computes within its
        budget, records the reason on excess and goes on; the live what-if is
        what it always was
@@ -23,7 +29,9 @@ the single-service half (69-01) is ``test_experiment_integrity.py`` and
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -33,7 +41,7 @@ from typing import Any
 import minegen.analysis.sensitivity as sensitivity_module
 import minegen.experiments.runner as runner_module
 from minegen.experiments.definitions import ExperimentDefinition, case_id
-from minegen.experiments.integrity import definition_digest
+from minegen.experiments.integrity import definition_digest, run_request_digest
 from tests.evaluation_support import Mines, copy_of
 from tests.experiment_support import ExperimentStack
 from tests.test_evaluation_snapshot import _config_b, _counted, _refusal
@@ -637,3 +645,128 @@ def test_budget_a_schedule_rate_factor_keeps_its_range_and_a_run_keeps_its_budge
     # a run keeps the budget it was registered with, whatever the server is set to now
     assert shared.run(eid, run["runId"]).json() == run
     shared.close()
+
+
+# --------------------------------------------------------------------------- #
+# PR #70 review 70-01 / 70-02 — a RUN record that does not say what the
+# records it names say (both kinds without a mine: test_experiment_run_records.py)
+# --------------------------------------------------------------------------- #
+def test_70_a_run_record_edited_to_name_another_mine_or_another_parent_is_refused(
+    evaluation_mines: Mines, tmp_path: Path
+) -> None:
+    """Two real mines in one store, a run on each, and a chain of retries on
+    the first. The reviewer's edits of ``run.json`` — the scenario, the
+    content, the parent — and the same made consistent. Before the fix both
+    exports answered 200 with the other mine's name beside this mine's
+    numbers, and the retry of a run that "retried itself" was registered and
+    SUCCEEDED."""
+    mine, other_sid = _two_mines(evaluation_mines, tmp_path / "both")
+    stack = ExperimentStack(mine.store, tmp_path / "experiments")
+    longhole = stack.created(mine.sid, cases=BASE_AND_D120)
+    cut_fill = stack.created(other_sid, cases=BASE_AND_D120)
+    eid, other_eid = longhole["experimentId"], cut_fill["experimentId"]
+    first = stack.finished(eid)
+    theirs = stack.finished(other_eid)
+    second = stack.finished(eid, {"retryOf": first["runId"]})
+    third = stack.finished(eid, {"retryOf": second["runId"]})
+    chain = [first, second, third]
+    assert [run["parentRunId"] for run in chain] == [None, first["runId"], second["runId"]]
+    assert _outcomes(first) == _outcomes(second) == _outcomes(third) != _outcomes(theirs)
+    other_record = json.loads(_experiment_file(stack, other_eid).read_bytes())
+
+    def export(rid: str, fmt: str) -> Any:
+        return stack.client.get(
+            f"/api/v1/experiments/{eid}/runs/{rid}/export", params={"format": fmt}
+        )
+
+    def not_as_registered(rid: str, says: str) -> None:
+        """Looked at, exported as JSON and as CSV, retried: one damaged
+        record, with what is wrong — and its experiment, which is sound and
+        still answers, does not list it."""
+        with _refusing(stack):
+            answers = [
+                stack.run(eid, rid),
+                export(rid, "json"),
+                export(rid, "csv"),
+                stack.start(eid, {"retryOf": rid}),
+            ]
+            listed = stack.experiment(eid).json()
+        for answer in answers:
+            assert _refusal(answer) == DAMAGED, answer.text
+            message = answer.json()["detail"]["message"]
+            assert "is not the record the run was registered with" in message, message
+            assert says in message, message
+        assert listed["integrity"] == {"state": "OK", "problems": []}
+        assert rid not in [run["runId"] for run in listed["runs"]]
+
+    def edited(change: Callable[[dict[str, Any]], Any], says: str, run: dict[str, Any]) -> None:
+        path = _run_dir(stack, eid, run["runId"]) / "run.json"
+        sound = path.read_bytes()
+        _rewrite(path, change)
+        not_as_registered(run["runId"], says)
+        path.write_bytes(sound)
+        assert stack.run(eid, run["runId"]).json() == run
+
+    def parent(rid: str | None, *, recomputed: bool) -> Callable[[dict[str, Any]], None]:
+        def change(d: dict[str, Any]) -> None:
+            d["parentRunId"] = rid
+            if recomputed:
+                d["request"]["requestDigest"] = run_request_digest(d["experimentId"], rid)
+
+        return change
+
+    # ---- 70-01: the inputs. One field, as the reviewer changed it …
+    edited(
+        lambda d: d.update(scenarioId=other_sid),
+        f"the record says scenario '{other_sid}'; its experiment and the capture that names "
+        f"say '{mine.sid}'",
+        first,
+    )
+    edited(
+        lambda d: d.update(contentId=other_record["contentId"]),
+        "names other content than its experiment",
+        first,
+    )
+    # … and every field a run holds of its inputs, consistently the other mine's
+    its_experiment = "its experiment, whose own capture is intact, is of capture"
+    edited(
+        lambda d: d.update(
+            scenarioId=other_sid,
+            snapshotId=other_record["snapshotId"],
+            snapshotDigest=other_record["snapshotDigest"],
+            contentId=other_record["contentId"],
+        ),
+        its_experiment,
+        first,
+    )
+    edited(lambda d: d.update(snapshotDigest="0" * 64), its_experiment, first)
+
+    # ---- 70-02: the parent. The reviewer's two edits …
+    another_request = "the request it was registered by was another"
+    edited(parent(first["runId"], recomputed=False), another_request, first)
+    edited(parent(theirs["runId"], recomputed=False), another_request, first)
+    # … made to agree with the digest of the request
+    edited(parent(first["runId"], recomputed=True), "a run does not retry itself", first)
+    edited(parent(theirs["runId"], recomputed=True), f"experiment '{eid}' has no such run", first)
+    # … on a run that IS a retry: it retries nothing, or its own retry
+    edited(parent(None, recomputed=False), another_request, second)
+    edited(parent(third["runId"], recomputed=False), another_request, second)
+    # … and the first run made a retry of the last: no run is its own ancestor
+    path = _run_dir(stack, eid, first["runId"]) / "run.json"
+    sound = path.read_bytes()
+    _rewrite(path, parent(third["runId"], recomputed=True))
+    for run in chain:
+        not_as_registered(run["runId"], "the runs it retries lead back to one another")
+    path.write_bytes(sound)
+
+    # ---- the records as they were: the chain is what it was, and goes on
+    for run in chain:
+        assert stack.run(eid, run["runId"]).json() == run
+        rows = list(csv.DictReader(io.StringIO(export(run["runId"], "csv").text)))
+        assert {row["parentRunId"] for row in rows} == {run["parentRunId"] or ""}
+        assert {row["scenarioId"] for row in rows} == {mine.sid}
+    fourth = stack.finished(eid, {"retryOf": third["runId"]})
+    assert fourth["parentRunId"] == third["runId"] and _outcomes(fourth) == _outcomes(first)
+    assert stack.run(other_eid, theirs["runId"]).json() == theirs
+    stack.close()
+    mine.close()
