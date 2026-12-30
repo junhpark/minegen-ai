@@ -273,6 +273,56 @@ stored outcomes. `design-selftest` changes the collected run and the reference
 in turn (a value, a state, a missing candidate, two candidates exchanged, a
 baseline moved) and passes only if every change is noticed.
 
+## Objectives of an ended run (Phase 24E, rule 239)
+
+No new gate, marker or authority rule. The directive's ten acceptance items,
+where each is proved, and in which tier:
+
+| item | what is proved | where | tier |
+| --- | --- | --- | --- |
+| E01 | X days `MIN`, Y NPV `MAX`, A(10,100) B(10,100) C(11,99) D(9,90) E(12,110): A · B · D · E are not dominated, C names BOTH rows that dominate it, two rows at one place are both kept | `backend/tests/test_experiment_objectives.py` (`test_e01_…`) | FAST |
+| E02 | minimum NPV 100 and maximum day 10 together: A and B alone are eligible, C says both conditions it is outside of, nothing is "without data"; one condition alone; a condition of 0 | `test_e02_…` | FAST |
+| E03 | 100.001 against 100.002 on one day, one value on two days, one objective fixed, all equal, X and Y exchanged, every order of the rows, two candidates with either as the baseline: decided on the stored numbers, the sets of ids the same; and the decision agrees with one written another way | `test_e03_…` (seven tests) | FAST |
+| E04 | a negative NPV and an NPV of 0, a rate of 0 / `NOT_DEFINED` / `NOT_CONFIGURED`, a number only a condition needs, 0 · 1 · 2 comparable cases, a text / a boolean / NaN / an infinity where a number is stored: units, reasons and the order UNAVAILABLE → OUTSIDE → ELIGIBLE; a missing IRR changes nothing while IRR is not asked about | `test_e04_…` (six tests) | FAST |
+| E05 | the four ways a run ends, a run that has not ended, a damaged result and a damaged baseline, a run record / a final record that is not what was registered, a run asked for under another experiment, an experiment record that changed, a contract this build does not read, a capture that cannot be read: each is the answer of the table in `docs/api.md`; a wrongly connected run makes no plot and no file | `backend/tests/test_experiment_objectives_api.py` (`test_e05_…`, ten tests) | FAST (an in-memory store, no mine) |
+| E06 | the records the PR #69 code wrote; both kinds of run; nine cases and all six questions of the reference; the mine deleted or another in its place; design experiments switched off (a stored design run is answered, a new one stays refused); a retry beside the run it retries — and not one stored byte moves, nothing is evaluated | `test_e06_…` (six tests), `test_asking_…`, `test_the_frontend_fixture_is_what_the_backend_answers` | FAST |
+| E07 | a filter that hides the dominators (the detail still names every one), a point / a row / the detail are one case, cases at one place, a hundred cases, two answers arriving in the wrong order, a run switched while an answer is on its way, a refused answer: nothing of another run or another question is shown, selected or saved | `frontend/src/experiments/objectives.test.ts`, `objectivesView.test.tsx`; `backend/tests/test_shell_e2e.py::test_e07_e08_…` | frontend, e2e gate |
+| E08 | the analysis JSON saved in a real browser is the server's answer byte for byte, read by an ordinary parser and held against the API (conditions, units, raw values, order, dominance) and against the run's own CSV and JSON export, which are what they were; an INSUFFICIENT answer is saved as such | `test_e07_e08_…` | e2e gate |
+| E09 | Korean (the bundle's default) and English, the keyboard alone (the pair opens, takes the focus and gives it back), 1900 / 1440 × 900 / 1280 × 720 without a sideways scroll, every other origin blocked, a hundred cases with 99 dominators listed; then Overview, Layouts, 4D and a walked demo in the same page, and the objectives opened again | `backend/tests/test_shell_e2e.py::test_e09_…` (production bundle), `objectivesView.test.tsx` ("Korean") | e2e gate, frontend |
+| E10 | the 54 answers of the reference on real mines, and the tool's own test on copies of the answers: fourteen planted changes are each noticed (the X and the Y direction turned round, an answer missing, a comparable case missing, two cases taken for each other, a dominator dropped, READY answered as INSUFFICIENT, one case alone judged, a case outside a condition compared, another reason, a case without data counted as left out by a condition, the baseline moved, the order changed, a stored number changed beyond the tolerance) and a fifteenth — a number changed WITHIN the tolerance — is not | `python scripts/phase24_objectives_reference.py` (below); its rules without a mine: `backend/tests/test_phase24_objectives_reference_script.py` | manual (real mines); FAST |
+
+Frontend (`cd frontend && npm test`): the two test files render the pure
+bodies from `experiments/objectives.fixture.json` — answers of the real
+service, written by `python -m tests.objectives_fixture` (run in `backend/`)
+and never edited by hand; `test_the_frontend_fixture_is_what_the_backend_answers`
+fails when the file is not what the service answers. A structural test reads
+the three source files and fails on any use of an objective's direction
+beyond its label: the browser decides nothing.
+
+**The reference (42 + 54).** The 24E reference file is given from outside the
+program (SHA-256 `67e679ab958128b0e9767e2d336efbce5b2125acbc524c23468b6d0b925bd045`);
+it is never written by a script of this repository and never committed. Its
+42 stored cases are the cases of the PR 1 / PR 2 commands above, which are
+unchanged. Its 54 checks — nine runs × six questions — need the real runs:
+
+```bash
+python scripts/phase24_objectives_reference.py --store "$E2_RUN/store" --reference "$REF24E" \
+    --output "$OUT/objectives.json"                       # exit 0: 54 held, the self-test noticed what it must
+python scripts/phase24_objectives_reference.py --check "$OUT/objectives.json" --reference "$REF24E"
+```
+
+The first form copies the four reference mines, makes the nine runs (four
+3 × 3 grids, four economics controls, one pair of candidates designed again),
+asks every question through the API and holds each answer three ways: against
+the tool's own decision of the same stored numbers (written separately from
+`experiments/objectives.py`), against the reference (ids and sets exactly,
+values within relative 1e-9 or absolute 1e-6) and against itself (counts,
+order, units). While the 54 questions are asked it counts every evaluation,
+timeline build, design, world generation, selection and capture — the count
+must be 0 — and holds every file of the mines and of the experiment store
+(path, size, `mtime_ns`, SHA-256) before and after. The second form checks a
+collected file again without a store.
+
 ## Release authority (AC-01A)
 
 `fullAuthority` is a JUDGEMENT over the whole run, not "the mode was full and

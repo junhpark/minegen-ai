@@ -103,28 +103,41 @@ def design(tmp_path: Path) -> Iterator[Stored]:
     built.stack.close()
 
 
+#: name → (what is asked, experiment id, run id, how the run ends on the in-memory inputs)
+GRID_RUNS: dict[str, tuple[dict[str, Any], str, str, str]] = {
+    "costs": (ECONOMIC_GRID, "c0" * 8, "c1" * 8, "SUCCEEDED"),
+    "rates": ({"axes": GRID}, "d0" * 8, "d1" * 8, "PARTIAL"),
+}
+
+
 @dataclass
 class Grid:
-    """Two 3 × 3 what-if runs made by the real runner and the real store on
-    in-memory inputs: ``costs`` ended whole (every case on the same day, four
-    of them with a rate), ``rates`` ended with eight outcomes that are not
-    available."""
+    """What-if runs made by the real runner and the real store on in-memory
+    inputs. By default two 3 × 3 runs: ``costs`` ended whole (every case on
+    the same day, four of them with a rate), ``rates`` ended with eight
+    outcomes that are not available."""
 
     stack: ExperimentStack
-    costs: tuple[str, str]
-    rates: tuple[str, str]
+    runs: dict[str, tuple[str, str]]
+
+    @property
+    def costs(self) -> tuple[str, str]:
+        return self.runs["costs"]
+
+    @property
+    def rates(self) -> tuple[str, str]:
+        return self.runs["rates"]
 
 
-def _grid_store(root: Path) -> Grid:
+def _grid_store(
+    root: Path, wanted: dict[str, tuple[dict[str, Any], str, str, str]] | None = None
+) -> Grid:
     store = ExperimentStore(root / "experiments")
     made: dict[str, tuple[str, str]] = {}
-    captured = False
-    for name, body, experiment_id, run_id, ends in (
-        ("costs", ECONOMIC_GRID, "c0" * 8, "c1" * 8, "SUCCEEDED"),
-        ("rates", {"axes": GRID}, "d0" * 8, "d1" * 8, "PARTIAL"),
-    ):
-        # ONE capture for both — in US dollars, as the in-memory assumptions are
-        capture = _snapshot_record().model_copy(update={"currency_code": "USD"})
+    # ONE capture for all — in US dollars, as the in-memory assumptions are
+    capture = _snapshot_record().model_copy(update={"currency_code": "USD"})
+    store.publish_snapshot(capture)
+    for name, (body, experiment_id, run_id, ends) in (wanted or GRID_RUNS).items():
         experiment = experiment_record(body).model_copy(
             update={
                 "experiment_id": experiment_id,
@@ -135,18 +148,15 @@ def _grid_store(root: Path) -> Grid:
         )
         assert experiment_problems(experiment, capture) == []
         assert experiment.units.currency == capture.currency_code == "USD"
-        if not captured:
-            store.publish_snapshot(capture)
-            captured = True
         store.publish_experiment(experiment)
         run = run_record(experiment, run_id)
         execution = RunExecution(run, store, owner="test")
         store.create_run(run, execution.progress())
-        assert execution.execute(_snapshot).status == ends
+        assert execution.execute(_snapshot).status == ends, name
         made[name] = (experiment_id, run_id)
     stack = ExperimentStack(ScenarioStore(root / "scenarios"), root / "experiments")
     stack.service.start()
-    return Grid(stack, made["costs"], made["rates"])
+    return Grid(stack, made)
 
 
 @pytest.fixture

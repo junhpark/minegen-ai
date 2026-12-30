@@ -3410,3 +3410,748 @@ def _assert_shell_alive_with_mine(page: Any, where: str) -> None:
     """The application shell around an open (editable) mine is still mounted."""
     for testid in ("ribbon-band", "controls-column", "results-column", "flow-graph"):
         assert page.locator(f'[data-testid="{testid}"]').count() == 1, f"{testid} gone {where}"
+
+
+# --------------------------------------------------------------------------- #
+# Phase 24E (rule 239) — two objectives over an ended run, in a real browser
+# (E07 – E09)
+# --------------------------------------------------------------------------- #
+OBJECTIVES = '[data-testid="objectives"]'
+#: a Korean name: what is saved keeps it as it was written
+GRID_NAME = "목적 지표 격자 실험"
+OBJECTIVES_COUNTS = '[data-testid="objectives-counts"]'
+DAY_NPV = "x=firstProductionDay&y=planningNpv"
+
+
+def _objectives_bytes(stack: dict[str, Any], eid: str, rid: str, query: str) -> bytes:
+    """What the server answers a question with — the bytes, as they are sent."""
+    url = f"{stack['api']}/api/v1/experiments/{eid}/runs/{rid}/objectives?{query}"
+    with urllib.request.urlopen(url, timeout=60) as res:
+        body: bytes = res.read()
+    return body
+
+
+def _objectives_rows(page: Any) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = page.eval_on_selector_all(
+        '[data-testid="objectives-row"]', "els => els.map(e => ({...e.dataset}))"
+    )
+    return rows
+
+
+def _objectives_counts(page: Any) -> dict[str, str]:
+    counts: dict[str, str] = page.eval_on_selector_all(
+        '[data-testid="objectives-count"]',
+        "els => Object.fromEntries(els.map(e => [e.dataset.count, "
+        "e.querySelector('.readout').textContent]))",
+    )
+    return counts
+
+
+def _marks_of(answer: dict[str, Any]) -> list[tuple[str, str]]:
+    """(case, state) for every row of an answer, as the page names a state."""
+
+    def mark(row: dict[str, Any]) -> str:
+        if row["eligibility"] != "ELIGIBLE":
+            return str(row["eligibility"])
+        return str(row["dominance"]) if answer["state"] == "READY" else "UNJUDGED"
+
+    return [(row["caseId"], mark(row)) for row in answer["rows"]]
+
+
+def _assert_objectives_show(page: Any, answer: dict[str, Any], run_id: str) -> None:
+    """The page shows THIS answer: its run, its counts and the state of every
+    row — nothing of another question or another run."""
+    page.wait_for_selector(f'{OBJECTIVES}[data-run="{run_id}"] {OBJECTIVES_COUNTS}')
+    coverage = answer["coverage"]
+    wanted = {
+        "total": str(coverage["total"]),
+        "unavailable": str(coverage["unavailable"]),
+        "outside": str(coverage["outside"]),
+        "eligible": str(coverage["eligible"]),
+        "nonDominated": (
+            "Not judged" if coverage["nonDominated"] is None else str(coverage["nonDominated"])
+        ),
+    }
+    page.wait_for_function(
+        """wanted => {
+            const cards = [...document.querySelectorAll('[data-testid="objectives-count"]')]
+            return cards.length === 5 && cards.every(
+                c => c.querySelector('.readout').textContent === wanted[c.dataset.count])
+        }""",
+        arg=wanted,
+    )
+    assert [(r["case"], r["mark"]) for r in _objectives_rows(page)] == _marks_of(answer)
+
+
+def _dominators_from_export(cases: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """Who dominates whom over first production day (earlier is better) and
+    planning NPV (larger is better), from the cases of a run's EXPORT — read
+    by another parser and decided by other code than the application's."""
+    points = [
+        (c["caseId"], c["outcome"]["firstProductionDay"], c["outcome"]["planningNpv"])
+        for c in cases
+    ]
+    return {
+        mine: [
+            other
+            for other, other_day, other_npv in points
+            if other != mine
+            and other_day <= day
+            and other_npv >= npv
+            and (other_day, other_npv) != (day, npv)
+        ]
+        for mine, day, npv in points
+    }
+
+
+class _HeldObjectives:
+    """The questions the page asks, under the test's control: while armed
+    they are parked and answered ONE at a time, in the order the test
+    chooses — a late answer and an answer that never comes, made on purpose."""
+
+    def __init__(self, page: Any) -> None:
+        self.armed = False
+        self.fail_next = False
+        self.asked: list[str] = []
+        self.parked: list[Any] = []
+        page.route(re.compile(r"/objectives\?"), self._handle)
+
+    def _handle(self, route: Any) -> None:
+        self.asked.append(route.request.url)
+        assert route.request.method == "GET", "a question was not a GET"
+        if self.fail_next:
+            self.fail_next = False
+            route.abort()
+        elif self.armed:
+            self.parked.append(route)
+        else:
+            route.continue_()
+
+    def wait_parked(self, page: Any, count: int) -> None:
+        deadline = time.monotonic() + 60.0
+        while len(self.parked) < count:
+            assert time.monotonic() < deadline, f"{len(self.parked)} of {count} questions parked"
+            page.wait_for_timeout(100)
+
+    def answer(self, page: Any, index: int) -> None:
+        self.parked.pop(index).continue_()
+        page.wait_for_timeout(700)
+
+
+def test_e07_e08_the_objectives_of_an_ended_run_in_a_browser_selected_saved_and_never_stale(
+    chromium: Any, stack: dict[str, Any], experiment_mine: dict[str, Any], tmp_path: Path
+) -> None:
+    """Directive §8 E07 / E08, in a real browser over the real API. The
+    objectives of a run are asked for when the person opens that view and not
+    before, with a GET and nothing else. What the page shows is the server's
+    answer: the counts, the state of every row, the cases that dominate a
+    row — also the ones a filter hides — and the two stored numbers of a pair.
+    A point, a row and the detail are one case; every case drawn at the same
+    place is reached with the keyboard. A question is applied explicitly: a
+    bound that is no number is refused where it is typed, a changed form is
+    said and cannot be saved. Answers that arrive late — for an earlier bound
+    or for another run — are never shown in place of the newest question, an
+    answer that does not come leaves no earlier one in its place, and an
+    ended run is not asked about again and again. The saved analysis is the
+    server's own bytes; it and the run's CSV and JSON export say the same raw
+    values. The mine and the experiment store are untouched by all of it."""
+    sid, name = experiment_mine["sid"], experiment_mine["name"]
+    data_dir: Path = stack["data_dir"]
+    revision = _api_call(stack, "GET", f"/scenarios/{sid}/analysis")[1]["sources"][
+        "scenarioRevision"
+    ]
+    head = {"kind": "WHAT_IF", "expectedScenarioRevision": revision}
+
+    def ended(body: dict[str, Any], runs: int = 1) -> tuple[str, list[str]]:
+        status, experiment = _api_call(stack, "POST", f"/scenarios/{sid}/experiments", body)
+        assert status == 201, experiment
+        made = []
+        for _ in range(runs):
+            status, run = _api_call(
+                stack, "POST", f"/experiments/{experiment['experimentId']}/runs", {}
+            )
+            assert status == 202, run
+            done = _wait_api_run(stack, experiment["experimentId"], run["runId"])
+            assert done["status"] == "SUCCEEDED", done["status"]
+            made.append(str(run["runId"]))
+        return str(experiment["experimentId"]), made
+
+    grid_id, (run_a, run_b) = ended(
+        {
+            **head,
+            "name": GRID_NAME,
+            "axes": [
+                {"key": "developmentRate", "values": [0.8, 1.0, 1.2]},
+                {"key": "miningRate", "values": [0.8, 1.0, 1.2]},
+            ],
+        },
+        runs=2,
+    )
+    # six cases that differ in a cost only: one day and one mine life for all
+    same_id, (same_run,) = ended(
+        {
+            **head,
+            "name": "Objectives same place",
+            "cases": [{"label": "BASE", "factors": {}}]
+            + [{"factors": {"developmentCost": 1 + n / 10}} for n in range(1, 6)],
+        }
+    )
+    answer = json.loads(_objectives_bytes(stack, grid_id, run_a, DAY_NPV))
+    assert answer["state"] == "READY" and answer["coverage"]["eligible"] == 9
+    dominated = next(r for r in answer["rows"] if r["dominatedByCaseIds"])
+    front = answer["frontCaseIds"]
+    mine_before = _tree(experiment_mine["dir"])
+    store_before = _tree(data_dir / "experiments")
+
+    context = chromium.new_context(viewport={"width": 1900, "height": 1100}, accept_downloads=True)
+    guard = _ExternalGuard(context, (stack["web"], stack["api"]))
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    seen = _experiment_requests(page)
+    held = _HeldObjectives(page)
+    try:
+        _open_saved(page, stack["web"], name, "SCHEDULE", "DONE")
+        _open_experiments(page)
+        page.click(f'[data-testid="experiment-history-item"][data-experiment="{grid_id}"]')
+        assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+        page.select_option('[data-testid="experiment-run-select"]', run_a)
+        page.wait_for_selector('[data-testid="experiment-heat-cell"]')
+        # -- opened by the person, and not before -------------------------------- #
+        switch = page.locator('[data-testid="experiment-view-switch"]')
+        assert switch.get_attribute("data-view") == "RESULTS"
+        page.wait_for_timeout(SETTLE_MS)
+        assert held.asked == [], "the objectives were asked for before the view was opened"
+        posts = len([r for r in seen if r.method == "POST"])
+        page.click('[data-testid="experiment-view-objectives"]')
+        _assert_objectives_show(page, answer, run_a)
+        assert switch.get_attribute("data-view") == "OBJECTIVES"
+        # the axes are always sent; a condition that is not set is not sent
+        assert [url.split("/api/v1")[1] for url in held.asked] == [
+            f"/experiments/{grid_id}/runs/{run_a}/objectives?{DAY_NPV}"
+        ]
+        assert page.locator(OBJECTIVES).get_attribute("data-state") == "READY"
+        assert page.locator('[data-testid="objectives-currency"]').inner_text() == "USD"
+        # what the run had before is still there, beside the new view
+        for testid in ("experiment-export-csv", "experiment-export-json", "experiment-run-select"):
+            assert page.locator(f'[data-testid="{testid}"]').is_enabled(), testid
+        # an ended run is not asked about again and again
+        page.wait_for_timeout(3 * SETTLE_MS)
+        assert len(held.asked) == 1
+
+        # -- E07: a point, a row and the detail are ONE case ---------------------- #
+        points = page.locator('[data-testid="objectives-point"]')
+        assert points.count() == 9
+        assert page.locator('[data-testid="objectives-point-baseline"]').count() == 1
+        target = dominated["caseId"]
+        page.locator(f'[data-testid="objectives-point"][data-case="{target}"]').click()
+        page.wait_for_selector(f'[data-testid="objectives-row"][data-case="{target}"]'
+                               '[data-selected="true"]')  # fmt: skip
+        detail = page.locator('[data-testid="objectives-selected"]')
+        assert detail.get_attribute("data-case") == target
+        # the baseline is the run's: selecting a case never moves it
+        baseline_rows = [r["case"] for r in _objectives_rows(page) if r["baseline"] == "true"]
+        assert baseline_rows == [answer["source"]["baselineCaseId"]]
+        # the stored numbers, as they are stored, beside the rounded ones
+        stored = page.locator('[data-testid="objectives-selected-values"]').inner_text()
+        assert repr(dominated["values"]["planningNpv"]) in stored
+        assert repr(dominated["values"]["firstProductionDay"]) in stored
+        # with the keyboard: a point is a button
+        other = front[0]
+        page.locator(f'[data-testid="objectives-point"][data-case="{other}"]').focus()
+        page.keyboard.press("Enter")
+        page.wait_for_selector(f'[data-testid="objectives-row"][data-case="{other}"]'
+                               '[data-selected="true"]')  # fmt: skip
+        assert page.locator('[data-testid="objectives-selected-dominators"]').count() == 0
+        # a row selects the point
+        page.locator(
+            f'[data-testid="objectives-row"][data-case="{target}"] '
+            '[data-testid="objectives-row-select"]'
+        ).click()
+        assert (
+            page.locator(f'[data-testid="objectives-point"][data-case="{target}"]').get_attribute(
+                "data-selected"
+            )
+            == "true"
+        )
+
+        # -- every case that dominates, also behind a filter; the pair ------------ #
+        listed = [
+            b.get_attribute("data-case")
+            for b in page.locator('[data-testid="objectives-dominator"]').all()
+        ]
+        assert listed == dominated["dominatedByCaseIds"]
+        page.select_option('[data-testid="objectives-filter"]', "DOMINATED")
+        hidden = [c for c in dominated["dominatedByCaseIds"] if c in front]
+        assert hidden, "this mine's grid has no dominated case under a non-dominated one"
+        rows_now = {r["case"] for r in _objectives_rows(page)}
+        assert not rows_now & set(front) and target in rows_now
+        # the counts are the answer's — a filter lists rows, it judges nothing
+        assert _objectives_counts(page)["nonDominated"] == str(len(front))
+        dominator = page.locator(f'[data-testid="objectives-dominator"][data-case="{hidden[0]}"]')
+        dominator.focus()
+        page.keyboard.press("Enter")
+        pair = page.locator('[data-testid="objectives-pair"]')
+        pair.wait_for()
+        assert pair.get_attribute("data-other") == hidden[0]
+        page.wait_for_function(
+            "document.activeElement && document.activeElement.getAttribute('data-testid')"
+            " === 'objectives-pair'"
+        )
+        by_id = {r["caseId"]: r for r in answer["rows"]}
+        pair_text = pair.inner_text()
+        for case_id in (target, hidden[0]):
+            assert repr(by_id[case_id]["values"]["planningNpv"]) in pair_text
+        lines = page.eval_on_selector_all(
+            '[data-testid="objectives-pair-line"]',
+            "els => els.map(e => [e.dataset.metric, e.dataset.same])",
+        )
+        assert lines == [
+            [key, str(by_id[target]["values"][key] == by_id[hidden[0]]["values"][key]).lower()]
+            for key in ("firstProductionDay", "planningNpv")
+        ]
+        page.keyboard.press("Tab")
+        page.keyboard.press("Enter")  # the Close button of the pair
+        pair.wait_for(state="detached")
+        page.wait_for_function(
+            "document.activeElement && document.activeElement.getAttribute('data-testid')"
+            " === 'objectives-dominator'"
+        )
+        # the selected row is hidden by a filter: said, with the way back
+        page.select_option('[data-testid="objectives-filter"]', "NON_DOMINATED")
+        page.wait_for_selector('[data-testid="objectives-selected-hidden"]')
+        assert detail.get_attribute("data-case") == target
+        page.click('[data-testid="objectives-show-selected"]')
+        page.wait_for_selector('[data-testid="objectives-selected-hidden"]', state="detached")
+        assert len(_objectives_rows(page)) == 9
+        assert len(held.asked) == 1, "looking at an answer asked the server again"
+
+        # -- a question is applied explicitly ------------------------------------- #
+        save = page.locator('[data-testid="objectives-save"]')
+        apply = page.locator('[data-testid="objectives-apply"]')
+        assert save.is_enabled() and apply.is_disabled()
+        bound = page.locator('[data-testid="objectives-maxFirstProductionDay"]')
+        bound.fill("soon")
+        assert (
+            "is not a number"
+            in page.locator('[data-testid="objectives-bound-problem"]').inner_text()
+        )
+        assert apply.is_disabled() and save.is_disabled()
+        days = sorted(r["values"]["firstProductionDay"] for r in answer["rows"])
+        by_day = repr(days[5])  # a bound ON a stored value: that case is kept
+        bound.fill(by_day)
+        page.wait_for_selector('[data-testid="objectives-dirty"]')
+        assert save.is_disabled() and apply.is_enabled()
+        assert len(held.asked) == 1, "typing asked the server"
+        # what is shown is still the applied answer, and says which
+        assert (
+            "No condition is set"
+            in page.locator('[data-testid="objectives-question"]').inner_text()
+        )
+        apply.click()
+        bounded = json.loads(
+            _objectives_bytes(stack, grid_id, run_a, f"{DAY_NPV}&maxFirstProductionDay={by_day}")
+        )
+        _assert_objectives_show(page, bounded, run_a)
+        assert held.asked[-1].endswith(f"{DAY_NPV}&maxFirstProductionDay={by_day}")
+        assert bounded["coverage"]["outside"] == sum(1 for d in days if d > days[5]) > 0
+        page.wait_for_selector('[data-testid="objectives-dirty"]', state="detached")
+        assert save.is_enabled()
+
+        # -- late answers: an earlier bound never over a later one ---------------- #
+        held.armed = True
+        first, second = repr(days[0]), repr(days[8])
+        bound.fill(first)
+        apply.click()
+        held.wait_parked(page, 1)
+        # nothing is shown for a question that has not been answered
+        page.wait_for_selector('[data-testid="objectives-pending"]')
+        assert page.locator(OBJECTIVES_COUNTS).count() == 0 and save.is_disabled()
+        bound.fill(second)
+        apply.click()
+        held.wait_parked(page, 2)
+        held.answer(page, 1)  # the LATER question is answered first
+        latest = json.loads(
+            _objectives_bytes(stack, grid_id, run_a, f"{DAY_NPV}&maxFirstProductionDay={second}")
+        )
+        _assert_objectives_show(page, latest, run_a)
+        held.answer(page, 0)  # … and the earlier one arrives after it
+        _assert_objectives_show(page, latest, run_a)
+        assert f"≤ {days[8]} d" in page.locator('[data-testid="objectives-question"]').inner_text()
+
+        # -- another run: its own answer, never the other run's ------------------- #
+        page.select_option('[data-testid="experiment-run-select"]', run_b)
+        held.wait_parked(page, 1)
+        page.select_option('[data-testid="experiment-run-select"]', run_a)
+        held.wait_parked(page, 2)
+        assert run_b in held.parked[0].request.url and run_a in held.parked[1].request.url
+        held.answer(page, 1)
+        _assert_objectives_show(page, latest, run_a)
+        held.answer(page, 0)  # the answer for run B arrives while run A is open
+        _assert_objectives_show(page, latest, run_a)
+        assert page.locator(OBJECTIVES).get_attribute("data-run") == run_a
+        held.armed = False
+        page.select_option('[data-testid="experiment-run-select"]', run_b)
+        of_b = json.loads(
+            _objectives_bytes(stack, grid_id, run_b, f"{DAY_NPV}&maxFirstProductionDay={second}")
+        )
+        assert of_b["source"]["runId"] == run_b
+        _assert_objectives_show(page, of_b, run_b)
+
+        # -- an answer that does not come leaves no earlier one in its place ------ #
+        held.fail_next = True
+        page.click('[data-testid="objectives-reset-conditions"]')
+        problem = page.locator('[data-testid="objectives-problem"]')
+        problem.wait_for()
+        assert "The server did not answer this question" in problem.inner_text()
+        assert page.locator(OBJECTIVES_COUNTS).count() == 0
+        assert page.locator('[data-testid="objectives-table"]').count() == 0
+        assert save.is_disabled()
+        assert bound.input_value() == ""  # the two conditions were cleared; the axes stay
+        page.click('[data-testid="objectives-ask-again"]')
+        plain_b = json.loads(_objectives_bytes(stack, grid_id, run_b, DAY_NPV))
+        _assert_objectives_show(page, plain_b, run_b)
+
+        # -- E08: the saved analysis is the server's own answer -------------------- #
+        with page.expect_download() as saved:
+            save.click()
+        analysis_path = tmp_path / saved.value.suggested_filename
+        saved.value.save_as(analysis_path)
+        assert run_b in analysis_path.name and "objectives" in analysis_path.name
+        assert analysis_path.suffix == ".json"
+        assert analysis_path.read_bytes() == _objectives_bytes(stack, grid_id, run_b, DAY_NPV)
+        document = json.loads(analysis_path.read_text(encoding="utf-8"))
+        assert document["format"] == "experiment-objectives-v1"
+        assert document["source"]["runId"] == run_b and document["x"]["key"] == "firstProductionDay"
+        # … and it says what the run's own export says, case for case, raw
+        with page.expect_download() as saved_json:
+            page.click('[data-testid="experiment-export-json"]')
+        export_path = tmp_path / saved_json.value.suggested_filename
+        saved_json.value.save_as(export_path)
+        export = json.loads(export_path.read_text(encoding="utf-8"))
+        with page.expect_download() as saved_csv:
+            page.click('[data-testid="experiment-export-csv"]')
+        csv_path = tmp_path / saved_csv.value.suggested_filename
+        saved_csv.value.save_as(csv_path)
+        import csv as csv_module
+
+        table = list(csv_module.DictReader(csv_path.read_text(encoding="utf-8").splitlines()))
+        assert len(document["rows"]) == len(export["cases"]) == len(table) == 9
+        for row, case, line in zip(document["rows"], export["cases"], table, strict=True):
+            assert row["caseId"] == case["caseId"] == line["caseId"]
+            for key in ("planningNpv", "firstProductionDay", "mineDurationDays"):
+                assert row["values"][key] == case["outcome"][key] == float(line[key]), key
+            assert (
+                row["values"]["undiscountedNetCashflow"]
+                == (case["outcome"]["undiscountedNetCashflow"])
+            )
+        assert (
+            export["units"]["currency"]
+            == document["source"]["currencyCode"]
+            == table[0]["currencyCode"]
+        )
+        # who dominates whom, worked out again from the EXPORT alone
+        assert document["coverage"]["eligible"] == 9 and document["state"] == "READY"
+        by = _dominators_from_export(export["cases"])
+        for row in document["rows"]:
+            assert row["dominatedByCaseIds"] == by[row["caseId"]], row["caseId"]
+        assert document["frontCaseIds"] == [
+            c["caseId"] for c in export["cases"] if not by[c["caseId"]]
+        ]
+        # the Korean name of the experiment is what it was, in both documents
+        assert document["source"]["experimentName"] == export["experiment"]["name"] == GRID_NAME
+        assert GRID_NAME in analysis_path.read_text(encoding="utf-8")
+        assert GRID_NAME in export_path.read_text(encoding="utf-8")
+        assert str(data_dir) not in analysis_path.read_text(encoding="utf-8")
+        # an answer that judges nothing is an answer: it is saved as one
+        page.locator('[data-testid="objectives-minPlanningNpv"]').fill("1e18")
+        apply.click()
+        page.wait_for_selector(f'{OBJECTIVES}[data-state="INSUFFICIENT"] {OBJECTIVES_COUNTS}')
+        assert _objectives_counts(page)["nonDominated"] == "Not judged"
+        with page.expect_download() as saved_none:
+            save.click()
+        none_path = tmp_path / saved_none.value.suggested_filename
+        saved_none.value.save_as(none_path)
+        nothing = json.loads(none_path.read_text(encoding="utf-8"))
+        assert nothing["state"] == "INSUFFICIENT" and nothing["frontCaseIds"] == []
+        assert nothing["constraints"]["minPlanningNpv"]["value"] == 1e18
+        assert none_path.name != analysis_path.name  # another question, another file
+
+        # -- E07: every case at the same place is reached with the keyboard ------- #
+        page.click(f'[data-testid="experiment-history-item"][data-experiment="{same_id}"]')
+        assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+        # another experiment opens on its results; its objectives are opened again
+        assert page.locator('[data-testid="experiment-view-switch"]').get_attribute(
+            "data-view"
+        ) == "RESULTS"  # fmt: skip
+        page.click('[data-testid="experiment-view-objectives"]')
+        page.wait_for_selector(f'{OBJECTIVES}[data-run="{same_run}"] {OBJECTIVES_COUNTS}')
+        page.select_option('[data-testid="objectives-y"]', "mineDurationDays")
+        apply.click()
+        stacked = json.loads(
+            _objectives_bytes(stack, same_id, same_run, "x=firstProductionDay&y=mineDurationDays")
+        )
+        _assert_objectives_show(page, stacked, same_run)
+        # the same two values in all six: none dominates another, all are kept
+        assert stacked["coverage"]["nonDominated"] == 6
+        assert (
+            "shorter mine life" in page.locator('[data-testid="objectives-life-note"]').inner_text()
+        )
+        assert page.locator('[data-testid="objectives-constant"]').count() == 2
+        stack_points = page.locator('[data-testid="objectives-point"]')
+        assert stack_points.count() == 6
+        assert {p.get_attribute("data-stack") for p in stack_points.all()} == {"6"}
+        # (U+00D7, the multiplication sign: six cases at this place)
+        assert page.locator('[data-testid="objectives-point-stack"]').text_content() == "\u00d76"
+        case_ids = [row["caseId"] for row in stacked["rows"]]
+        for case_id in case_ids:  # each of the six, with the keyboard
+            page.locator(f'[data-testid="objectives-point"][data-case="{case_id}"]').focus()
+            page.keyboard.press("Enter")
+            page.wait_for_selector(
+                f'[data-testid="objectives-row"][data-case="{case_id}"][data-selected="true"]'
+            )
+        # … and a click on the place goes through them one after another (the
+        # click is made AT the place — the mark's own hit area, not the middle of
+        # a point with its label — and whichever of the six lies on top takes it)
+        place = '[data-testid="objectives-point"][data-selected="true"] '
+        place += '[data-testid="objectives-point-hit"]'
+        chosen = []
+        for _ in case_ids:
+            page.locator(place).click(force=True)
+            chosen.append(
+                page.locator('[data-testid="objectives-selected"]').get_attribute("data-case")
+            )
+        assert sorted(chosen) == sorted(case_ids)
+
+        # -- another Analysis tab and back: the view is as it was left ------------ #
+        asked = len(held.asked)
+        page.locator('[data-testid="analysis-center"] [role="tab"]', has_text="Overview").click()
+        page.wait_for_selector('[data-testid="analysis-kpis"]', timeout=JOB_TIMEOUT_MS)
+        assert page.locator(EXPERIMENTS).is_hidden()
+        page.wait_for_timeout(SETTLE_MS)
+        assert len(held.asked) == asked, (
+            "the objectives were asked for while their screen was hidden"
+        )
+        page.locator('[data-testid="analysis-center"] [role="tab"]', has_text="Experiments").click()
+        _assert_objectives_show(page, stacked, same_run)
+
+        # looking is reading: no POST since the view was opened, nothing written
+        assert len([r for r in seen if r.method == "POST"]) == posts
+        assert all("/objectives?" not in r.url or r.method == "GET" for r in seen)
+        assert errors == [], errors
+        assert guard.problems() == []
+    finally:
+        context.close()
+    assert _tree(data_dir / "experiments") == store_before, "asking changed the experiment store"
+    assert _tree(experiment_mine["dir"]) == mine_before, "asking changed the mine"
+    work = data_dir / "experiments-work"
+    assert not work.exists() or list(work.iterdir()) == []
+
+
+def test_e09_objectives_in_the_production_bundle_korean_narrow_a_hundred_cases_and_back_to_walk(
+    chromium: Any,
+    stack: dict[str, Any],
+    production: dict[str, Any],
+    experiment_mine: dict[str, Any],
+) -> None:
+    """Directive §8 E09 (and the hundred rows of E07) on the production
+    bundle, with every other origin blocked. The view starts in Korean (the
+    bundle's default) with the glossary's words and never calls a
+    non-dominated case the best one; a hundred cases are listed, each a point
+    a keyboard reaches, and a case dominated by ninety-nine others lists all
+    of them; at 1440 × 900 and 1280 × 720 the page never scrolls sideways.
+    After it the other Analysis tabs, the 4D view and a running Walk work as
+    they did, and the view is opened again from the experiment."""
+    sid, name = experiment_mine["sid"], experiment_mine["name"]
+    revision = _api_call(stack, "GET", f"/scenarios/{sid}/analysis")[1]["sources"][
+        "scenarioRevision"
+    ]
+    status, hundred = _api_call(
+        stack,
+        "POST",
+        f"/scenarios/{sid}/experiments",
+        {
+            "kind": "WHAT_IF",
+            "expectedScenarioRevision": revision,
+            "name": "A hundred cases, two objectives",
+            "cases": [{"label": "BASE", "factors": {}}]
+            + [{"factors": {"developmentCost": 1 + n / 1000}} for n in range(1, 100)],
+        },
+    )
+    assert status == 201, hundred
+    eid = str(hundred["experimentId"])
+    status, registered = _api_call(stack, "POST", f"/experiments/{eid}/runs", {})
+    assert status == 202, registered
+    rid = str(registered["runId"])
+    assert _wait_api_run(stack, eid, rid)["status"] == "SUCCEEDED"
+    answer = json.loads(_objectives_bytes(stack, eid, rid, DAY_NPV))
+    # one day for all, a larger cost a smaller value: the baseline alone is not dominated
+    assert answer["coverage"]["nonDominated"] == 1 and answer["x"]["constant"] is True
+    last = answer["rows"][-1]
+    assert len(last["dominatedByCaseIds"]) == 99
+
+    with _session(chromium, production, locale=None) as (page, errors, guard):
+        page.set_viewport_size({"width": 1900, "height": 1100})
+        page.goto(production["web"])
+        page.wait_for_selector('[data-testid="flow-graph"]', timeout=60_000)
+        assert page.locator("html").get_attribute("lang") == "ko"
+        page.click("header button[aria-haspopup]")
+        page.click('[role="menu"] [role="menuitem"]:has-text("열기")')
+        page.locator('[role="menu"] ul [role="menuitem"]', has_text=name).first.click()
+        _wait_glyph(page, "SCHEDULE", "DONE")
+        _open_experiments(page)
+        page.click(f'[data-testid="experiment-history-item"][data-experiment="{eid}"]')
+        assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+        view = page.locator('[data-testid="experiment-view-objectives"]')
+        assert view.inner_text().strip() == "목적 지표 비교"
+        view.click()
+        page.wait_for_selector(f'{OBJECTIVES}[data-run="{rid}"] {OBJECTIVES_COUNTS}')
+        # -- the words of the glossary; never "the best" ------------------------- #
+        shown = page.locator(OBJECTIVES).inner_text()
+        for korean in (
+            "목적 지표 비교",
+            "분석 JSON 저장",
+            "적용",
+            "조건 초기화",
+            "전체 케이스",
+            "자료 부족",
+            "조건 제외",
+            "적격",
+            "비지배",
+            "지배됨",
+            "작을수록 좋음",
+            "클수록 좋음",
+            "가정 변화에 따른 결과입니다. 현장에서 달성 가능한 설계인지는 별도 검토가 필요합니다.",
+            "선택한 두 지표에서 이 케이스보다 한쪽은 더 좋고 다른 쪽은 적어도 같은 케이스가",
+        ):
+            assert korean in shown, korean
+        for never in ("최적안", "추천", "안전성 검증 완료"):
+            assert never not in shown, never
+        counts = _objectives_counts(page)
+        assert (counts["total"], counts["eligible"], counts["nonDominated"]) == ("100", "100", "1")
+
+        # -- a hundred cases: listed, drawn, each a button ------------------------ #
+        assert len(_objectives_rows(page)) == 100
+        points = page.locator('[data-testid="objectives-point"]')
+        assert points.count() == 100
+        assert points.evaluate_all("els => els.every(e => e.tabIndex === 0)")
+        last_row = page.locator(f'[data-testid="objectives-row"][data-case="{last["caseId"]}"]')
+        last_row.scroll_into_view_if_needed()
+        assert last_row.locator('[data-testid="objectives-row-dominator"]').count() == 3
+        assert "96" in last_row.locator('[data-testid="objectives-row-more"]').inner_text()
+        # with the keyboard alone: choose the row, then every dominator is there
+        last_row.locator('[data-testid="objectives-row-select"]').focus()
+        page.keyboard.press("Enter")
+        dominators = page.locator('[data-testid="objectives-dominator"]')
+        assert dominators.count() == 99
+        dominators.first.focus()
+        page.keyboard.press("Enter")
+        pair = page.locator('[data-testid="objectives-pair"]')
+        pair.wait_for()
+        page.wait_for_function(
+            "document.activeElement && document.activeElement.getAttribute('data-testid')"
+            " === 'objectives-pair'"
+        )
+        assert "값이 같음" in pair.inner_text()  # the same day in both
+        page.keyboard.press("Tab")
+        page.keyboard.press("Enter")
+        pair.wait_for(state="detached")
+        page.wait_for_function(
+            "document.activeElement && document.activeElement.getAttribute('data-testid')"
+            " === 'objectives-dominator'"
+        )
+
+        # -- the widths of the directive: the page never scrolls sideways --------- #
+        layouts = set()
+        for size in ((1900, 1100), (1440, 900), (1280, 720)):
+            page.set_viewport_size({"width": size[0], "height": size[1]})
+            page.wait_for_timeout(350)
+            assert not page.evaluate(
+                "document.documentElement.scrollWidth > document.documentElement.clientWidth"
+            ), f"the page scrolls sideways at {size}"
+            box = page.locator(OBJECTIVES).bounding_box()
+            assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= size[0]
+            layouts.add(page.locator(EXPERIMENTS).get_attribute("data-layout"))
+            plot = page.locator('[data-testid="objectives-plot"]').bounding_box()
+            assert plot is not None and plot["width"] <= box["width"]
+        assert "NARROW" in layouts and len(layouts) >= 2, layouts
+        # narrow: the form, the counts, the plot and the table are all still there
+        for testid in (
+            "objectives-form",
+            "objectives-counts",
+            "objectives-plot",
+            "objectives-table",
+        ):
+            assert page.locator(f'[data-testid="{testid}"]').count() == 1, testid
+        page.set_viewport_size({"width": 1900, "height": 1100})
+
+        # -- English, and the same answer ------------------------------------------ #
+        # (the language switch draws the application again: the open run is found
+        # again, and the objectives view — which only ever opens because someone
+        # opened it — is opened by the person again and asks again)
+        page.click('[data-testid="locale-switch"] [data-locale="en"]')
+        assert page.locator("html").get_attribute("lang") == "en"
+        page.wait_for_selector(f'[data-testid="experiment-detail"][data-experiment="{eid}"]')
+        assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+        assert page.locator('[data-testid="experiment-view-switch"]').get_attribute(
+            "data-view"
+        ) == "RESULTS"  # fmt: skip
+        assert page.locator(OBJECTIVES).count() == 0
+        view = page.locator('[data-testid="experiment-view-objectives"]')
+        # (the button is drawn in capitals: its text is read, not its drawing)
+        assert (view.text_content() or "").strip() == "Objective comparison"
+        view.click()
+        page.wait_for_selector(f'{OBJECTIVES}[data-run="{rid}"] {OBJECTIVES_COUNTS}')
+        english = page.locator(OBJECTIVES).inner_text()
+        for word in (
+            "Objective comparison",
+            "Non-dominated",
+            "Dominated",
+            "Save the analysis as JSON",
+        ):
+            # (a button is drawn in capitals: the words are compared, not their drawing)
+            assert word.lower() in english.lower(), word
+        assert not re.search(r"\b(optimal|optimum|best|recommended|winner)\b", english, re.I)
+        assert _objectives_counts(page)["nonDominated"] == "1"
+
+        # -- back to the other Analysis tabs, the 4D view and a running Walk ------ #
+        page.locator('[data-testid="analysis-center"] [role="tab"]', has_text="Overview").click()
+        page.wait_for_selector('[data-testid="analysis-kpis"]', timeout=JOB_TIMEOUT_MS)
+        page.locator('[data-testid="analysis-center"] [role="tab"]', has_text="Layouts").click()
+        page.wait_for_selector(
+            '[data-testid="layout-comparison-table"], [data-testid="layout-comparison-disclaimer"]',
+            timeout=JOB_TIMEOUT_MS,
+        )
+        page.locator('[data-testid="analysis-center"] [role="tab"]', has_text="Experiments").click()
+        page.wait_for_selector(f'{OBJECTIVES}[data-run="{rid}"] {OBJECTIVES_COUNTS}')
+        page.click('[data-testid="ribbon-tabs"] [data-step="VIEW"]')
+        page.click('[data-tool="view-4D"]')
+        assert _pressed_view(page) == "4D"
+        page.click('[data-tool="view-3D"]')
+        _assert_shell_alive_with_mine(page, "after 4D from the objectives view")
+        # a mine that can be walked: the baked demo, opened in the same page
+        page.click('header button:has-text("File")')
+        page.click('[role="menu"] [role="menuitem"]:has-text("Demos")')
+        page.wait_for_selector('[data-testid="demo-list"] button:not([disabled])')
+        page.click('[data-testid="demo-list"] button:not([disabled])')
+        page.wait_for_selector('[data-testid="demo-badge"]')
+        _wait_glyph(page, "SENSORS", "DONE")
+        page.click(VIEW.format("WALK"))
+        page.wait_for_function(WALK_READOUT_JS, timeout=JOB_TIMEOUT_MS)
+        assert _pressed_view(page) == "WALK"
+        page.click(VIEW.format("3D"))
+        page.wait_for_selector(f"{VIEW.format('3D')}[aria-pressed='true']")
+        _assert_shell_alive(page, "after Walk from the objectives view")
+        # … and the kept experiment is read again, its objectives opened again
+        _open_experiments(page)
+        page.click('[data-testid="experiments-scope-all"]')
+        page.click(f'[data-testid="experiment-history-item"][data-experiment="{eid}"]')
+        assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+        assert page.locator('[data-testid="experiment-view-switch"]').get_attribute(
+            "data-view"
+        ) == "RESULTS"  # fmt: skip
+        page.click('[data-testid="experiment-view-objectives"]')
+        page.wait_for_selector(f'{OBJECTIVES}[data-run="{rid}"] {OBJECTIVES_COUNTS}')
+        assert _objectives_counts(page)["total"] == "100"
+        assert errors == [], errors
+        assert guard.problems() == []

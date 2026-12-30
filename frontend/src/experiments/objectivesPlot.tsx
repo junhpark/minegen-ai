@@ -32,6 +32,9 @@ const LEFT = 70
 const RIGHT = 26
 const TOP = 34
 const BOTTOM = 46
+/** how far from its place a mark answers a pointer — no further than its own
+ * shape reaches, so that a neighbour is not answered for */
+const HIT = 9
 
 /** the shape of a state — the same in the plot, its legend and the table */
 export function MarkShape(p: { mark: ObjectiveMark; cx: number; cy: number; r?: number }) {
@@ -232,7 +235,9 @@ export function ObjectivesPlot(p: {
             }}
           >
             <title>{label}</title>
-            {/* the selection: a ring, whatever the mark is */}
+            {/* the selection: a ring, whatever the mark is. It is wider than
+                the mark, so it takes no click: a ring that is not even shown
+                must not answer for the case beside it */}
             <circle
               cx={cx}
               cy={cy}
@@ -240,7 +245,10 @@ export function ObjectivesPlot(p: {
               fill="none"
               stroke={selected ? 'var(--color-lamp)' : 'transparent'}
               strokeWidth={2}
+              pointerEvents="none"
             />
+            {/* what a pointer hits: the place of the mark, whatever its shape */}
+            <circle cx={cx} cy={cy} r={HIT} fill="transparent" data-testid="objectives-point-hit" />
             {/* the baseline: a frame — never the selection, never a state */}
             {point.row.baseline ? (
               <rect
@@ -251,6 +259,7 @@ export function ObjectivesPlot(p: {
                 fill="none"
                 stroke="var(--color-chalk)"
                 strokeDasharray="3 2"
+                pointerEvents="none"
                 data-testid="objectives-point-baseline"
               />
             ) : null}
@@ -261,6 +270,7 @@ export function ObjectivesPlot(p: {
                 y={cy - 9}
                 fontSize="11"
                 fill="var(--color-chalk)"
+                pointerEvents="none"
                 data-testid="objectives-point-stack"
               >
                 ×{String(point.stack.length)}
@@ -273,6 +283,7 @@ export function ObjectivesPlot(p: {
                 textAnchor={right ? 'end' : 'start'}
                 fontSize="12"
                 fill="var(--color-chalk)"
+                pointerEvents="none"
               >
                 {selected ? `#${String(point.row.ordinal)} ${shortTitle(title)}` : tr('Baseline')}
               </text>

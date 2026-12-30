@@ -1091,6 +1091,104 @@ Settings (`MINEGEN_…`): `EXPERIMENTS_DESIGN_ENABLED` (on). The private roots
 are `<MINEGEN_DATA_DIR>/experiments-work/<runId>/…`, removed after each
 candidate and swept when the store is taken over.
 
+### Objectives of an ended run (Phase 24E, rule 239)
+
+One more reading of what a run stored: two objectives over the cases of ONE
+run that has ended — which cases can be compared, which are outside a
+condition the reader set, and which are not dominated. The routes above and
+their records are what they were; nothing is evaluated, no mine is read
+and nothing is written because the question is asked.
+
+| request | answer |
+| --- | --- |
+| `GET /api/v1/experiments/{experimentId}/runs/{runId}/objectives?x=…&y=…[&minPlanningNpv=…][&maxFirstProductionDay=…]` | 200 `ObjectivesView` (`format: experiment-objectives-v1`), both kinds of run |
+
+`x` and `y` are two DIFFERENT keys of the dictionary below. The two
+conditions are optional: a parameter that is left out is no condition, `0` is
+a condition, and a bound is included (`minPlanningNpv`: a planning NPV of at
+least this amount, in the currency of the capture — a negative amount is a
+bound; `maxFirstProductionDay`: first production on day at most this, in
+days, never negative). They are applied whichever objectives are chosen; set
+together, both must hold. A bound is one finite number written as a JSON
+number: no blank, no `+`, no thousands separator, no `inf` / `nan`.
+
+**The dictionary** (`metrics[]`, the same in every answer):
+
+| key | read from | better | unit |
+| --- | --- | --- | --- |
+| `firstProductionDay` | `outcome.firstProductionDay` | `MIN` | `d` |
+| `planningNpv` | `outcome.planningNpv` | `MAX` | the currency of the capture |
+| `undiscountedNetCashflow` | `outcome.undiscountedNetCashflow` | `MAX` | the currency of the capture |
+| `planningIrr` | `outcome.planningIrr.annualRate`, only while `planningIrr.status` is `DEFINED` | `MAX` | `FRACTION_PER_YEAR` (0.12 is 12 % per year) |
+| `mineDurationDays` | `outcome.mineDurationDays` | `MIN` | `d` |
+
+`minedTonnes`, `grade`, `recovery`, `dilution`, `unitProductionCost`,
+`ventilation`, `energy`, `carbon`, `safety`, `groundStability` and
+`equipmentUtilisation` are listed with `supported: false` and
+`reasonCode: NO_COMPARABLE_RESULT_IN_RUN`: a run stores no comparable value of
+them and none is estimated from another number. As `x` or `y` they are 422.
+
+**A row** (`rows[]`, every case of the run in its defined order) is decided in
+this order, and the first that applies is what it is:
+
+| `eligibility` | when | `reasons[]` |
+| --- | --- | --- |
+| `UNAVAILABLE` | the case did not complete (`EXECUTION_NOT_COMPLETED`, with the stored `status`, error `reason` and `stage`); its outcome is not `AVAILABLE` (`OUTCOME_NOT_AVAILABLE`); or a number this question needs — an objective, or the quantity of a condition that is set — is not stored as a real finite number (`METRIC_UNAVAILABLE` per metric; an IRR that is `NOT_DEFINED` carries its stored reason, `NO_SIGN_CHANGE` / `MULTIPLE_SIGN_CHANGES`) | every cause, as stored |
+| `OUTSIDE` | it can be compared and fails a condition (`BELOW_MIN_PLANNING_NPV`, `ABOVE_MAX_FIRST_PRODUCTION_DAY`) | every condition it fails, with `limit` and `actual` |
+| `ELIGIBLE` | otherwise | none |
+
+`coverage` counts them apart — `total = unavailable + outside + eligible` —
+and says `partialRun` (the run did not end `SUCCEEDED`) and `complete`.
+With fewer than two eligible rows `state` is `INSUFFICIENT`: `dominance` is
+`null` on every row, `frontCaseIds` is empty and the two counts are `null` —
+one row alone is not called the better one. With two or more `state` is
+`READY`: among the ELIGIBLE rows A dominates B when A is at least as good in
+both objectives and strictly better in one, on the stored numbers AS THEY ARE
+(no rounding, no tolerance, no normalisation, no weight). Two rows with the
+same two values do not dominate each other. A `DOMINATED` row names every row
+that dominates it in `dominatedByCaseIds`, in the order of the run;
+`frontCaseIds` are the `NON_DOMINATED` rows in the order of the run.
+
+A row also carries `caseId`, `ordinal`, `label`, `baseline`, `candidate`
+(a design case: `candidateId`, `rank`, `family`, `targetGradient`) or
+`factors` (a what-if case: the nine multipliers), `execution`,
+`outcomeStatus`, `values` (the stored number of each of the five objectives,
+or `null`), `endDay` and `negativePlanningNpv`. Beside the rows: `source`
+(experiment, run, parent run, scenario, capture, content, kind, baseline case,
+run status and reason, contracts, `currencyCode`, a design run's `design`),
+`x` / `y` (`key`, `outcomeField`, `direction`, `unitKind`, `unit`, and
+`constant` — every eligible row has the same value of it), `constraints` (what
+was applied, with bound and unit), `planningNpv` (`eligible`, `known`,
+`negative`, `allNegative` — whichever objectives are chosen),
+`varyingFactors` (a what-if run: the inputs that are not the same in every
+case) and `warnings[]` (what the run view says first, unchanged).
+
+There is no rank, score, weight, recommendation or "best" case in the answer,
+and no parameter asks for one. A non-dominated row says that in THIS run, for
+THESE two objectives and THESE conditions, no other compared row is as good in
+one and better in the other — nothing about safety, and nothing about a
+design that is not in the run.
+
+| refusal | answer |
+| --- | --- |
+| `x` or `y` missing, not a supported key, or the same key twice; a parameter this question does not have (a list of cases, a weight, a target, a sort); a parameter given twice; a bound that is empty, not written as one JSON number, not finite, or a negative number of days | 422 (`detail[]` names the parameter) — before any record is read |
+| an experiment or a run that is not there; a run of another experiment | 404 `EXPERIMENT_NOT_FOUND` / `EXPERIMENT_RUN_NOT_FOUND` |
+| a run that has not ended (`QUEUED`, `RUNNING`, a stop that was accepted and has not yet ended it) | 409 `EXPERIMENT_RUN_NOT_FINISHED` — what it would say could still change |
+| a run record that is not the record it was registered as (the refusals of a run above) | 409 `EXPERIMENT_RECORD_DAMAGED` with `problems[]`, as for every reading of it |
+| a run recorded under a store format or an evaluation contract this build does not read | 409 `EXPERIMENT_OBJECTIVES_UNAVAILABLE`, `reasonCode: CONTRACT_UNSUPPORTED` |
+| the record of the capture the run names cannot be read as that capture — the currency of its amounts is not established, and every answer states amounts | 409 `EXPERIMENT_OBJECTIVES_UNAVAILABLE`, `reasonCode: CURRENCY_NOT_ESTABLISHED` |
+| a case whose stored result does not read as published | 200; the row is `execution: DAMAGED`, `UNAVAILABLE`, without a number — the other rows are compared |
+
+`EXPERIMENT_OBJECTIVES_UNAVAILABLE` refuses the comparison ONLY: the run, its
+history and its export answer as before. Recovery is the same everywhere:
+nothing is repaired or guessed here — open the run, read its export, or run
+the experiment again as a new run.
+
+**The saved analysis.** "Save the analysis as JSON" in the workspace writes the bytes
+of the answer that is on the screen — this response, unchanged; no second
+document is built in the browser. A change of the stored state between two
+requests is a new answer, never a mix of two.
+
 ## Reading a persisted artifact (AC-01F)
 
 Every persisted derived artifact is read through ONE validated read authority

@@ -345,6 +345,30 @@ describe('the plot is the table in a picture', () => {
     )
   })
 
+  it('a mark answers a pointer at its own place only: a ring, a frame or a label takes no click', () => {
+    // (two cases 14 px apart: the unseen selection ring of one lay over the
+    // centre of the other and took its click — found in a real browser)
+    const html = body(c1, {}, { selectedCaseId: c1.rows[0]!.caseId })
+    const svg = html.slice(html.indexOf('data-testid="objectives-plot"'), html.indexOf('</svg>'))
+    const hits = tags(svg, 'objectives-point-hit')
+    expect(hits.length).toBe(9)
+    for (const hit of hits) {
+      expect(Number(attribute(hit, 'r'))).toBeLessThanOrEqual(10)
+      expect(attribute(hit, 'fill')).toBe('transparent')
+      expect(hit).not.toContain('pointer-events')
+    }
+    // everything of a point that reaches further than its mark
+    const rings = svg.match(/<circle[^>]*r="14"[^>]*>/g) ?? []
+    expect(rings.length).toBe(9)
+    for (const ring of rings) expect(attribute(ring, 'pointer-events')).toBe('none')
+    for (const frame of tags(svg, 'objectives-point-baseline'))
+      expect(attribute(frame, 'pointer-events')).toBe('none')
+    const labels =
+      svg.slice(svg.indexOf('data-testid="objectives-point"')).match(/<text[^>]*>/g) ?? []
+    expect(labels.length).toBeGreaterThan(0)
+    for (const label of labels) expect(attribute(label, 'pointer-events')).toBe('none')
+  })
+
   it('both axes run the way the numbers do; which way is better is in the title', () => {
     const html = body(c1)
     expect(textOf(html, 'objectives-plot-x-title')).toBe(

@@ -112,6 +112,21 @@ which writes a mine; a fourth dynamic import
 (`ExperimentsMount.tsx → experiments/ExperimentsWorkspace.tsx`) is pinned
 with the other three.
 
+Phase 24E (rule 239) adds ONE backend product file, `experiments/objectives.py`
+(pure: a run record and its view in, a document out — it imports `core` and
+its own package), one method of `services/experiment_service.py` and one
+route: 233 backend files, 1025 internal references (1007 eager), the same 26
+owners, 18 violations on 6 file pairs, 4 cycles and 106 writers — **no new
+exception and no new writer** (a question writes nothing); the evaluation
+boundary is as it was (168 functions in 24 files, 0 findings): nothing is
+evaluated. On the frontend three product files are added to the
+`experiments` owner (`objectives.ts`, `objectivesPlot.tsx`,
+`ObjectivesView.tsx`): 235 product files, the same 14 owners, 902 internal
+references (703 static, 4 only on demand, 195 types only), 0 cycles, the same
+8 recorded exceptions. The policy is UNCHANGED: the one new request is a GET
+(`getExperimentRunObjectives`), which FE-02 never needed a line for, and no
+mount, dynamic import or POST was added.
+
 | | backend (`backend/src/minegen`) | frontend (`frontend/src`) |
 | --- | ---: | ---: |
 | product source files | 217 | 218 |
