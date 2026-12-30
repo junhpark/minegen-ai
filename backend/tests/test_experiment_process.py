@@ -464,3 +464,90 @@ def test_69_01_a_real_server_on_an_empty_store_answers_two_concurrent_first_crea
         assert again.get(f"/experiments/{eid}/runs/{run['runId']}") == run
         assert again.finished(eid, {"retryOf": run["runId"]})["status"] == "SUCCEEDED"
         again.stop()
+
+
+# --------------------------------------------------------------------------- #
+# Phase 24C (rule 238) — C03: a design run whose server is killed between two
+# stages of a candidate
+# --------------------------------------------------------------------------- #
+def _define_design(server: Server, sid: str) -> tuple[dict[str, Any], list[str]]:
+    listing = server.get(f"/scenarios/{sid}/experiments/design-candidates")
+    eligible = [c for c in listing["candidates"] if c["eligible"]]
+    ids = [
+        eligible[0]["candidateId"],
+        next(
+            c["candidateId"]
+            for c in eligible
+            if c["targetGradient"] != eligible[0]["targetGradient"]
+        ),
+    ]
+    r = server.http.post(
+        f"/scenarios/{sid}/experiments",
+        json={
+            "kind": "LAYOUT_CANDIDATE",
+            "expectedScenarioRevision": listing["scenarioRevision"],
+            "expectedLayoutRevision": listing["layoutRevision"],
+            "candidateIds": ids,
+            "baselineCandidateId": ids[0],
+        },
+    )
+    assert r.status_code == 201, r.text[:300]
+    view: dict[str, Any] = r.json()
+    return view, ids
+
+
+def test_c03_a_design_run_killed_between_two_stages_is_ended_swept_and_run_again(
+    evaluation_mines: Mines, tmp_path: Path
+) -> None:
+    """The server dies (SIGKILL) while the SECOND candidate is half designed.
+    What it leaves: a run without a final record, the published first
+    candidate, and the private root of the second. The next server ends the
+    run as interrupted, removes what it worked in, keeps the published
+    candidate — and designs both again as a NEW run when asked to."""
+    mine = evaluation_mines["longhole"]
+    data = _data(mine, tmp_path / "data")
+    work = data / "experiments-work"
+    copied = {
+        p.relative_to(data / "scenarios").as_posix(): (p.stat().st_size, p.stat().st_mtime_ns)
+        for p in sorted((data / "scenarios").rglob("*"))
+        if p.is_file()
+    }
+    with serving(data, "stage_PRODUCTION:2") as server:
+        experiment, ids = _define_design(server, mine.sid)
+        eid = experiment["experimentId"]
+        r = server.http.post(f"/experiments/{eid}/runs")
+        assert r.status_code == 202, r.text[:300]
+        run_id = r.json()["runId"]
+        assert server.died() == -signal.SIGKILL
+    run_dir = data / "experiments" / "experiments" / eid / "runs" / run_id
+    assert not (run_dir / "final.json").exists()  # the run never ended
+    assert len(list((run_dir / "cases").iterdir())) == 1  # the first candidate was published
+    left = sorted(p.relative_to(work).as_posix() for p in work.rglob("*") if p.is_file())
+    assert any(name.endswith("derived/network.json") for name in left), left  # half a design
+    assert not any(name.endswith("derived/timeline.json") for name in left)
+    assert [p.name for p in work.iterdir()] == [run_id]
+    with serving(data) as server:
+        ended = server.get(f"/experiments/{eid}/runs/{run_id}")
+        assert (ended["status"], ended["reasonCode"]) == ("FAILED", "PROCESS_INTERRUPTED")
+        assert [c["execution"] for c in ended["cases"]] == ["COMPLETED", "NOT_RUN"]
+        assert ended["cases"][0]["candidateId"] == ids[0] and ended["current"] is None
+        assert ended["cases"][0]["outcome"]["status"] == "AVAILABLE"
+        assert ended["cases"][1]["outcome"] is None and ended["evaluations"] is None
+        # what the dead run worked in is gone; nothing else was touched
+        assert not any(work.iterdir())
+        exported = server.http.get(f"/experiments/{eid}/runs/{run_id}/export")
+        assert exported.status_code == 200
+        assert [c["execution"] for c in exported.json()["cases"]] == ["COMPLETED", "NOT_RUN"]
+        again = server.finished(eid, {"retryOf": run_id})
+        assert again["runId"] != run_id and again["parentRunId"] == run_id
+        assert again["status"] == "SUCCEEDED"
+        assert again["cases"][0]["outcome"] == ended["cases"][0]["outcome"]
+        assert server.get(f"/experiments/{eid}/runs/{run_id}") == ended  # it stays what it was
+        assert not any(work.iterdir())
+        server.stop()
+    after = {
+        p.relative_to(data / "scenarios").as_posix(): (p.stat().st_size, p.stat().st_mtime_ns)
+        for p in sorted((data / "scenarios").rglob("*"))
+        if p.is_file()
+    }
+    assert after == copied, "the mine was written"

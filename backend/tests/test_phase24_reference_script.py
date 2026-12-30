@@ -207,3 +207,151 @@ def test_a_copy_of_a_mine_keeps_every_file_as_it_is(script: ModuleType, tmp_path
     assert script.changed(before, script.tree_state(tmp_path / "copy")) == []
     (tmp_path / "copy" / "scenario.json").write_text("{}", encoding="utf-8")  # same bytes, new time
     assert script.changed(before, script.tree_state(tmp_path / "copy")) == ["scenario.json"]
+
+
+# --------------------------------------------------------------------------- #
+# the two design cases (Phase 24C): matched by candidate, in three runs
+# --------------------------------------------------------------------------- #
+def _design_pair(script: ModuleType) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A design collection and the reference it is held against, made of two
+    real outcomes of the fixture (two cases that differ in every number the
+    comparison looks at) — no attachment and no mine."""
+    cases = json.loads(FIXTURE.read_text(encoding="utf-8"))["rows"]["longhole"]["cases"]
+    first, second = copy.deepcopy(cases[4]["expected"]), copy.deepcopy(cases[1]["expected"])
+    assert all(first[key] != second[key] for key in script.DIFFERENCE_KEYS)
+    pair = ["SPIRAL-n1-CCW-e+0-g0.120", "SPIRAL-n1-CCW-e+0-g0.100"]
+    outcomes = dict(zip(pair, (first, second), strict=True))
+    ranks = dict(zip(pair, (1, 3), strict=True))
+
+    def difference(candidate: str, baseline: str) -> dict[str, Any]:
+        return {
+            key: outcomes[candidate][key] - outcomes[baseline][key]
+            for key in script.DIFFERENCE_KEYS
+        }
+
+    runs: dict[str, Any] = {}
+    for name, backwards, baseline in script.DESIGN_RUNS:
+        order = pair[::-1] if backwards else pair
+        runs[name] = {
+            "status": "SUCCEEDED",
+            "cases": [
+                {
+                    "candidateId": candidate,
+                    "rank": ranks[candidate],
+                    "ordinal": position,
+                    "baseline": candidate == pair[baseline],
+                    "caseId": f"case_{pair.index(candidate):016x}",
+                    "execution": "COMPLETED",
+                    "expected": copy.deepcopy(outcomes[candidate]),
+                    "difference": difference(candidate, pair[baseline]),
+                    "error": None,
+                }
+                for position, candidate in enumerate(order, start=1)
+            ],
+        }
+    ranking = [pair[0], "SPIRAL-n1-CW-e+0-g0.120", pair[1]]
+    collection = {
+        "format": script.DESIGN_FORMAT,
+        "mode": "design",
+        "source": {"gitSha": "0" * 40, "gitDirty": False},
+        "scenarioId": "e1-l-longhole",
+        "candidates": list(pair),
+        "catalogue": {"winnerId": pair[0], "ranking": list(ranking)},
+        "runs": runs,
+        "problems": [],
+    }
+    reference = {
+        "designComparison": {
+            "scenarioId": "e1-l-longhole",
+            "rankOrder": list(ranking),
+            "winnerId": pair[0],
+            "cases": [
+                {"candidateId": c, "rank": ranks[c], "expected": copy.deepcopy(outcomes[c])}
+                for c in pair
+            ],
+        }
+    }
+    return collection, reference
+
+
+def test_the_two_design_cases_are_found_by_candidate_in_each_of_the_three_runs(
+    script: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    collection, reference = _design_pair(script)
+    run = _written(tmp_path / "design.json", collection)
+    ref = _written(tmp_path / "reference.json", reference)
+    assert script.main(["design-reference", str(run), str(ref)]) == 0
+    said = capsys.readouterr().out
+    assert "compared 2 recorded design outcomes" in said and "verdict EQUAL" in said
+    compared, found = script.design_differences(collection, reference["designComparison"])
+    assert (compared, found) == (2, [])
+    # the 40 what-if outcomes and the 2 design outcomes are two collections, never one count
+    assert script.DESIGN_FORMAT != script.FORMAT
+    with pytest.raises(SystemExit):
+        script.main(["reference", str(run), str(ref)])  # a design collection is no 40
+    # another machine's numbers within the tolerance are equal; a status is not
+    near = copy.deepcopy(reference)
+    near["designComparison"]["cases"][0]["expected"]["planningNpv"] *= 1 + 5e-10
+    assert script.design_differences(collection, near["designComparison"])[1] == []
+    changed = copy.deepcopy(reference)
+    changed["designComparison"]["cases"][1]["expected"]["planningNpv"] += 1.0
+    assert (
+        script.main(
+            ["design-reference", str(run), str(_written(tmp_path / "changed.json", changed))]
+        )
+        == 1
+    )
+    assert "DIFFERENT" in capsys.readouterr().out
+    # a reference value that was changed is a difference, not a new truth to pass against
+    assert script.design_differences(collection, changed["designComparison"])[1]
+
+
+def test_the_design_comparison_fails_on_what_it_is_there_for(
+    script: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    collection, reference = _design_pair(script)
+    run = _written(tmp_path / "design.json", collection)
+    ref = _written(tmp_path / "reference.json", reference)
+    assert script.main(["design-selftest", str(run), str(ref)]) == 0
+    said = capsys.readouterr().out
+    assert "MISSED" not in said and "verdict PASS" in said
+    for what in (
+        "the outcomes of the two candidates exchanged",
+        "one candidate taken for the other",
+        "a candidate missing",
+        "a status",
+        "the baseline moved",
+        "another order of the rows",
+        "the exchanged baseline with the same sign",
+        "a reference value changed",
+        "the reference candidates exchanged",
+    ):
+        assert f"noticed {what}" in said, what
+    assert said.count("noticed ") == len(script._design_tamperings()) + 4
+    # a selftest on a collection that is NOT the reference says so instead of passing
+    collection["runs"]["forward"]["cases"][0]["expected"]["status"] = "FAILED"
+    assert (
+        script.main(
+            ["design-selftest", str(_written(tmp_path / "wrong.json", collection)), str(ref)]
+        )
+        == 1
+    )
+    assert "not equal to the reference to begin with" in capsys.readouterr().out
+
+
+def test_a_design_collection_is_refused_before_anything_is_read(
+    script: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "out.json"
+    assert script.main(["design", "--store", str(tmp_path), "--output", str(out)]) == 2
+    assert "holds no e1-l-longhole" in capsys.readouterr().err
+    (tmp_path / "e1-l-longhole").mkdir()
+    (tmp_path / "e1-l-longhole" / "scenario.json").write_text("{}")
+    assert (
+        script.main(
+            ["design", "--store", str(tmp_path), "--output", str(out), "--candidates", "ONE"]
+        )
+        == 2
+    )
+    assert "exactly two candidate ids" in capsys.readouterr().err
+    assert not out.exists()
