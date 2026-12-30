@@ -64,7 +64,7 @@ const FORBIDDEN = [
 ]
 
 describe('Analysis tabs', () => {
-  it('are Overview | Economics | Sensitivity | Schedule | Rules | Layouts | Simulation Results — "Rules", never "Compliance"', () => {
+  it('are Overview | Economics | Sensitivity | Schedule | Rules | Layouts | Simulation Results | Experiments — "Rules", never "Compliance"', () => {
     expect(ANALYSIS_TABS.map((t) => t.id)).toEqual([
       'OVERVIEW',
       'ECONOMICS',
@@ -73,6 +73,7 @@ describe('Analysis tabs', () => {
       'RULES',
       'LAYOUT_COMPARISON',
       'SIMULATION',
+      'EXPERIMENTS',
     ])
     expect(ANALYSIS_TABS.map((t) => t.label)).toEqual([
       'Overview',
@@ -82,6 +83,7 @@ describe('Analysis tabs', () => {
       'Rules',
       'Layouts',
       'Simulation Results',
+      'Experiments',
     ])
     expect(ANALYSIS_TABS.some((t) => /compliance/i.test(t.label))).toBe(false)
   })

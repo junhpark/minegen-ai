@@ -198,6 +198,8 @@ describe('the real frontend', () => {
     expect(dynamic).toEqual([
       'components/layout/LeftPanel.tsx → components/layout/AnalysisWorkspace.tsx',
       'components/layout/RightPanel.tsx → components/timeline/FourDResults.tsx',
+      // Phase 24D: the experiment workspace is asked for when its tab is first opened
+      'components/panels/ExperimentsMount.tsx → experiments/ExperimentsWorkspace.tsx',
       'walkthrough/lazyRuntime.ts → walkthrough/WalkthroughRuntime.tsx',
     ])
   })
@@ -492,7 +494,7 @@ describe('A1-08 — a comparison stays a comparison', () => {
     })
     expect(problems(changing).map((p) => p.replace(/:\d+ (calls|uses) /, ' $1 '))).toEqual([
       'FE-02: components/Compare.tsx calls api.putEconomicsConfig — a comparison never writes through the API',
-      'FE-02: components/Compare.tsx calls api.postWhatIf — the one POST of a comparison is the read-only capacity POST',
+      "FE-02: components/Compare.tsx calls api.postWhatIf — a comparison POSTs only the read-only capacity comparison and the experiment store's own requests",
       'FE-02: components/Compare.tsx calls useScenarioStore.setState — a comparison never replaces the active scenario or the baseline scene',
       'FE-02: components/Compare.tsx calls useScenarioStore.getState().setScene — a comparison never replaces the active scenario or the baseline scene',
       'FE-02: components/Compare.tsx uses localStorage — a comparison is never persisted',
@@ -564,7 +566,8 @@ const NEVER_WRITES = 'a comparison never writes through the API'
 const NEVER_MOVES = 'a comparison never moves the baseline 4D'
 const NEVER_CACHED = 'a comparison is never written into a cache another view reads'
 const NEVER_PERSISTED = 'a comparison is never persisted'
-const ONE_POST = 'the one POST of a comparison is the read-only capacity POST'
+const ONE_POST =
+  "a comparison POSTs only the read-only capacity comparison and the experiment store's own requests"
 const CLIENT_ONLY = 'a comparison reaches the server through the API client only'
 
 /** what the review planted, and the same thing written every other way a
@@ -783,6 +786,57 @@ describe('R3 (PR #68 review) — what a comparison may not do, however it is wri
     expect(check(root, POLICY).problems).toEqual([])
     writeFileSync(join(root, file), `${header}${R3_ALLOWED}${planted(keys)}`)
     expect(check(root, POLICY).problems).toEqual(expected(root, file, keys))
+  })
+
+  it("Phase 24D: the experiment workspace makes the experiment store's requests and no other write", () => {
+    const file = 'experiments/requests.ts'
+    const own =
+      "import { api } from '@/api/client'\n" +
+      'export const keep = (id: string, key: string) => api.postExperiment(id, {} as never, key)\n' +
+      'export const start = (id: string, key: string) => api.postExperimentRun(id, {}, key)\n' +
+      'export const stop = (id: string, run: string) => api.postExperimentRunCancel(id, run)\n' +
+      'export const read = (id: string) => [api.getExperiment(id), api.listExperiments({})]\n'
+    const root = copyOfSrc()
+    writeFileSync(join(root, file), own)
+    expect(check(root, POLICY).problems).toEqual([])
+    writeFileSync(
+      join(root, file),
+      `${own}export const other = (id: string) => api.postWhatIf(id, {} as never)\n` +
+        'export const gone = (id: string) => api.deleteScenario(id)\n',
+    )
+    expect(check(root, POLICY).problems).toEqual([
+      expect.stringMatching(
+        /^FE-02: experiments\/requests\.ts:\d+ calls api\.postWhatIf — a comparison POSTs only /,
+      ),
+      expect.stringMatching(
+        /^FE-02: experiments\/requests\.ts:\d+ calls api\.deleteScenario — a comparison never writes through the API$/,
+      ),
+    ])
+  })
+
+  it('Phase 24D: the experiment workspace is mounted in ONE place', () => {
+    expect(POLICY.comparison.mountedBy).toContain('components/panels/ExperimentsMount.tsx')
+    const root = copyOfSrc()
+    const importers = check(root, POLICY)
+      .graph.edges.filter(
+        (e) => e.to.startsWith('experiments/') && !e.from.startsWith('experiments/'),
+      )
+      .filter((e) => !isOutside(e.from))
+      .map((e) => `${e.from} → ${e.to} (${e.kind})`)
+    expect(importers).toEqual([
+      'components/panels/ExperimentsMount.tsx → experiments/ExperimentsWorkspace.tsx (dynamic)',
+    ])
+    // a second importer — the 4D, say — is a violation
+    append(
+      root,
+      'components/timeline/FourDResults.tsx',
+      "export { rowsOf } from '@/experiments/model'\n",
+    )
+    expect(
+      check(root, POLICY)
+        .violations.filter((v) => v.rule === 'FE-02')
+        .map((v) => `${v.from} → ${v.to}`),
+    ).toEqual(['components/timeline/FourDResults.tsx → experiments/model.ts'])
   })
 
   it('what a comparison goes on doing stays allowed, and so does the editing screen', () => {

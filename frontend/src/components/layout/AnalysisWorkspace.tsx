@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { AnalysisPanel } from '@/components/panels/AnalysisPanel'
+import { ExperimentsMount } from '@/components/panels/ExperimentsMount'
 import { SimulationResultsPanel } from '@/components/panels/SimulationResultsPanel'
 import { ANALYSIS_PANEL_ID, ANALYSIS_TABS } from '@/components/panels/workflowTabs'
 import { PanelTabs } from '@/components/ui/PanelTabs'
@@ -15,6 +16,8 @@ import { tr } from '@/i18n/t'
  * queries keep their lifetime; switching a tab performs no request and no
  * mutation (Phase 20E §19). Phase 23C adds the Simulation Results tab as a
  * SEPARATE container (its own import / list / frame queries) — no new mode.
+ * Phase 24D adds the Experiments tab the same way, behind its own dynamic
+ * import (`ExperimentsMount`): it is the one tab that works with no mine open.
  *
  * Rule 191 / R0 review B1 — THIS component being committed is what completes
  * the Analysis stage: it is the workspace the user sees (it renders its
@@ -35,7 +38,9 @@ export function AnalysisWorkspace() {
   const setTab = useViewerStore((s) => s.setAnalysisTab)
   const show3d = useViewerStore((s) => s.analysisShow3d)
   const setShow3d = useViewerStore((s) => s.setAnalysisShow3d)
-  const shownInAnalysis = useViewerStore((s) => s.mode) === 'ANALYSIS'
+  // Phase 24D: the kept experiments are not THIS mine's analysis — opening only
+  // them completes nothing (the stage is completed by an analysis tab being shown)
+  const shownInAnalysis = useViewerStore((s) => s.mode) === 'ANALYSIS' && tab !== 'EXPERIMENTS'
   const hasScene = useScenarioStore((s) => s.scene !== null)
   const sceneRevision = useScenarioStore((s) => s.sceneRevision)
   const markViewerStageComplete = useViewerStore((s) => s.markViewerStageComplete)
@@ -74,6 +79,8 @@ export function AnalysisWorkspace() {
         <AnalysisPanel view={tab} />
         {/* Phase 23C: stays mounted so its list query and result clock keep their lifetime */}
         <SimulationResultsPanel active={tab === 'SIMULATION'} />
+        {/* Phase 24D: its chunk is asked for when the tab is first opened, then stays mounted */}
+        <ExperimentsMount active={tab === 'EXPERIMENTS'} />
       </div>
     </>
   )

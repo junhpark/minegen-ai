@@ -83,7 +83,7 @@
       "owner": "experiments",
       "role": "screen",
       "include": ["experiments/**"],
-      "what": "reserved for 24A: experiment views and their own state"
+      "what": "the experiment workspace (24D): history, definition, runs and the comparison of a run"
     }
   ],
   "allowed": {
@@ -119,7 +119,7 @@
       "stores/capacityStore.ts"
     ],
     "reserved": ["experiments/**"],
-    "mountedBy": ["components/panels/AnalysisPanel.tsx"],
+    "mountedBy": ["components/panels/AnalysisPanel.tsx", "components/panels/ExperimentsMount.tsx"],
     "mayNotBeImportedBy": [
       "components/timeline/**",
       "timeline/**",
@@ -146,8 +146,8 @@
       "kind": "method",
       "of": "api",
       "names": "^post[A-Z]\\w*$",
-      "except": ["postCapacity"],
-      "why": "the one POST of a comparison is the read-only capacity POST"
+      "except": ["postCapacity", "postExperiment", "postExperimentRun", "postExperimentRunCancel"],
+      "why": "a comparison POSTs only the read-only capacity comparison and the experiment store's own requests"
     },
     {
       "kind": "store",

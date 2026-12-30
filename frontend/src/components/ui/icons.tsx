@@ -45,6 +45,7 @@ export type IconName =
   | 'rules'
   | 'layouts'
   | 'simulation'
+  | 'experiments'
   | 'terrain'
   | 'orebody'
   | 'faults'
@@ -289,6 +290,16 @@ const GLYPHS: Record<IconName, ReactNode> = {
     <>
       <path d="M3 12c2-5 4-5 6 0s4 5 6 0 4-5 6 0" />
       <path d="M3 17h18" />
+    </>
+  ),
+  // Phase 24D — kept experiments: cases side by side on one baseline
+  experiments: (
+    <>
+      <path d="M4 20V10" />
+      <path d="M10 20V5" />
+      <path d="M16 20v-8" />
+      <path d="M3 20h18" />
+      <circle cx="19.5" cy="6.5" r="2" />
     </>
   ),
   // PR-3 round 3 — the View › Layers tools
