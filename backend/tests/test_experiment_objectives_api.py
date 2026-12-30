@@ -27,6 +27,7 @@ whole, one of which eight cases have no outcome). The same on real mines:
 from __future__ import annotations
 
 import builtins
+import hashlib
 import io
 import json
 import math
@@ -627,6 +628,86 @@ def test_e05_a_damaged_result_is_a_row_without_a_number(stored: Stored) -> None:
     assert len(document["warnings"]) == 2  # the run's own, as it gives them
 
 
+def _republish(case_file: Path, change: Any) -> None:
+    """Edit a stored result AND make the final record name the edited bytes:
+    the size and the SHA-256 agree again, so the check of what was published
+    does not see the edit (no secret is needed for it)."""
+    _rewrite(case_file, change)
+    data = case_file.read_bytes()
+    case_id = json.loads(data)["caseId"]
+
+    def name_it(final: dict[str, Any]) -> None:
+        for entry in final["cases"]:
+            if entry["caseId"] == case_id:
+                entry.update(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+
+    _rewrite(case_file.parent.parent / "final.json", name_it)
+
+
+NOT_STORED_AS_A_NUMBER = {
+    "the same NPV, quoted": lambda o: o.update(planningNpv=str(o["planningNpv"])),
+    "an NPV of true": lambda o: o.update(planningNpv=True),
+    "a first production day of false": lambda o: o.update(firstProductionDay=False),
+    "a day between blanks": lambda o: o.update(firstProductionDay=" 12 "),
+    "a quoted mine life": lambda o: o.update(mineDurationDays=str(o["mineDurationDays"])),
+    "a quoted cashflow": lambda o: o.update(undiscountedNetCashflow="1e12"),
+    "a quoted rate": lambda o: o["planningIrr"].update(annualRate="0.25"),
+}
+
+
+@pytest.mark.parametrize("what", NOT_STORED_AS_A_NUMBER)
+def test_e04_a_text_or_a_boolean_that_is_stored_is_never_read_as_a_number(
+    stored: Stored, what: str
+) -> None:
+    """Independent review (24E) B1 — directive §4.2-2: a boolean and a number
+    written as a text are not converted. Read leniently, ``"697172.98"`` was
+    697172.98 and ``true`` was 1: the case was compared, exported and shown
+    with a number its record does not hold. A stored result is read as it is
+    WRITTEN; one that is not written as a result is a DAMAGED row — in the
+    comparison, in the run and in both exports alike."""
+    sound = _answer(stored.stack, stored.eid, stored.rid)
+    first = _case_files(stored)[0]
+    _republish(first, lambda d: NOT_STORED_AS_A_NUMBER[what](d["outcome"]))
+    with _nothing_computed_or_written(stored):
+        document = _answer(stored.stack, stored.eid, stored.rid)
+        run = stored.stack.run(stored.eid, stored.rid).json()
+        _consistent(document, run)
+    row, other = document["rows"]
+    assert row["execution"] == "DAMAGED" and set(row["values"].values()) == {None}, what
+    assert row["eligibility"] == "UNAVAILABLE" and row["dominance"] is None
+    assert document["state"] == "INSUFFICIENT"  # one case is left: nothing is judged
+    assert other["values"] == sound["rows"][1]["values"]
+    # the run and its exports say the same of that case: no number
+    assert run["cases"][0]["execution"] == "DAMAGED" and run["cases"][0]["outcome"] is None
+    exported = stored.export("json").json()["cases"][0]
+    assert exported["execution"] == "DAMAGED" and exported["outcome"] is None
+    line = stored.export("csv").text.splitlines()[1]
+    assert ",DAMAGED," in line
+
+
+def test_e04_a_number_written_as_a_whole_number_is_the_number(stored: Stored) -> None:
+    """… and what IS a number stays one: ``10`` where ``10.0`` was written is
+    the same stored value, and the case is read and compared as before."""
+    sound = _answer(stored.stack, stored.eid, stored.rid)
+    first = _case_files(stored)[0]
+    whole: list[str] = []
+
+    def as_whole_numbers(node: Any, at: str = "") -> Any:
+        if isinstance(node, dict):
+            return {k: as_whole_numbers(v, f"{at}.{k}") for k, v in node.items()}
+        if isinstance(node, list):
+            return [as_whole_numbers(v, f"{at}[]") for v in node]
+        if isinstance(node, float) and node == int(node):
+            whole.append(at)
+            return int(node)
+        return node
+
+    _republish(first, lambda d: d.update(outcome=as_whole_numbers(d["outcome"])))
+    assert whole, "the stored outcome holds no number that is a whole number"
+    with _nothing_computed_or_written(stored):
+        assert _answer(stored.stack, stored.eid, stored.rid) == sound
+
+
 def test_e05_the_cases_beside_a_damaged_baseline_are_still_compared(grid: Grid) -> None:
     experiment_id, run_id = grid.costs
     sound = _answer(grid.stack, experiment_id, run_id)
@@ -738,7 +819,12 @@ def test_e05_a_contract_this_build_does_not_read_refuses_this_question_only(
 def test_e05_a_capture_that_cannot_be_read_leaves_the_currency_unknown(stored: Stored) -> None:
     stored.capture_file().unlink()
     with _nothing_computed_or_written(stored):
-        for question in PROFILES.values():  # an answer always states amounts
+        # (a question about days alone is refused as well: EVERY answer states
+        # the planning NPV and the cashflow of each case, and says which are
+        # negative — amounts whose currency would not be known)
+        days_only = {"x": DAY, "y": "mineDurationDays"}
+        rate_by_day = {"x": IRR, "y": "mineDurationDays", "maxFirstProductionDay": 400}
+        for question in (*PROFILES.values(), days_only, rate_by_day):
             detail = _refused(
                 _ask(stored.stack, stored.eid, stored.rid, **question), 409, UNAVAILABLE
             )
@@ -791,6 +877,13 @@ NOT_A_QUESTION = [
     (f"{_BASE}&maxFirstProductionDay=400.", ["maxFirstProductionDay"]),
     (f"{_BASE}&maxFirstProductionDay=four", ["maxFirstProductionDay"]),
     (f"{_BASE}&minPlanningNpv=&weights=1", ["minPlanningNpv"]),
+    # independent review (24E) B2: written as a number that is not zero, and
+    # zero once it is a double — a negative number of days was applied as day 0
+    (f"{_BASE}&maxFirstProductionDay=-1e-400", ["maxFirstProductionDay"]),
+    (f"{_BASE}&maxFirstProductionDay=-2e-324", ["maxFirstProductionDay"]),
+    (f"{_BASE}&maxFirstProductionDay=1e-400", ["maxFirstProductionDay"]),
+    (f"{_BASE}&minPlanningNpv=1e-400", ["minPlanningNpv"]),
+    (f"{_BASE}&minPlanningNpv=-0.{'0' * 400}1", ["minPlanningNpv"]),
 ]
 
 
@@ -814,6 +907,10 @@ def test_a_question_that_is_not_one_is_422_and_names_the_parameter(
     [
         ("minPlanningNpv=0", (0.0, None)),
         ("minPlanningNpv=-0", (0.0, None)),
+        ("minPlanningNpv=-0.000e5", (0.0, None)),  # zero, however it is written
+        ("maxFirstProductionDay=-0", (None, 0.0)),
+        ("maxFirstProductionDay=0e-400", (None, 0.0)),
+        ("minPlanningNpv=5e-324", (5e-324, None)),  # the smallest number there is
         ("minPlanningNpv=-5e6", (-5e6, None)),  # a bound below zero is a bound
         ("minPlanningNpv=697172.9880322252", (697172.9880322252, None)),
         ("maxFirstProductionDay=0", (None, 0.0)),

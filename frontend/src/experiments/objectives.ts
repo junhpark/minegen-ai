@@ -383,7 +383,8 @@ export interface ObjectiveAxisScale {
 }
 export interface ObjectiveScatter {
   points: ObjectivePoint[]
-  /** the rows that are no point: they have no number on an axis */
+  /** the rows that are no point: a number this question needs is not there
+   * (an objective, or the quantity of a condition that is set) */
   undrawn: ObjectiveRow[]
   x: ObjectiveAxisScale
   y: ObjectiveAxisScale
@@ -434,9 +435,19 @@ export function nextInStack(stack: readonly string[], selectedCaseId: string | n
   return stack[(at + 1) % stack.length] as string
 }
 
-/** What a refusal of THIS question means (the server's code and reason
- * decide; the text explains and guesses nothing). */
-export function objectivesRefusalText(code: string, reasonCode: string | null): string | null {
+/** The view is open because someone opened it, on a run that has ended
+ * (rule 239 (h)). A run that is still going has no such view — and when it
+ * ends, nothing opens by itself: `ended` false closes it, `null` (the run is
+ * not known yet) and `true` leave it as it is. */
+export function objectivesWhileRun(state: ObjectivesState, ended: boolean | null): ObjectivesState {
+  return ended === false && state.open ? { ...state, open: false, pairCaseId: null } : state
+}
+
+/** What it means that THIS question got no answer (the server's code and
+ * reason decide; the text explains and guesses nothing). `NO_ANSWER` is the
+ * one case in which the server said nothing at all; every other code is
+ * something it answered. */
+export function objectivesRefusalText(code: string, reasonCode: string | null): string {
   if (code === 'EXPERIMENT_OBJECTIVES_UNAVAILABLE') {
     return reasonCode === 'CONTRACT_UNSUPPORTED'
       ? 'This run was recorded under a contract this version does not read, so its objectives are not compared here. The run can still be read and exported.'
@@ -451,5 +462,8 @@ export function objectivesRefusalText(code: string, reasonCode: string | null): 
     return 'A stored record of this run is damaged. No number of it is compared and no analysis file is made.'
   }
   if (code === 'VALIDATION_ERROR') return 'The server refused this question.'
-  return null
+  if (code === 'NO_ANSWER') {
+    return 'The server did not answer this question. Nothing is shown in its place.'
+  }
+  return 'The server answered with a problem instead of a comparison. Nothing is shown in its place.'
 }

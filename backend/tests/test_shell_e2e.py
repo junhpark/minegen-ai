@@ -4060,6 +4060,42 @@ def test_e09_objectives_in_the_production_bundle_korean_narrow_a_hundred_cases_a
             "document.activeElement && document.activeElement.getAttribute('data-testid')"
             " === 'objectives-dominator'"
         )
+        # -- independent review F3: coming back to a view that has a pair open is
+        # no opening — the keyboard stays where the person is (it was pulled into
+        # the pair, and the page scrolled to it, each time the view was drawn again)
+        active_id = "document.activeElement && document.activeElement.getAttribute('data-testid')"
+        dominators.first.focus()
+        page.keyboard.press("Enter")
+        pair.wait_for()
+        page.wait_for_function(f"{active_id} === 'objectives-pair'")
+        tabs = '[data-testid="analysis-center"] [role="tab"]'
+        page.locator(tabs, has_text="개요").click()
+        page.wait_for_selector('[data-testid="analysis-kpis"]', timeout=JOB_TIMEOUT_MS)
+        page.locator(tabs, has_text="실험").click()
+        page.wait_for_selector(f'{OBJECTIVES}[data-run="{rid}"] {OBJECTIVES_COUNTS}')
+        pair.wait_for()  # the pair is as it was left …
+        page.wait_for_timeout(SETTLE_MS)
+        assert page.evaluate(active_id) != "objectives-pair"  # … and took nothing
+        assert page.evaluate("document.activeElement.getAttribute('role')") == "tab"
+        # -- independent review F5: what opened a pair is filtered away while it is
+        # open; closing it leaves the keyboard on something that is still there
+        page.click('[data-testid="objectives-pair-close"]')
+        pair.wait_for(state="detached")
+        last_row.locator('[data-testid="objectives-row-dominator"]').first.focus()
+        page.keyboard.press("Enter")
+        pair.wait_for()
+        page.fill('[data-testid="objectives-search"]', "no such case")
+        page.wait_for_selector('[data-testid="objectives-table-empty"]')
+        pair.wait_for()  # still open: the selection is the person's
+        page.locator('[data-testid="objectives-pair-close"]').focus()
+        page.keyboard.press("Enter")
+        pair.wait_for(state="detached")
+        page.wait_for_function(
+            f"['objectives-dominator', 'objectives-show-selected', 'objectives-detail']"
+            f".includes({active_id})"
+        )
+        page.fill('[data-testid="objectives-search"]', "")
+        page.wait_for_selector('[data-testid="objectives-row"][data-ordinal="100"]')
 
         # -- the widths of the directive: the page never scrolls sideways --------- #
         layouts = set()
@@ -4153,5 +4189,31 @@ def test_e09_objectives_in_the_production_bundle_korean_narrow_a_hundred_cases_a
         page.click('[data-testid="experiment-view-objectives"]')
         page.wait_for_selector(f'{OBJECTIVES}[data-run="{rid}"] {OBJECTIVES_COUNTS}')
         assert _objectives_counts(page)["total"] == "100"
+
+        # -- independent review F2: the view is open because someone opened it, on a
+        # run that has ended. Another run started with the view open closes it, and
+        # when that run ends nothing opens — and nothing is asked — by itself
+        asked: list[str] = []
+        page.on("request", lambda r: asked.append(r.url) if "/objectives?" in r.url else None)
+        page.click('[data-testid="experiment-start-run"]')
+        switch = page.locator('[data-testid="experiment-view-switch"]')
+        page.wait_for_function(
+            """rid => {
+                const view = document.querySelector('[data-testid="objectives"]')
+                const run = document.querySelector('[data-testid="experiment-run-select"]')
+                return view === null && run !== null && run.value !== rid
+            }""",
+            arg=rid,
+        )
+        assert switch.get_attribute("data-view") == "RESULTS"
+        assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+        page.wait_for_timeout(2 * SETTLE_MS)
+        assert switch.get_attribute("data-view") == "RESULTS"
+        assert page.locator(OBJECTIVES).count() == 0 and asked == [], asked
+        # … until the person opens it, on the run that is open now
+        page.click('[data-testid="experiment-view-objectives"]')
+        page.wait_for_selector(f"{OBJECTIVES} {OBJECTIVES_COUNTS}")
+        again = page.locator(OBJECTIVES).get_attribute("data-run")
+        assert again not in (None, rid) and len(asked) == 1 and f"/runs/{again}/" in asked[0]
         assert errors == [], errors
         assert guard.problems() == []

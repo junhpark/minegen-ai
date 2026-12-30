@@ -55,6 +55,7 @@ import {
   INITIAL_OBJECTIVES,
   objectivesFilename,
   objectivesKey,
+  objectivesWhileRun,
   questionOf,
   type ObjectivesState,
 } from './objectives'
@@ -264,6 +265,13 @@ export function ExperimentsWorkspace() {
             reasonCode: null,
           }
 
+  // The comparison of objectives is open because someone opened it, on a run
+  // that has ended. A run that is still going closes it — so that when that
+  // run ends nothing opens, and nothing is asked, by itself.
+  useEffect(() => {
+    setObjectives((state) => objectivesWhileRun(state, runData === null ? null : runEnded))
+  }, [runData, runEnded, objectives.open])
+
   // a run that has ENDED changed what the experiment and the list say about it
   const endedRef = useRef<string | null>(null)
   useEffect(() => {
@@ -396,6 +404,9 @@ export function ExperimentsWorkspace() {
       setCreating(false)
       dispatch({ type: 'RESET' })
       setProblem(null)
+      // another experiment: nothing of the comparison of objectives that was
+      // open — its view, its axes, its conditions — is carried into this one
+      setObjectives(INITIAL_OBJECTIVES)
       openExperiment(payload.experimentId)
     },
     onError: (error, v) => {
@@ -433,6 +444,10 @@ export function ExperimentsWorkspace() {
       void qc.invalidateQueries({ queryKey: ['experiments', 'list'] })
       if (openRef.current !== v.experimentId) return
       setProblem(null)
+      // a run that was just registered has no comparison of objectives: the
+      // view that was open on another run is closed NOW — a run that is over
+      // before it is first read must not find it open either
+      setObjectives((state) => objectivesWhileRun(state, false))
       // no second run is offered until the experiment itself lists this one
       setRegistered({ experimentId: v.experimentId, runId: payload.runId })
       setChosenRunId(payload.runId)

@@ -43,7 +43,6 @@ from minegen.experiments.objectives import (
     cases_of,
     decide,
     dominates,
-    needs_currency,
     objectives_view,
 )
 from minegen.experiments.records import CaseError, CaseResult, RunRecord, RunView
@@ -443,13 +442,23 @@ def test_a_question_that_is_not_one_is_refused(arguments: tuple[Any, ...], said:
         ObjectivesQuery(*arguments)
 
 
-def test_a_question_about_money_needs_a_currency_and_another_does_not() -> None:
-    assert needs_currency(EARLY_VALUE)
-    assert needs_currency(ObjectivesQuery(DAY, "undiscountedNetCashflow"))
-    assert not needs_currency(ObjectivesQuery(DAY, "mineDurationDays"))
-    assert not needs_currency(ObjectivesQuery("planningIrr", "mineDurationDays", None, 400))
-    # a bound on the NPV is a question about money whatever the objectives are
-    assert needs_currency(ObjectivesQuery(DAY, "mineDurationDays", min_planning_npv=0))
+def test_e04_a_whole_number_too_large_for_a_double_is_no_value_and_no_crash() -> None:
+    """Independent review (24E) B6: ``math.isfinite(10**400)`` raises. A whole
+    number that no finite double holds is not a value an answer can state —
+    said like an infinity, never an exception out of a pure decision."""
+    huge = 10**400
+    cases = [_case("odd", 1, 10, huge), _case("a", 2, 11, 5), _case("b", 3, 12, 6)]
+    decision = decide(cases, EARLY_VALUE)
+    assert decision.rows["odd"].eligibility == "UNAVAILABLE"
+    assert [(r.code, r.metric, r.reason) for r in decision.rows["odd"].reasons] == [
+        ("METRIC_UNAVAILABLE", NPV, "NOT_FINITE")
+    ]
+    assert decision.front == ("a", "b")
+    with pytest.raises(ValueError, match="minPlanningNpv is not a finite number"):
+        ObjectivesQuery(DAY, NPV, min_planning_npv=huge)
+    # a whole number a double holds is a value, compared exactly
+    exact = [_case("a", 1, 10, 2**53 + 1), _case("b", 2, 10, 2**53)]
+    assert decide(exact, EARLY_VALUE).front == ("a",)
 
 
 def test_a_case_that_is_in_a_run_twice_is_not_decided() -> None:

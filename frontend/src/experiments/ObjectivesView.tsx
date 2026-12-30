@@ -924,19 +924,31 @@ function Answer(p: ObjectivesProps & { view: ObjectivesView }) {
   const opener = useRef<HTMLElement | null>(null)
   const closedByPerson = useRef(false)
   const pairKey = pairShown ? `${state.selectedCaseId ?? ''}/${state.pairCaseId ?? ''}` : null
+  // the pair this answer was FIRST drawn with: coming back to a view that had
+  // one open (another tab and back, the results and back, an answer asked
+  // for again) is not an opening — the keyboard stays where the person is
+  const drawnPair = useRef(pairKey)
   useLayoutEffect(() => {
+    if (pairKey === drawnPair.current) return
+    drawnPair.current = pairKey
     if (pairKey !== null) {
       box.current?.focus()
       return
     }
     if (!closedByPerson.current) return
     closedByPerson.current = false
+    // back to what opened it — or, when that is no longer on the page (its
+    // row was filtered away meanwhile), to the nearest thing that still is
+    const still = (selector: string) => document.querySelector<HTMLElement>(selector)
     const back =
       opener.current !== null && opener.current.isConnected
         ? opener.current
-        : document.querySelector<HTMLElement>(
+        : (still(
             '[data-testid="objectives-row"][data-selected="true"] [data-testid="objectives-row-select"]',
-          )
+          ) ??
+          still('[data-testid="objectives-selected-dominators"] button') ??
+          still('[data-testid="objectives-show-selected"]') ??
+          still('[data-testid="objectives-detail"]'))
     back?.focus()
   }, [pairKey])
   const openPair = (rowCaseId: string, otherCaseId: string, from: HTMLElement) => {
@@ -987,7 +999,9 @@ function Answer(p: ObjectivesProps & { view: ObjectivesView }) {
             className="py-6 text-center text-[11.5px] text-chalk-dim"
             data-testid="objectives-plot-empty"
           >
-            {tr('No case of this run has both numbers, so there is nothing to plot.')}
+            {tr(
+              'No case of this run has every number this question needs, so there is nothing to plot.',
+            )}
           </p>
         ) : (
           <>
@@ -1007,15 +1021,18 @@ function Answer(p: ObjectivesProps & { view: ObjectivesView }) {
             'Every mark is one row of the table below. No line joins two cases: nothing between them was evaluated.',
           )}{' '}
           {scatter.undrawn.length > 0
-            ? tr('{n} case(s) have no number on an axis and are not drawn; the table lists them.', {
-                n: scatter.undrawn.length,
-              })
+            ? tr(
+                '{n} case(s) lack a number this question needs and are not drawn; the table lists them with the reason.',
+                { n: scatter.undrawn.length },
+              )
             : ''}
         </p>
       </section>
       <section
-        className="rounded-md border border-rock-700 bg-rock-900/60 p-3"
+        className="rounded-md border border-rock-700 bg-rock-900/60 p-3 focus:outline-none"
         aria-label={tr('Selected case')}
+        // (takes the keyboard only when nothing nearer is left to give it back to)
+        tabIndex={-1}
         data-testid="objectives-detail"
       >
         <h4 className="plate mb-2 text-[11.5px] text-chalk">{tr('Selected case')}</h4>
@@ -1117,10 +1134,7 @@ export function ObjectivesBody(p: ObjectivesProps) {
       ) : null}
       {p.problem !== null ? (
         <Notice tone="danger" testId="objectives-problem">
-          {tr(
-            objectivesRefusalText(p.problem.code, p.problem.reasonCode) ??
-              'The server did not answer this question. Nothing is shown in its place.',
-          )}{' '}
+          {tr(objectivesRefusalText(p.problem.code, p.problem.reasonCode))}{' '}
           <span className="readout break-words">
             {[p.problem.code, p.problem.reasonCode].filter((text) => text !== null).join(' / ')}:{' '}
             {p.problem.message}

@@ -86,10 +86,24 @@ export function bytesText(value: number | null | undefined): string {
   return value >= 1024 * 1024 ? `${fmt2(value / (1024 * 1024))} MB` : `${fmt2(value / 1024)} kB`
 }
 
-/** an axis tick, with as many decimals as its step needs to tell two ticks
- * apart (never more than six) */
+/** How many decimals a tick step is WRITTEN with (never more than six): 2.5
+ * needs one and 0.25 two, whatever the size of the step. */
+function stepDecimals(step: number): number {
+  if (!(step > 0)) return 0
+  for (let decimals = 0; decimals < 6; decimals += 1) {
+    const scaled = step * 10 ** decimals
+    const whole = Math.round(scaled)
+    if (whole !== 0 && Math.abs(scaled - whole) <= 1e-9 * whole) return decimals
+  }
+  return 6
+}
+
+/** An axis tick, with the decimals its step is written with: the label IS
+ * the value the tick stands at. (Counted from the size of the step alone, a
+ * step of 2.5 got no decimal — evenly spaced lines at 157.5 | 160 | 162.5
+ * were labelled 158 | 160 | 163.) */
 export function tickText(value: number, step: number): string {
-  const decimals = !(step > 0) || step >= 1 ? 0 : Math.min(6, Math.ceil(-Math.log10(step)))
+  const decimals = stepDecimals(step)
   return new Intl.NumberFormat('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,

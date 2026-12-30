@@ -75,7 +75,6 @@ __all__ = [
     "cases_of",
     "decide",
     "dominates",
-    "needs_currency",
     "objectives_view",
 ]
 
@@ -190,12 +189,6 @@ class ObjectivesQuery:
         return tuple(needed)
 
 
-def needs_currency(query: ObjectivesQuery) -> bool:
-    """Whether the question is about an amount of money — so that it cannot
-    be answered for a run whose currency is not established."""
-    return bool(CURRENCY_METRICS & set(query.required()))
-
-
 # --------------------------------------------------------------------------- #
 # a row as it is decided
 # --------------------------------------------------------------------------- #
@@ -260,19 +253,29 @@ class Decision:
     front: tuple[str, ...]
 
 
+def _finite(value: float | int) -> bool:
+    """A number an answer can state: a finite double, or a whole number a
+    finite double holds (``math.isfinite`` raises on a whole number beyond
+    every double — a decision does not)."""
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _number(value: object) -> float | int | None:
     """``value`` when it is a real, finite number — and nothing otherwise. A
-    boolean is not a number here, a text is not parsed, NaN and an infinity
-    are not values."""
+    boolean is not a number here, a text is not parsed, NaN, an infinity and
+    a whole number no double holds are not values."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return value if math.isfinite(value) else None
+    return value if _finite(value) else None
 
 
 def _what_it_is(value: object) -> str:
     if value is None:
         return "NO_VALUE"
-    if isinstance(value, float) and not math.isfinite(value):
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and not _finite(value):
         return "NOT_FINITE"
     return "NOT_A_NUMBER"
 

@@ -117,10 +117,11 @@ export function ObjectivesPlot(p: {
       point.y / yScale,
       yStep / yScale / 100,
     )} ${axisUnit(p.y)}`
-  // the selected case is drawn last: its ring is never under another mark
-  const ordered = [...points].sort(
-    (a, b) => Number(a.row.caseId === p.selectedCaseId) - Number(b.row.caseId === p.selectedCaseId),
-  )
+  // The points stay in the order of the run, whatever is selected: a point is
+  // a button, and a button that moved to the end of the picture each time it
+  // was chosen took its place in the Tab order with it. What shows the
+  // selection is drawn LAST, in a layer that is no button and takes no pointer.
+  const chosen = points.find((point) => point.row.caseId === p.selectedCaseId) ?? null
   return (
     <svg
       viewBox={`0 0 ${String(W)} ${String(H)}`}
@@ -144,6 +145,8 @@ export function ObjectivesPlot(p: {
             textAnchor="end"
             fontSize="11"
             fill="var(--color-chalk-dim)"
+            data-testid="objectives-tick-y"
+            data-value={tick / yScale}
           >
             {tickText(tick / yScale, yStep / yScale)}
           </text>
@@ -157,6 +160,8 @@ export function ObjectivesPlot(p: {
           textAnchor="middle"
           fontSize="11"
           fill="var(--color-chalk-dim)"
+          data-testid="objectives-tick-x"
+          data-value={tick / xScale}
         >
           {tickText(tick / xScale, xStep / xScale)}
         </text>
@@ -197,7 +202,7 @@ export function ObjectivesPlot(p: {
       >
         {axisTitle(p.y)}
       </text>
-      {ordered.map((point) => {
+      {points.map((point) => {
         const selected = point.row.caseId === p.selectedCaseId
         const cx = px(point.x)
         const cy = py(point.y)
@@ -235,15 +240,16 @@ export function ObjectivesPlot(p: {
             }}
           >
             <title>{label}</title>
-            {/* the selection: a ring, whatever the mark is. It is wider than
-                the mark, so it takes no click: a ring that is not even shown
-                must not answer for the case beside it */}
+            {/* where the keyboard is: a ring, shown only while the point has
+                the focus. It is wider than the mark, so it takes no click: a
+                ring that is not even shown must not answer for the case
+                beside it */}
             <circle
               cx={cx}
               cy={cy}
               r={14}
               fill="none"
-              stroke={selected ? 'var(--color-lamp)' : 'transparent'}
+              stroke="transparent"
               strokeWidth={2}
               pointerEvents="none"
             />
@@ -276,21 +282,50 @@ export function ObjectivesPlot(p: {
                 ×{String(point.stack.length)}
               </text>
             ) : null}
-            {selected || (point.row.baseline && first) ? (
+            {!selected && point.row.baseline && first ? (
               <text
                 x={cx + (right ? -18 : 18)}
-                y={cy + (selected ? 4 : 18)}
+                y={cy + 18}
                 textAnchor={right ? 'end' : 'start'}
                 fontSize="12"
                 fill="var(--color-chalk)"
                 pointerEvents="none"
               >
-                {selected ? `#${String(point.row.ordinal)} ${shortTitle(title)}` : tr('Baseline')}
+                {tr('Baseline')}
               </text>
             ) : null}
           </g>
         )
       })}
+      {chosen !== null ? (
+        <g
+          aria-hidden="true"
+          pointerEvents="none"
+          data-testid="objectives-selection"
+          data-case={chosen.row.caseId}
+        >
+          {/* the selection: a ring and the name, over every mark — the mark
+              itself is drawn again so that a neighbour does not cover it */}
+          <circle
+            cx={px(chosen.x)}
+            cy={py(chosen.y)}
+            r={14}
+            fill="none"
+            stroke="var(--color-lamp)"
+            strokeWidth={2}
+          />
+          <MarkShape mark={chosen.mark} cx={px(chosen.x)} cy={py(chosen.y)} />
+          <text
+            x={px(chosen.x) + (px(chosen.x) > W * 0.66 ? -18 : 18)}
+            y={py(chosen.y) + 4}
+            textAnchor={px(chosen.x) > W * 0.66 ? 'end' : 'start'}
+            fontSize="12"
+            fill="var(--color-chalk)"
+          >
+            {`#${String(chosen.row.ordinal)} ${shortTitle(rowTitle(chosen.row))}`}
+          </text>
+        </g>
+      ) : null}
     </svg>
   )
 }

@@ -776,6 +776,8 @@ export const KO: Record<string, string> = {
     '표시 조건에 맞는 케이스가 없습니다. 실행에는 여전히 {all}개 케이스가 있습니다.',
   'No case of this run has both numbers, so there is nothing to plot.':
     '이 실행에는 두 수치를 모두 가진 케이스가 없어 표시할 점이 없습니다.',
+  'No case of this run has every number this question needs, so there is nothing to plot.':
+    '이 실행에는 이 비교에 필요한 수치를 모두 가진 케이스가 없어 표시할 점이 없습니다.',
   'No comparison has been run. Enter the four limits and compare.':
     '아직 비교를 실행하지 않았습니다. 네 가지 한도를 입력하고 비교하세요.',
   'no condition': '조건 없음',
@@ -1329,6 +1331,8 @@ export const KO: Record<string, string> = {
   'The selected case beside a case that dominates it': '선택한 케이스와 이를 지배하는 케이스 비교',
   'The selected case is not in the list as it is filtered. It is still selected, and still part of the comparison.':
     '선택한 케이스가 현재 필터에 가려 목록에 없습니다. 선택은 유지되며 비교에도 그대로 포함됩니다.',
+  'The server answered with a problem instead of a comparison. Nothing is shown in its place.':
+    '서버가 비교 결과 대신 오류를 응답했습니다. 이전 값을 대신 보여 주지 않습니다.',
   'The server did not answer this question. Nothing is shown in its place.':
     '서버가 이 질문에 응답하지 않았습니다. 이전 값을 대신 보여 주지 않습니다.',
   'The server does not have the disk space this needs. Nothing was written.':
@@ -1478,8 +1482,8 @@ export const KO: Record<string, string> = {
   '{n} capability': '용도 {n}개',
   '{n} case(s) are not plotted because they have no number:':
     '수치가 없어 표시하지 않은 케이스 {n}개:',
-  '{n} case(s) have no number on an axis and are not drawn; the table lists them.':
-    '{n}개 케이스는 축에 놓을 수치가 없어 그리지 않았습니다. 표에는 모두 있습니다.',
+  '{n} case(s) lack a number this question needs and are not drawn; the table lists them with the reason.':
+    '{n}개 케이스는 이 비교에 필요한 수치가 없어 그리지 않았습니다. 표에 사유와 함께 있습니다.',
   '{n} cases': '{n}개 케이스',
   '{n} cases at this place': '같은 위치에 케이스 {n}개',
   '{n} cases on one kept input set of {mine}. The baseline is fixed: {baseline}.':

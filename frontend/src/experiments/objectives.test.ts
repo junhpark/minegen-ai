@@ -29,6 +29,7 @@ import {
   objectivesFilename,
   objectivesKey,
   objectivesRefusalText,
+  objectivesWhileRun,
   pairOf,
   parseBound,
   questionOf,
@@ -36,6 +37,7 @@ import {
   sameQuestion,
   withAxis,
   type ObjectiveMark,
+  type ObjectivesState,
 } from './objectives'
 
 type Answers = Record<string, ObjectivesView>
@@ -480,6 +482,45 @@ describe('the browser decides nothing about which case is better', () => {
     expect(objectivesRefusalText('VALIDATION_ERROR', null)).toBe(
       'The server refused this question.',
     )
-    expect(objectivesRefusalText('NO_ANSWER', null)).toBeNull()
+    // (independent review (24E) F7) "did not answer" is said of NO answer only:
+    // a 404 or a 500 is something the server answered
+    expect(objectivesRefusalText('NO_ANSWER', null)).toMatch(/did not answer this question/)
+    for (const code of ['EXPERIMENT_RUN_NOT_FOUND', 'EXPERIMENT_NOT_FOUND', 'HTTP_ERROR', 'X']) {
+      expect(objectivesRefusalText(code, null)).toMatch(/answered with a problem/)
+      expect(objectivesRefusalText(code, null)).not.toMatch(/did not answer/)
+    }
+  })
+
+  it('the view is open on an ended run only, and nothing opens it but the person', () => {
+    // independent review (24E) F2: left open, the view came up by itself — and
+    // asked — the moment a run that was started afterwards ended
+    const open: ObjectivesState = { ...INITIAL_OBJECTIVES, open: true, pairCaseId: 'case_x' }
+    expect(objectivesWhileRun(open, true)).toBe(open) // an ended run: as it is
+    expect(objectivesWhileRun(open, null)).toBe(open) // the run is not known yet
+    const going = objectivesWhileRun(open, false)
+    expect(going.open).toBe(false)
+    expect(going.pairCaseId).toBeNull()
+    expect(going.applied).toBe(open.applied) // the question is the person's: kept
+    // … and once that run has ended, it is still closed
+    expect(objectivesWhileRun(going, true)).toBe(going)
+    expect(objectivesWhileRun(INITIAL_OBJECTIVES, false)).toBe(INITIAL_OBJECTIVES)
+  })
+
+  it('a new experiment starts without the comparison that was open in another', () => {
+    const container = readFileSync(join(__dirname, 'ExperimentsWorkspace.tsx'), 'utf8')
+    const created = container.slice(container.indexOf('api.postExperiment('))
+    const success = created.slice(created.indexOf('onSuccess'), created.indexOf('onError'))
+    expect(success).toMatch(
+      /setObjectives\(INITIAL_OBJECTIVES\)[\s\S]*openExperiment\(payload\.experimentId\)/,
+    )
+    // … and the same when one is opened from the history
+    expect(container).toMatch(/if \(experimentId !== openId\) setObjectives\(INITIAL_OBJECTIVES\)/)
+    expect(container).toContain('objectivesWhileRun(state, runData === null ? null : runEnded)')
+    // a run that was just registered closes it at once — also one that has
+    // ended before the page reads it for the first time
+    const registered = container.slice(container.indexOf('api.postExperimentRun('))
+    expect(registered.slice(0, registered.indexOf('onError'))).toMatch(
+      /objectivesWhileRun\(state, false\)[\s\S]*setChosenRunId\(payload\.runId\)/,
+    )
   })
 })

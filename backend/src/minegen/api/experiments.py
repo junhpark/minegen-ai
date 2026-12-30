@@ -352,11 +352,20 @@ _OBJECTIVE_PARAMETERS: Final = ("x", "y", "minPlanningNpv", "maxFirstProductionD
 _JSON_NUMBER: Final = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
 
 
+def _vanishes(text: str) -> bool:
+    """Written as a number that is not zero, and zero once it is a double
+    (``1e-400``, ``-2e-324``). Such a bound would be applied as 0 — and a
+    negative number of days would pass as day 0 — which is not what was
+    written."""
+    mantissa = re.split("[eE]", text, maxsplit=1)[0]
+    return float(text) == 0.0 and any(digit in "123456789" for digit in mantissa)
+
+
 def _query_problems(request: Request) -> list[dict[str, Any]]:
     """What the declared parameters cannot say of a query string: a
     parameter the question does not have (a list of cases, a weight, a
-    target), a parameter given twice, and a bound that is not written as one
-    number."""
+    target), a parameter given twice, a bound that is not written as one
+    number, and a bound that is not 0 as written and is 0 as a number."""
     given = request.query_params.multi_items()
     names = [name for name, _value in given]
     problems: list[dict[str, Any]] = []
@@ -388,6 +397,15 @@ def _query_problems(request: Request) -> list[dict[str, Any]]:
                     "loc": ("query", name),
                     "msg": "a bound is one finite number written as a JSON number "
                     "(leave the parameter out for no condition)",
+                }
+            )
+        elif bound and _vanishes(value):
+            problems.append(
+                {
+                    "type": "value_error",
+                    "loc": ("query", name),
+                    "msg": "this bound is not 0 as it is written and is 0 as a number: "
+                    "it is too small to be applied as written (0 is a bound of its own)",
                 }
             )
     return problems
@@ -447,7 +465,8 @@ def get_run_objectives(
 
     422 for a key that is not an objective, twice the same objective, a
     parameter this question does not have or one given twice, a bound that
-    is empty, not a finite number, or a negative number of days. 404 for a
+    is empty, not a finite number, too small to be told from 0 as a number
+    (``1e-400``), or a negative number of days. 404 for a
     run this experiment does not have. 409 ``EXPERIMENT_RUN_NOT_FINISHED``
     while the run has not ended; 409 ``EXPERIMENT_RECORD_DAMAGED`` when the
     record of the run is not the record it was registered as; 409

@@ -1110,7 +1110,12 @@ least this amount, in the currency of the capture — a negative amount is a
 bound; `maxFirstProductionDay`: first production on day at most this, in
 days, never negative). They are applied whichever objectives are chosen; set
 together, both must hold. A bound is one finite number written as a JSON
-number: no blank, no `+`, no thousands separator, no `inf` / `nan`.
+number: no blank, no `+`, no thousands separator, no `inf` / `nan`. It is
+applied as the double nearest to what was written, and the answer states the
+value that was applied (`constraints`); a bound that is not 0 as written and
+is 0 as a double (`1e-400`, `-2e-324`) is refused — it would be applied as
+another bound than was written, and a negative number of days would pass as
+day 0.
 
 **The dictionary** (`metrics[]`, the same in every answer):
 
@@ -1171,13 +1176,14 @@ design that is not in the run.
 
 | refusal | answer |
 | --- | --- |
-| `x` or `y` missing, not a supported key, or the same key twice; a parameter this question does not have (a list of cases, a weight, a target, a sort); a parameter given twice; a bound that is empty, not written as one JSON number, not finite, or a negative number of days | 422 (`detail[]` names the parameter) — before any record is read |
+| `x` or `y` missing, not a supported key, or the same key twice; a parameter this question does not have (a list of cases, a weight, a target, a sort); a parameter given twice; a bound that is empty, not written as one JSON number, not finite, too small to be told from 0 as a number, or a negative number of days | 422 (`detail[]` names the parameter) — before any record is read |
 | an experiment or a run that is not there; a run of another experiment | 404 `EXPERIMENT_NOT_FOUND` / `EXPERIMENT_RUN_NOT_FOUND` |
 | a run that has not ended (`QUEUED`, `RUNNING`, a stop that was accepted and has not yet ended it) | 409 `EXPERIMENT_RUN_NOT_FINISHED` — what it would say could still change |
 | a run record that is not the record it was registered as (the refusals of a run above) | 409 `EXPERIMENT_RECORD_DAMAGED` with `problems[]`, as for every reading of it |
-| a run recorded under a store format or an evaluation contract this build does not read | 409 `EXPERIMENT_OBJECTIVES_UNAVAILABLE`, `reasonCode: CONTRACT_UNSUPPORTED` |
-| the record of the capture the run names cannot be read as that capture — the currency of its amounts is not established, and every answer states amounts | 409 `EXPERIMENT_OBJECTIVES_UNAVAILABLE`, `reasonCode: CURRENCY_NOT_ESTABLISHED` |
-| a case whose stored result does not read as published | 200; the row is `execution: DAMAGED`, `UNAVAILABLE`, without a number — the other rows are compared |
+| a run whose record names (`contracts.storeFormat`, `contracts.evaluationContract`) a store format or an evaluation contract this build does not read | 409 `EXPERIMENT_OBJECTIVES_UNAVAILABLE`, `reasonCode: CONTRACT_UNSUPPORTED`. (A record whose OWN `formatVersion` is another is not read at all: 409 `EXPERIMENT_RECORD_DAMAGED`, as for every reading of it) |
+| the record of the capture the run names cannot be read as that capture (it is gone, or it is not the capture the run was registered on) — the currency of its amounts is not established | 409 `EXPERIMENT_OBJECTIVES_UNAVAILABLE`, `reasonCode: CURRENCY_NOT_ESTABLISHED`, for EVERY question — also one about days alone: each answer states the planning NPV and the cashflow of every case and says which are negative |
+| a case whose stored result does not read as published — its bytes are not the bytes the final record names, or a value is not written as what it is (a text or a boolean where a number is stored: `"697172.98"`, `true`) | 200; the row is `execution: DAMAGED`, `UNAVAILABLE`, without a number — the other rows are compared. Nothing is converted: the run view and both exports say the same of that case |
+| a link in the place of a record or of a directory of the store | 500 `EXPERIMENT_STORAGE_FAILED`, as for every reading of that run: the store follows no link |
 
 `EXPERIMENT_OBJECTIVES_UNAVAILABLE` refuses the comparison ONLY: the run, its
 history and its export answer as before. Recovery is the same everywhere:

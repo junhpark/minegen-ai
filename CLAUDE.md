@@ -4407,7 +4407,11 @@ code, the code and the rule win and the map is corrected.
          set) → OUTSIDE (a reader's condition fails; every one it fails is
          said with bound and value) → ELIGIBLE. `total = unavailable +
          outside + eligible`. A missing number is never 0 and nothing is
-         converted into one. The two conditions (`minPlanningNpv` at least,
+         converted into one — on the way from the disk as well: a stored
+         case result is read as it is WRITTEN (strict JSON), so a text or a
+         boolean where a number is stored (`"697172.98"`, `true`) is a
+         DAMAGED row in the comparison, the run view and both exports, never
+         a number. The two conditions (`minPlanningNpv` at least,
          `maxFirstProductionDay` at most, both included, `0` is a condition)
          are a reader's, never a statement that a design is impossible.
      (d) DOMINANCE IS ON THE STORED NUMBERS, OR NOT AT ALL. Among the
@@ -4436,20 +4440,28 @@ code, the code and the rule win and the map is corrected.
          record that is not what was registered is refused as everywhere.
      (g) THE QUESTION IS WRITTEN STRICTLY. Two different supported keys; a
          bound is one finite JSON number (no blank, `+`, separator, `inf`,
-         `nan`; days never negative); a parameter the question does not have
-         or one given twice is 422. What was applied is what was typed.
+         `nan`; days never negative; not a number that is not 0 as written
+         and 0 as a double — `-1e-400` is no day 0); a parameter the question
+         does not have or one given twice is 422. What was applied is what
+         was typed, and the answer states it.
      (h) THE BROWSER DECIDES NOTHING. Eligibility, dominance and the reasons
          are the server's; the view draws them (a structural test reads the
          source for any use of a direction beyond its label). The view is
-         opened by the reader; one key holds experiment, run, objectives and
-         conditions; an answer is shown only while it answers the question on
-         the screen, is not kept after the view is left and is not asked for
-         again by focus or a timer. Sorting, filtering and searching change
+         opened by the reader, on a run that has ended: another experiment
+         starts without it, a run that is registered or still going closes
+         it, and nothing opens it — or asks — when that run ends. One key
+         holds experiment, run, objectives and conditions; an answer is shown
+         only while it answers the question on the screen, is not kept after
+         the view is left and is not asked for again by focus or a timer. Sorting, filtering and searching change
          the LIST: the comparison, its counts and every dominator stay those
          of the whole run. A state is a shape and a word as well as a colour;
-         the baseline is a frame, a selection a ring. The saved analysis is
-         the server's answer, byte for byte, and is not saved while the form
-         differs from what was applied.
+         the baseline is a frame, a selection a ring drawn in a layer that is
+         no button (the points keep the order of the run, so the Tab order
+         does not move with the selection); an axis tick is labelled with the
+         value it stands at; the keyboard goes into a pair when the person
+         opens one and back to something that is still on the page. The
+         saved analysis is the server's answer, byte for byte, and is not
+         saved while the form differs from what was applied.
      (i) THE REFERENCE IS OUTSIDE THE PROGRAM. The 54 fixed answers (nine
          runs × six questions) are held by
          `scripts/phase24_objectives_reference.py` against a decision written

@@ -68,6 +68,25 @@ describe('the read-outs', () => {
     ])
     expect(tickText(480, 10)).toBe('480')
     expect(tickText(170.5, 0.5)).toBe('170.5')
+    // independent review (24E) F1: a step of 2.5 is written with one decimal,
+    // whatever its size — without it, lines at 157.5 | 160 | 162.5 | 165 read
+    // 158 | 160 | 163 | 165
+    expect([157.5, 160, 162.5, 165].map((v) => tickText(v, 2.5))).toEqual([
+      '157.5',
+      '160.0',
+      '162.5',
+      '165.0',
+    ])
+    expect([0, 0.25, 0.5, 0.75].map((v) => tickText(v, 0.25))).toEqual([
+      '0.00',
+      '0.25',
+      '0.50',
+      '0.75',
+    ])
+    expect(tickText(1250, 250)).toBe('1,250')
+    expect(tickText(12.5, 2.5)).toBe('12.5')
+    expect(tickText(0.3, 0.1 + 0.2 - 0.2)).toBe('0.3') // a step with rounding noise in it
+    expect(tickText(5, 0)).toBe('5')
     expect(metricUnit('planningNpv', 'USD')).toBe('million USD')
     expect(metricUnit('mineDurationDays', 'USD')).toBe('days')
   })

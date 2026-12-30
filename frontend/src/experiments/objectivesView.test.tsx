@@ -280,7 +280,7 @@ describe('a case without a number says why — as it was stored', () => {
     // the five are not drawn, and the plot says so; the table has all nine
     expect(tags(html, 'objectives-point').length).toBe(4)
     expect(textOf(html, 'objectives-plot-note')).toContain(
-      '5 case(s) have no number on an axis and are not drawn; the table lists them.',
+      '5 case(s) lack a number this question needs and are not drawn; the table lists them with the reason.',
     )
     expect(textOf(html, 'objectives-plot-x-title')).toBe('Planning IRR (%) · higher is better')
   })
@@ -357,16 +357,90 @@ describe('the plot is the table in a picture', () => {
       expect(attribute(hit, 'fill')).toBe('transparent')
       expect(hit).not.toContain('pointer-events')
     }
-    // everything of a point that reaches further than its mark
-    const rings = svg.match(/<circle[^>]*r="14"[^>]*>/g) ?? []
+    // everything of a point that reaches further than its mark …
+    const layer = svg.indexOf('data-testid="objectives-selection"')
+    const buttons = svg.slice(svg.indexOf('data-testid="objectives-point"'), layer)
+    const rings = buttons.match(/<circle[^>]*r="14"[^>]*>/g) ?? []
     expect(rings.length).toBe(9)
     for (const ring of rings) expect(attribute(ring, 'pointer-events')).toBe('none')
     for (const frame of tags(svg, 'objectives-point-baseline'))
       expect(attribute(frame, 'pointer-events')).toBe('none')
-    const labels =
-      svg.slice(svg.indexOf('data-testid="objectives-point"')).match(/<text[^>]*>/g) ?? []
+    const labels = buttons.match(/<text[^>]*>/g) ?? []
     expect(labels.length).toBeGreaterThan(0)
     for (const label of labels) expect(attribute(label, 'pointer-events')).toBe('none')
+    // … and the whole of what shows the selection
+    const selection = tags(svg, 'objectives-selection')
+    expect(selection.length).toBe(1)
+    expect(attribute(selection[0]!, 'pointer-events')).toBe('none')
+  })
+
+  it('a point keeps its place among the buttons whatever is selected', () => {
+    // independent review (24E) F4: the selected point was drawn last so that
+    // its ring lay over its neighbours — and so it moved to the end of the
+    // Tab order each time a case was chosen with the keyboard
+    const order = (html: string): string[] =>
+      tags(html, 'objectives-point').map((tag) => attribute(tag, 'data-case') ?? '')
+    const inRunOrder = c1.rows.map((row) => row.caseId)
+    expect(order(body(c1))).toEqual(inRunOrder)
+    for (const row of [c1.rows[0]!, c1.rows[4]!, c1.rows[8]!]) {
+      const html = body(c1, {}, { selectedCaseId: row.caseId })
+      expect(order(html)).toEqual(inRunOrder)
+      // what shows the selection is no button, is not read out twice, and
+      // comes after every point: it is over all of them
+      const svg = html.slice(html.indexOf('data-testid="objectives-plot"'), html.indexOf('</svg>'))
+      const selection = tags(svg, 'objectives-selection')[0]!
+      expect(attribute(selection, 'data-case')).toBe(row.caseId)
+      expect(attribute(selection, 'aria-hidden')).toBe('true')
+      expect(selection).not.toContain('role=')
+      expect(selection).not.toContain('tabindex')
+      expect(svg.indexOf('data-testid="objectives-selection"')).toBeGreaterThan(
+        svg.lastIndexOf('data-testid="objectives-point"'),
+      )
+      expect(svg.slice(svg.indexOf('data-testid="objectives-selection"'))).toContain(
+        `#${String(row.ordinal)} `,
+      )
+    }
+    expect(tags(body(c1), 'objectives-selection')).toEqual([])
+  })
+
+  it('a tick is labelled with the value it stands at, on every axis of every answer', () => {
+    // independent review (24E) F1: 157.5 | 160 | 162.5 was labelled 158 | 160 | 163
+    let steps25 = 0
+    const answered = (Object.values(fixture) as Record<string, unknown>[])
+      .flatMap((answers) => Object.values(answers))
+      .filter(
+        (view): view is ObjectivesView =>
+          typeof view === 'object' &&
+          view !== null &&
+          (view as { format?: unknown }).format === 'experiment-objectives-v1',
+      )
+    expect(answered.length).toBeGreaterThan(10)
+    {
+      for (const view of answered) {
+        const html = body(view)
+        for (const axis of ['x', 'y'] as const) {
+          const ticks = tags(html, `objectives-tick-${axis}`)
+          const texts = [
+            ...html.matchAll(
+              new RegExp(`data-testid="objectives-tick-${axis}"[^>]*>([^<]*)<`, 'g'),
+            ),
+          ].map((match) => match[1] ?? '')
+          expect(texts.length).toBe(ticks.length)
+          ticks.forEach((tick, at) => {
+            const stands = Number(attribute(tick, 'data-value'))
+            const says = Number((texts[at] ?? '').replace(/,/g, ''))
+            expect(Math.abs(says - stands)).toBeLessThanOrEqual(
+              1e-9 * Math.max(1, Math.abs(stands)),
+            )
+          })
+          if (texts.some((text) => /\.5$/.test(text))) steps25 += 1
+        }
+      }
+    }
+    // the two candidates of the fixture are such an axis (157.5 … 172.5 million)
+    const design = body(fixture.design.earlyValue as ObjectivesView)
+    expect(design).toMatch(/data-testid="objectives-tick-y"[^>]*>157\.5</)
+    expect(steps25).toBeGreaterThan(0)
   })
 
   it('both axes run the way the numbers do; which way is better is in the title', () => {
@@ -421,7 +495,7 @@ describe('the plot is the table in a picture', () => {
     })
     expect(tags(none, 'objectives-plot')).toEqual([])
     expect(textOf(none, 'objectives-plot-empty')).toBe(
-      'No case of this run has both numbers, so there is nothing to plot.',
+      'No case of this run has every number this question needs, so there is nothing to plot.',
     )
   })
 })
@@ -636,6 +710,21 @@ describe('the question on screen is the question that was asked — or it is sai
     })
     expect(textOf(unanswered, 'objectives-problem')).toContain(
       'The server did not answer this question. Nothing is shown in its place.',
+    )
+    // (independent review (24E) F7) what the server ANSWERED is never "no answer"
+    const gone = body(null, {
+      problem: {
+        code: 'EXPERIMENT_RUN_NOT_FOUND',
+        reasonCode: null,
+        message: 'run x is not there',
+      },
+    })
+    expect(textOf(gone, 'objectives-problem')).toContain(
+      'The server answered with a problem instead of a comparison.',
+    )
+    expect(textOf(gone, 'objectives-problem')).not.toContain('did not answer')
+    expect(textOf(gone, 'objectives-problem')).toContain(
+      'EXPERIMENT_RUN_NOT_FOUND: run x is not there',
     )
     // the same question asked again: what is shown is not saved until it is answered
     const again = body(c1, { refreshing: true })

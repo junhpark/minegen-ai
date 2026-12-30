@@ -601,12 +601,18 @@ class ExperimentStore:
             try:
                 document: Any = json.loads(data)
                 # a result says of which kind it is: a candidate's carries its
-                # ``kind``, a what-if result (as PR #69 wrote it) carries none
+                # ``kind``, a what-if result (as PR #69 wrote it) carries none.
+                # It is read as it is WRITTEN (rule 239 (c)): a number is a JSON
+                # number. Read leniently, ``"697172.98"`` was 697172.98 and
+                # ``true`` was 1 — a value the record does not hold as a number,
+                # shown, exported and compared as one. Such a result is not a
+                # result that was published: the row is DAMAGED, like one whose
+                # bytes are not the bytes the final record names
                 result: AnyCaseResult
                 if isinstance(document, dict) and document.get("kind") == DESIGN_KIND:
-                    result = CandidateCaseResult.model_validate(document)
+                    result = CandidateCaseResult.model_validate_json(data, strict=True)
                 else:
-                    result = CaseResult.model_validate(document)
+                    result = CaseResult.model_validate_json(data, strict=True)
             except (ValueError, ValidationError):
                 damaged[case_id] = "the stored result does not validate"
                 continue
