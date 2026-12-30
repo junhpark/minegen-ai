@@ -38,7 +38,7 @@ from minegen.experiments.definitions import (
     ExperimentRequest,
     normalize,
 )
-from minegen.experiments.integrity import definition_digest
+from minegen.experiments.integrity import definition_digest, run_request_digest
 from minegen.experiments.ports import PublishedFile
 from minegen.experiments.records import (
     STORE_FORMAT,
@@ -115,9 +115,11 @@ def run_record(
     *,
     per_case: int = 20_000,
     per_run: int = 500_000,
+    parent_run_id: str | None = None,
 ) -> RunRecord:
     """A run of ``experiment`` as the service registers one: on its capture
-    and content, with a copy of its definition and a budget."""
+    and content, with a copy of its definition, a budget — and the digest of
+    the request that registers it (its experiment and the run it retries)."""
     return RunRecord(
         run_id=run_id,
         experiment_id=experiment.experiment_id,
@@ -125,14 +127,17 @@ def run_record(
         snapshot_id=experiment.snapshot_id,
         snapshot_digest=experiment.snapshot_digest,
         content_id=experiment.content_id,
-        parent_run_id=None,
+        parent_run_id=parent_run_id,
         created_at="2026-01-01T00:00:01.000Z",
         case_count=len(experiment.definition.cases),
         definition=experiment.definition.model_copy(deep=True),
         definition_digest=experiment.definition_digest,
         budget=RunBudget(per_case=per_case, per_run=per_run),
         contracts=CONTRACTS,
-        request=RequestIdentity(key_digest=None, request_digest="d" * 64),
+        request=RequestIdentity(
+            key_digest=None,
+            request_digest=run_request_digest(experiment.experiment_id, parent_run_id),
+        ),
     )
 
 

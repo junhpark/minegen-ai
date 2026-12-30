@@ -43,7 +43,7 @@ from minegen.core.revision import file_revision
 from minegen.experiments.design import STAGES, DesignDefinition
 from minegen.experiments.errors import ExperimentInputsDamagedError
 from minegen.experiments.export import COLUMNS
-from minegen.experiments.integrity import definition_digest, snapshot_digest
+from minegen.experiments.integrity import definition_digest, run_request_digest, snapshot_digest
 from minegen.experiments.records import DesignCaptureRecord, ExperimentRecord
 from minegen.services.analysis_service import AnalysisService
 from minegen.services.design_service import DesignService
@@ -948,6 +948,64 @@ def test_c05_two_mines_with_the_same_candidate_names_are_never_taken_for_each_ot
     assert retry.status_code == looked.status_code == 409 and designed == []
     assert retry.json()["detail"]["code"] == "EXPERIMENT_RECORD_DAMAGED"
     run_file.write_bytes(kept)
+    # -- PR #70 review 70-01 / 70-02: the run record names another mine, other
+    # content, another capture — or a parent it cannot have. Not shown, not
+    # exported, not retried; no candidate is designed
+    export_url = f"/api/v1/experiments/{eid}/runs/{run['runId']}/export"
+    # (a run this experiment does not have: the run of ANOTHER experiment as the
+    # parent is the same refusal, and is made in ``test_experiment_run_records``)
+    no_such_run = "9" * 16
+    other_record = json.loads(
+        (root / "experiments" / two["experimentId"] / "experiment.json").read_bytes()
+    )
+
+    def with_parent(parent: str, *, recomputed: bool) -> Any:
+        def change(raw: dict[str, Any]) -> None:
+            raw["parentRunId"] = parent
+            if recomputed:
+                raw["request"]["requestDigest"] = run_request_digest(raw["experimentId"], parent)
+
+        return change
+
+    edits: list[tuple[Any, str]] = [
+        (lambda raw: raw.update(scenarioId=second.sid), f"the record says scenario '{second.sid}'"),
+        (
+            lambda raw: raw.update(contentId=other_record["contentId"]),
+            "names other content than the design inputs its own definition was made on",
+        ),
+        (
+            lambda raw: raw.update(
+                scenarioId=second.sid,
+                snapshotId=other_record["snapshotId"],
+                snapshotDigest=other_record["snapshotDigest"],
+            ),
+            "its experiment, whose own capture is intact, is of capture",
+        ),
+        (with_parent(run["runId"], recomputed=False), "the request it was registered by"),
+        (with_parent(no_such_run, recomputed=False), "the request it was registered by"),
+        (with_parent(run["runId"], recomputed=True), "a run does not retry itself"),
+        (with_parent(no_such_run, recomputed=True), f"experiment '{eid}' has no such run"),
+    ]
+    for change, says in edits:
+        _rewrite(run_file, change)
+        before = _stored(stack)
+        with _counted(DesignWorkshop, "design") as designed:
+            answers = [
+                stack.run(eid, run["runId"]),
+                stack.client.get(export_url, params={"format": "json"}),
+                stack.client.get(export_url, params={"format": "csv"}),
+                stack.start(eid, {"retryOf": run["runId"]}),
+            ]
+        for answer in answers:
+            assert answer.status_code == 409, (says, answer.text)
+            detail = answer.json()["detail"]
+            assert detail["code"] == "EXPERIMENT_RECORD_DAMAGED", (says, detail)
+            assert "is not the record the run was registered with" in detail["message"]
+            assert says in detail["message"], (says, detail["message"])
+        assert designed == [] and _stored(stack) == before and _work(stack) == []
+        run_file.write_bytes(kept)
+    assert stack.run(eid, run["runId"]).json() == run
+    assert stack.client.get(export_url, params={"format": "csv"}).status_code == 200
     # -- the FINAL record alone is edited: a difference, the status, the counts --- #
     final_file = run_file.parent / "final.json"
     ended = final_file.read_bytes()
@@ -958,7 +1016,6 @@ def test_c05_two_mines_with_the_same_candidate_names_are_never_taken_for_each_ot
         raw["counts"].update(available=1, executionErrors=1)
 
     _rewrite(final_file, edit_the_end)
-    export_url = f"/api/v1/experiments/{eid}/runs/{run['runId']}/export"
     with _counted(DesignWorkshop, "design") as designed:
         looked = stack.run(eid, run["runId"])
         as_csv = stack.client.get(export_url, params={"format": "csv"})

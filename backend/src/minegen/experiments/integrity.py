@@ -27,12 +27,26 @@ So a reference is never an identifier alone:
   itself says it was computed with;
 * a run is a run of an experiment only while both name the same capture, the
   same content and the same definition;
+* what a run record says is held against the records IT names (PR #70 review
+  70-01, 70-02): the request it was registered by (its experiment and the
+  run it retries, as one digest), the inputs it was registered on (the
+  capture, the scenario and the content of its experiment — or, when the
+  experiment's own record does not hold, of the capture the run names), and
+  the run it retries (a run of the same experiment on the same capture and
+  definition — never itself, never a run the experiment does not have);
 * an experiment recorded under an evaluation contract this build does not
   evaluate is read, and not run.
 
 A broken reference is never repaired and never worked around: what does not
 belong together is not shown as one thing and is not evaluated. Records that
 ARE sound — a run with its own copy and its results — stay readable.
+
+Which record is the broken one decides what is refused. A run whose
+EXPERIMENT changed since (another definition; a capture reference that no
+longer holds) is still the run it was: it is shown from its own records,
+with that said. A run whose OWN record no longer says what the records it
+names say is not the record that was registered: it is not shown, not
+exported and not retried.
 
 Pure: records in, a list of what is wrong out. No file, no store, no mine.
 """
@@ -81,8 +95,11 @@ __all__ = [
     "final_problems",
     "procedure_problem",
     "result_problem",
+    "run_inputs_problems",
+    "run_parent_problems",
     "run_problems",
     "run_record_problems",
+    "run_request_digest",
     "snapshot_digest",
 ]
 
@@ -107,6 +124,17 @@ def definition_digest(definition: ExperimentDefinition | DesignDefinition) -> st
 
 def snapshot_digest(snapshot: Capture) -> str:
     return digest_of(snapshot)
+
+
+def run_request_digest(experiment_id: str, retry_of: str | None) -> str:
+    """The request a run is registered by, as ONE value: the experiment and
+    the run it retries (``None``: none). A run record carries it — so the
+    parent a record names is the parent that was asked for, or the digest
+    says otherwise. (The value every record since PR #69 holds.)"""
+    text = json.dumps(
+        {"experimentId": experiment_id, "retryOf": retry_of}, sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _verify(definition: ExperimentDefinition | DesignDefinition) -> list[str]:
@@ -238,7 +266,10 @@ def capture_problems(experiment: ExperimentRecord, snapshot: Capture | None) -> 
 
 def run_record_problems(run: RunRecord) -> list[str]:
     """What is wrong with a run record by itself: the copy of the definition
-    it was registered with must be a definition, and the one it says."""
+    it was registered with must be a definition, and the one it says; the
+    request it was registered by must be the request for ITS experiment and
+    ITS parent; a run does not retry itself; and a design run is registered
+    on the inputs its own definition was made on."""
     problems = [f"definition of the run: {p}" for p in _verify(run.definition)]
     if definition_digest(run.definition) != run.definition_digest:
         problems.append(
@@ -248,6 +279,169 @@ def run_record_problems(run: RunRecord) -> list[str]:
     if run.case_count != len(run.definition.cases):
         problems.append(
             f"definition of the run: {len(run.definition.cases)} cases, {run.case_count} recorded"
+        )
+    if run_request_digest(run.experiment_id, run.parent_run_id) != run.request.request_digest:
+        retried = "no run" if run.parent_run_id is None else f"run {run.parent_run_id!r}"
+        problems.append(
+            f"request of the run: the record says it retries {retried} of experiment "
+            f"{run.experiment_id!r}; the request it was registered by was another (its digest "
+            "differs)"
+        )
+    if run.parent_run_id == run.run_id:
+        problems.append("parent of the run: a run does not retry itself")
+    if (
+        isinstance(run.definition, DesignDefinition)
+        and run.definition.design_inputs_id != run.content_id
+    ):
+        problems.append(
+            "inputs of the run: it names other content than the design inputs its own "
+            "definition was made on"
+        )
+    return problems
+
+
+def run_inputs_problems(
+    run: RunRecord,
+    capture: Capture | None,
+    experiment: ExperimentRecord | None,
+    *,
+    experiment_capture_holds: bool,
+) -> list[str]:
+    """Why what a run record says of its INPUTS — the capture, the scenario,
+    the content — is not what the records it names say (PR #70 review 70-01).
+
+    ``capture`` is the record stored under the identifier the run names
+    (``None``: it cannot be read); ``experiment`` the record of its experiment
+    (``None``: it cannot be read), and ``experiment_capture_holds`` whether
+    THAT record and the capture it names are still one (``capture_problems``
+    is empty).
+
+    A run is registered on the inputs of its experiment — the same capture,
+    scenario and content, copied. So, in this order:
+
+    * the experiment and its capture are still one: they say what the inputs
+      of every run of that experiment are, and a run record that names others
+      is not the record that was registered;
+    * they are not (the experiment's record changed, or cannot be read): the
+      capture the RUN names decides, when it is the one the run was
+      registered on (its digest is the one the run holds) — the scenario and
+      the content of the run are that capture's;
+    * that capture is missing or changed too, and the experiment still names
+      the same one: the two records must say the same of it;
+    * nothing readable says otherwise: nothing is charged to the run. It is
+      shown from its own records, with what is wrong with the others said.
+
+    What the DEFINITION of the experiment is today plays no part: a run keeps
+    its own copy (``run_problems`` tells the two apart)."""
+    named = f"capture {run.snapshot_id}"
+    problems: list[str] = []
+    if experiment is not None and experiment_capture_holds:
+        if (run.snapshot_id, run.snapshot_digest) != (
+            experiment.snapshot_id,
+            experiment.snapshot_digest,
+        ):
+            problems.append(
+                f"inputs of the run: the record names {named} (digest "
+                f"{run.snapshot_digest[:12]}…); its experiment, whose own capture is intact, is "
+                f"of capture {experiment.snapshot_id} (digest {experiment.snapshot_digest[:12]}…)"
+            )
+        if run.scenario_id != experiment.scenario_id:
+            problems.append(
+                f"inputs of the run: the record says scenario {run.scenario_id!r}; its "
+                f"experiment and the capture that names say {experiment.scenario_id!r}"
+            )
+        if run.content_id != experiment.content_id:
+            problems.append(
+                "inputs of the run: the record names other content than its experiment and "
+                "the capture that names keep"
+            )
+        if problems:
+            return problems
+    if capture is not None and snapshot_digest(capture) == run.snapshot_digest:
+        if capture.scenario_id != run.scenario_id:
+            problems.append(
+                f"inputs of the run: the record says scenario {run.scenario_id!r}; {named}, "
+                f"which it was registered on, is of scenario {capture.scenario_id!r}"
+            )
+        if capture.content_id != run.content_id:
+            problems.append(
+                f"inputs of the run: the record names other content than {named}, which it "
+                "was registered on, keeps"
+            )
+        definition = run.definition
+        if isinstance(capture, DesignCaptureRecord) != isinstance(definition, DesignDefinition):
+            problems.append(
+                f"inputs of the run: {named} is the capture of another kind of experiment "
+                f"than {definition.kind}"
+            )
+        elif isinstance(capture, DesignCaptureRecord) and isinstance(definition, DesignDefinition):
+            if definition.design_inputs_id != capture.content_id:
+                problems.append(
+                    f"inputs of the run: its definition was made on other design inputs than "
+                    f"{named} keeps"
+                )
+            if definition.catalogue != capture.catalogue:
+                problems.append(
+                    f"inputs of the run: its definition was made on another catalogue than "
+                    f"{named} keeps"
+                )
+        return problems
+    if experiment is not None and (experiment.snapshot_id, experiment.snapshot_digest) == (
+        run.snapshot_id,
+        run.snapshot_digest,
+    ):
+        if experiment.scenario_id != run.scenario_id:
+            problems.append(
+                f"inputs of the run: the record says scenario {run.scenario_id!r}, its "
+                f"experiment says {experiment.scenario_id!r} of the same capture — and the "
+                "record of that capture cannot settle it"
+            )
+        if experiment.content_id != run.content_id:
+            problems.append(
+                "inputs of the run: the record and its experiment name different content of "
+                "the same capture — and the record of that capture cannot settle it"
+            )
+    return problems
+
+
+def run_parent_problems(run: RunRecord, parent: RunRecord | None) -> list[str]:
+    """Why the run a retry names is not a run it can be the retry of (PR #70
+    review 70-02). ``parent`` is the record stored under ``parentRunId`` IN
+    THE RUN'S OWN EXPERIMENT (``None``: that experiment has no such run).
+
+    A retry is registered as a new run of every case on the SAME kept inputs
+    and definition as the run it names — so the two records name one capture,
+    one content, one scenario and one definition. Empty for a run that
+    retries nothing."""
+    if run.parent_run_id is None:
+        return []
+    if run.parent_run_id == run.run_id:
+        return ["parent of the run: a run does not retry itself"]
+    if parent is None:
+        return [
+            f"parent of the run: the record says it retries run {run.parent_run_id!r}; "
+            f"experiment {run.experiment_id!r} has no such run"
+        ]
+    problems: list[str] = []
+    if parent.experiment_id != run.experiment_id:
+        problems.append(
+            f"parent of the run: run {parent.run_id!r} is a run of experiment "
+            f"{parent.experiment_id!r}"
+        )
+    if (parent.snapshot_id, parent.snapshot_digest, parent.content_id, parent.scenario_id) != (
+        run.snapshot_id,
+        run.snapshot_digest,
+        run.content_id,
+        run.scenario_id,
+    ):
+        problems.append(
+            f"parent of the run: run {parent.run_id!r} was registered on other kept inputs — "
+            "a retry is a new run on the same ones"
+        )
+    if parent.definition_digest != run.definition_digest:
+        problems.append(
+            f"parent of the run: run {parent.run_id!r} was registered with another definition "
+            "— a retry is a new run of the same cases"
         )
     return problems
 

@@ -65,6 +65,7 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from dataclasses import field as record_field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -107,8 +108,11 @@ from minegen.experiments.integrity import (
     final_problems,
     procedure_problem,
     result_problem,
+    run_inputs_problems,
+    run_parent_problems,
     run_problems,
     run_record_problems,
+    run_request_digest,
     snapshot_digest,
 )
 from minegen.experiments.ports import CandidateWorkshop, PublishedFile
@@ -242,6 +246,19 @@ class ExportFile:
     filename: str
     media_type: str
     data: bytes
+
+
+@dataclass
+class _Reads:
+    """What ONE request has read while its runs are held against the records
+    they name — each record once, however many runs name it."""
+
+    #: the capture record under an identifier (``None``: it cannot be read)
+    captures: dict[str, Capture | None] = record_field(default_factory=dict)
+    #: the run record under an identifier, as the store holds it — or why it
+    #: is not read (``ExperimentRunNotFoundError``: the experiment has no such
+    #: run; any other: the record cannot be read)
+    runs: dict[str, RunRecord | ExperimentError] = record_field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -407,7 +424,7 @@ class ExperimentService:
                 try:
                     if self.store.read_final(experiment_id, run_id) is not None:
                         continue
-                    run = self._read_run(experiment_id, run_id)
+                    run = self._own_run(experiment_id, run_id)
                     try:
                         progress = self.store.read_progress(experiment_id, run_id)
                     except ExperimentError:
@@ -1005,13 +1022,15 @@ class ExperimentService:
             snapshot, unreadable = None, err
         return self._hold(experiment, snapshot, unreadable)
 
-    def _integrity(self, record: ExperimentRecord) -> Literal["OK", "DAMAGED"]:
-        """For a listing: whether the records of an experiment still belong
-        together. What cannot be established is not OK."""
+    def _listed(self, record: ExperimentRecord) -> tuple[_Bound | None, Literal["OK", "DAMAGED"]]:
+        """For a listing: an experiment held against itself, and whether its
+        records still belong together. What cannot be established is not
+        OK."""
         try:
-            return "DAMAGED" if self._bound_record(record).problems else "OK"
+            bound = self._bound_record(record)
         except ExperimentError:
-            return "DAMAGED"
+            return None, "DAMAGED"
+        return bound, "DAMAGED" if bound.problems else "OK"
 
     def _bound(self, experiment_id: str) -> _Bound:
         """THE read of an experiment: its record, the record of the capture
@@ -1045,18 +1064,128 @@ class ExperimentService:
             raise self._design_disabled()
         return bound.snapshot
 
-    def _read_run(self, experiment_id: str, run_id: str) -> RunRecord:
-        """The record of a run that is still the record it was registered as:
-        the copy of the definition it carries is a definition, and the one
-        its digest names."""
-        run = self.store.read_run(experiment_id, run_id)
+    @staticmethod
+    def _not_as_registered(run_id: str, problems: list[str]) -> ExperimentRecordDamagedError:
+        return ExperimentRecordDamagedError(
+            f"the record of run {run_id} is not the record the run was registered with — "
+            + "; ".join(problems),
+            problems=problems,
+        )
+
+    def _stored_run(
+        self, experiment_id: str, run_id: str, reads: _Reads
+    ) -> RunRecord | ExperimentError:
+        """A run record as the store holds it, or why it is not read — once
+        per request, however many runs name it."""
+        if run_id not in reads.runs:
+            try:
+                reads.runs[run_id] = self.store.read_run(experiment_id, run_id)
+            except ExperimentError as err:
+                reads.runs[run_id] = err
+        return reads.runs[run_id]
+
+    def _own_run(self, experiment_id: str, run_id: str, reads: _Reads | None = None) -> RunRecord:
+        """The record of a run held against ITSELF: the copy of the definition
+        it carries is a definition and the one its digest names, and the
+        request it was registered by is the request for its experiment and
+        its parent. No other record is read."""
+        run = self._stored_run(experiment_id, run_id, reads if reads is not None else _Reads())
+        if isinstance(run, ExperimentError):
+            raise run
         problems = run_record_problems(run)
         if problems:
-            raise ExperimentRecordDamagedError(
-                f"the record of run {run_id} is not the record the run was registered with — "
-                + "; ".join(problems),
-                problems=problems,
-            )
+            raise self._not_as_registered(run_id, problems)
+        return run
+
+    def _named_capture(self, run: RunRecord, bound: _Bound | None, reads: _Reads) -> Capture | None:
+        """The capture record stored under the identifier a run names
+        (``None``: it cannot be read) — read once per request, and not again
+        when it is the one the experiment was just read with."""
+        identifier = run.snapshot_id
+        if identifier not in reads.captures:
+            if (
+                bound is not None
+                and bound.snapshot is not None
+                and bound.experiment.snapshot_id == identifier
+            ):
+                reads.captures[identifier] = bound.snapshot
+            else:
+                try:
+                    reads.captures[identifier] = self.store.read_snapshot(identifier)
+                except ExperimentError:
+                    reads.captures[identifier] = None
+        return reads.captures[identifier]
+
+    def _inputs_problems(self, run: RunRecord, bound: _Bound | None, reads: _Reads) -> list[str]:
+        """What a run record says of its inputs, held against its experiment
+        as it was read for this request and against the capture it names."""
+        return run_inputs_problems(
+            run,
+            self._named_capture(run, bound, reads),
+            None if bound is None else bound.experiment,
+            experiment_capture_holds=(
+                bound is not None and bound.snapshot is not None and not bound.capture
+            ),
+        )
+
+    def _lineage_problems(self, run: RunRecord, bound: _Bound | None, reads: _Reads) -> list[str]:
+        """Why the run a retry names is not a run it can be the retry of: the
+        run its record names, held against it, and then the chain of retries
+        followed up — no run is its own ancestor.
+
+        Only what the RETRY's record gets wrong is charged to it. A parent
+        that exists and cannot be read, or whose own record is not the record
+        it was registered as (its definition, its request, its inputs),
+        contradicts nothing the retry says: that is the parent's, and it is
+        said where the retry is shown."""
+        if run.parent_run_id is None:
+            return []
+        parent = self._stored_run(run.experiment_id, run.parent_run_id, reads)
+        if isinstance(parent, ExperimentRunNotFoundError):
+            return run_parent_problems(run, None)
+        if isinstance(parent, ExperimentError):
+            return []
+        if run_record_problems(parent) or self._inputs_problems(parent, bound, reads):
+            return []
+        problems = run_parent_problems(run, parent)
+        if problems:
+            return problems
+        seen = {run.run_id, parent.run_id}
+        cursor = parent.parent_run_id
+        while cursor is not None:
+            if cursor in seen:
+                return ["parent of the run: the runs it retries lead back to one another"]
+            seen.add(cursor)
+            ancestor = self._stored_run(run.experiment_id, cursor, reads)
+            if not isinstance(ancestor, RunRecord):
+                break
+            cursor = ancestor.parent_run_id
+        return []
+
+    def _read_run(
+        self,
+        experiment_id: str,
+        run_id: str,
+        bound: _Bound | None,
+        reads: _Reads | None = None,
+    ) -> RunRecord:
+        """THE read of a run that is shown, exported or retried: its record
+        is still the record it was registered as — by itself (``_own_run``),
+        against the inputs it was registered on (the capture, the scenario
+        and the content of its experiment — or, when the experiment's own
+        record does not hold, of the capture the run names) and against the
+        run it retries (a run of this experiment on the same kept inputs and
+        definition). ``bound`` is the experiment as it was read for this
+        request (``None``: its record cannot be read). What the DEFINITION of
+        the experiment is today is never charged to the run."""
+        reads = reads if reads is not None else _Reads()
+        run = self._own_run(experiment_id, run_id, reads)
+        problems = [
+            *self._inputs_problems(run, bound, reads),
+            *self._lineage_problems(run, bound, reads),
+        ]
+        if problems:
+            raise self._not_as_registered(run_id, problems)
         return run
 
     def _cases(
@@ -1139,11 +1268,12 @@ class ExperimentService:
             warnings,
         )
 
-    def _summaries(self, experiment_id: str) -> list[RunSummary]:
+    def _summaries(self, experiment_id: str, bound: _Bound | None) -> list[RunSummary]:
         out: list[RunSummary] = []
+        reads = _Reads()
         for run_id in self.store.list_run_ids(experiment_id):
             try:
-                run = self._read_run(experiment_id, run_id)
+                run = self._read_run(experiment_id, run_id, bound, reads)
                 progress, final, results, _damaged, _warnings = self._run_state(run)
             except ExperimentError:
                 continue  # a damaged run is reported when it is asked for by id
@@ -1209,7 +1339,7 @@ class ExperimentService:
             source=source,
             inputs=inputs,
             new_runs=self._new_runs(bound, inputs),
-            runs=self._summaries(record.experiment_id),
+            runs=self._summaries(record.experiment_id, bound),
         )
 
     def get(self, experiment_id: str) -> ExperimentView:
@@ -1274,7 +1404,22 @@ class ExperimentService:
             try:
                 parent = self.store.read_run(run.experiment_id, run.parent_run_id)
             except ExperimentError:
+                # (a parent the experiment does not HAVE never gets here: such
+                # a run record is refused where it is read)
                 parent = None
+                warnings.append(
+                    f"the record of run {run.parent_run_id}, which this run retries, cannot be "
+                    "read: that this run is a retry of it is what this run's own record says"
+                )
+            if parent is not None:
+                try:
+                    self._read_run(run.experiment_id, parent.run_id, bound)
+                except ExperimentRecordDamagedError:
+                    warnings.append(
+                        f"the record of run {parent.run_id}, which this run retries, is not the "
+                        "record that run was registered with: that this run is a retry of it is "
+                        "what this run's own record says"
+                    )
             if parent is not None and parent.contracts.engine_sha != run.contracts.engine_sha:
                 # the same evaluation contract computed by another commit is
                 # the same evaluation — and a reader comparing the two is told
@@ -1292,17 +1437,21 @@ class ExperimentService:
         number are the factors it was computed with. What the record of the
         experiment says today is told as a warning, never mixed in. Nothing
         is evaluated — and nothing written — because a run is looked at."""
+        return self._shown(experiment_id, run_id)[1]
+
+    def _shown(self, experiment_id: str, run_id: str) -> tuple[RunRecord, RunView]:
+        """A run as it is shown, with the record it was shown from."""
         try:
             bound: _Bound | None = self._bound(experiment_id)
         except ExperimentRecordDamagedError:
             bound = None  # the run answers for itself
-        run = self._read_run(experiment_id, run_id)
+        run = self._read_run(experiment_id, run_id, bound)
         progress, final, results, damaged, warnings = self._run_state(run)
         warnings.extend(self._run_warnings(bound, run))
         with self._lock:
             held = self._executions.get(run.run_id)
         current = held.current() if held is not None else (None, None)
-        return run_view(run, progress, final, results, damaged, warnings, current)
+        return run, run_view(run, progress, final, results, damaged, warnings, current)
 
     def list(
         self, *, scenario_id: str | None = None, limit: int = 20, cursor: str | None = None
@@ -1331,7 +1480,8 @@ class ExperimentService:
         page = records[:limit]
         items = []
         for record in page:
-            runs = self._summaries(record.experiment_id)
+            bound, integrity = self._listed(record)
+            runs = self._summaries(record.experiment_id, bound)
             items.append(
                 ExperimentSummary(
                     experiment_id=record.experiment_id,
@@ -1342,7 +1492,7 @@ class ExperimentService:
                     case_count=len(record.definition.cases),
                     snapshot_id=record.snapshot_id,
                     content_id=record.content_id,
-                    integrity=self._integrity(record),
+                    integrity=integrity,
                     latest_run=runs[-1] if runs else None,
                 )
             )
@@ -1368,14 +1518,16 @@ class ExperimentService:
         Refused BEFORE anything is registered (no run record, no evaluation):
         records that do not belong together, an experiment or a retry parent
         recorded under a contract this build does not evaluate, a retry of a
-        run that is not a run of this experiment as it is recorded now."""
+        run that is not a run of this experiment as it is recorded now — or
+        whose own record is not the record it was registered as (its inputs,
+        or the run IT retries: PR #70 review 70-01, 70-02)."""
         request = request or RunRequest()
         self._owner()
         self._settle()
         bound = self._bound(experiment_id)
         experiment = bound.experiment
         scope = f"experiment:{experiment_id}"
-        digest = _digest({"experimentId": experiment_id, "retryOf": request.retry_of})
+        digest = run_request_digest(experiment_id, request.retry_of)
         with self._lock:
             pool = self._pool
             if self._closed or pool is None:
@@ -1395,7 +1547,7 @@ class ExperimentService:
                     claimed = claim.resource_id
             snapshot = self._require_runnable(bound)
             if request.retry_of is not None:
-                parent = self._read_run(experiment_id, request.retry_of)
+                parent = self._read_run(experiment_id, request.retry_of, bound)
                 apart = run_problems(experiment, parent)
                 if apart:
                     raise ExperimentRecordDamagedError(
@@ -1557,13 +1709,15 @@ class ExperimentService:
         evaluated, the mine is not read, and a run that has not ended is
         refused (409 ``EXPERIMENT_RUN_NOT_FINISHED``): what it would say
         could still change. A run record that is not the record it was
-        registered as is refused like every read of it."""
-        view = self.get_run(experiment_id, run_id)
+        registered as — by itself, against the capture it names or against
+        the run it retries — is refused like every read of it (409
+        ``EXPERIMENT_RECORD_DAMAGED``): a file never states a scenario, a
+        content or a parent that the records it names do not bear out."""
+        run, view = self._shown(experiment_id, run_id)
         if view.status not in TERMINAL_STATUSES:
             raise ExperimentRunNotFinishedError(
                 f"run {run_id} has not ended; an export is of a run that has"
             )
-        run = self._read_run(experiment_id, run_id)
         document = export_document(
             run,
             view,
