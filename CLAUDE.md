@@ -4314,6 +4314,30 @@ code, the code and the rule win and the map is corrected.
          run (409 `EXPERIMENT_RECORD_DAMAGED`). What it only STATES (when,
          why it was interrupted) is taken from it. A store nobody edited is
          answered exactly as before.
+     (g3) A RUN RECORD SAYS WHAT THE RECORDS IT NAMES SAY (both kinds — PR
+         #70 review 70-01, 70-02). Wherever a run is shown, exported or
+         retried its record is held against (`integrity.run_record_problems`,
+         `run_inputs_problems`, `run_parent_problems`): the REQUEST it was
+         registered by (its experiment and the run it retries as one digest
+         — the value every record since PR #69 holds); its INPUTS (the
+         capture, the scenario and the content are its experiment's while
+         that record and its capture are one — else those of the capture the
+         run names, when that is the capture it was registered on — else
+         what its experiment says of the same capture — else nothing is
+         charged to it); its PARENT (a run of the same experiment on the same
+         kept inputs and definition; never itself, never a run that
+         experiment does not have, never one of its own retries). A record
+         that says otherwise is not the record that was registered: 409
+         `EXPERIMENT_RECORD_DAMAGED` for the run, for both exports and for a
+         retry of it; nothing is computed or written, and its experiment
+         does not list it. WHICH RECORD CHANGED DECIDES WHAT IS REFUSED: a
+         run whose experiment changed since, whose capture record is gone,
+         or whose parent's record changed or cannot be read is still the run
+         it was — shown from its own records with that said (rule 237,
+         unchanged). A store nobody edited is answered exactly as before,
+         and each run record is read once per request. Records made to agree
+         with one another throughout are not told apart (there is no
+         signature).
      (h) THE SWITCH. `MINEGEN_EXPERIMENTS_DESIGN_ENABLED=0`: no design
          experiment is defined and no candidate is designed again (403
          `EXPERIMENT_DESIGN_DISABLED`; `newRuns` and the candidates view say
