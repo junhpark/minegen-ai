@@ -16,6 +16,7 @@ import type { ExperimentView, RunSummary, RunView } from '@/types/experiments'
 import { CompareView } from './CompareView'
 import type { CompareState } from './compareState'
 import { doneCount, isTerminal, KIND_LABEL, refusalText, rowsOf, type Layout } from './model'
+import { ObjectivesBody, type ObjectivesProps } from './ObjectivesView'
 import { Button, Field, Identifier, Notice, RunStatusBadge, Tag } from './parts'
 import { bytesText, fmt0, timeText } from './readouts'
 
@@ -44,6 +45,10 @@ export interface DetailProps {
   rereadProblem: string | null
   compare: CompareState
   onCompare: (patch: Partial<CompareState>) => void
+  /** the objectives of the open run (Phase 24E): asked for only while the
+   * person has that view open — `null` while it is not */
+  objectives: ObjectivesProps | null
+  onObjectivesOpen: (open: boolean) => void
   layout: Layout
 }
 
@@ -384,6 +389,35 @@ function Record({ experiment }: { experiment: ExperimentView }) {
   )
 }
 
+/** The two views of a run: its results against the baseline, and — opened
+ * by the person, for a run that has ENDED — two of its objectives against
+ * each other. Nothing of the second is asked for until it is opened. */
+function ViewSwitch(p: { ended: boolean; objectives: boolean; onOpen: (open: boolean) => void }) {
+  const shown = p.objectives && p.ended
+  return (
+    <div
+      className="flex flex-wrap items-center gap-2"
+      role="group"
+      aria-label={tr('View of the run')}
+      data-testid="experiment-view-switch"
+      data-view={shown ? 'OBJECTIVES' : 'RESULTS'}
+    >
+      <Button onClick={() => p.onOpen(false)} pressed={!shown} testId="experiment-view-results">
+        {tr('Results against the baseline')}
+      </Button>
+      <Button
+        onClick={() => p.onOpen(true)}
+        pressed={shown}
+        disabled={!p.ended}
+        title={p.ended ? undefined : tr('The objectives of a run are compared once it has ended')}
+        testId="experiment-view-objectives"
+      >
+        {tr('Objective comparison')}
+      </Button>
+    </div>
+  )
+}
+
 export function ExperimentDetailBody(p: DetailProps) {
   const { experiment, run } = p
   const definition = experiment.definition
@@ -444,15 +478,26 @@ export function ExperimentDetailBody(p: DetailProps) {
           {tr(p.runPending ? 'Loading…' : 'Choose a run.')}
         </p>
       ) : (
-        <CompareView
-          definition={definition}
-          rows={rows}
-          currency={experiment.units.currency}
-          budgetUnit={run.budget.unit}
-          state={p.compare}
-          onChange={p.onCompare}
-          layout={p.layout}
-        />
+        <>
+          <ViewSwitch
+            ended={isTerminal(run.status)}
+            objectives={p.objectives !== null}
+            onOpen={p.onObjectivesOpen}
+          />
+          {p.objectives !== null && isTerminal(run.status) ? (
+            <ObjectivesBody {...p.objectives} />
+          ) : (
+            <CompareView
+              definition={definition}
+              rows={rows}
+              currency={experiment.units.currency}
+              budgetUnit={run.budget.unit}
+              state={p.compare}
+              onChange={p.onCompare}
+              layout={p.layout}
+            />
+          )}
+        </>
       )}
       <Record experiment={experiment} />
     </div>

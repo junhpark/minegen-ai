@@ -343,3 +343,140 @@ export interface DesignCandidatesView {
   budget: RunBudget
   candidates: CandidateOption[]
 }
+
+// -- two objectives over one ended run (Phase 24E, rule 239) ------------------ //
+// `backend/src/minegen/experiments/objectives.py`. The backend decides which
+// rows are compared and which are dominated; the frontend shows its answer.
+export type ObjectiveMetricKey =
+  | 'firstProductionDay'
+  | 'planningNpv'
+  | 'undiscountedNetCashflow'
+  | 'planningIrr'
+  | 'mineDurationDays'
+export type ObjectiveDirection = 'MIN' | 'MAX'
+export type ObjectiveUnitKind = 'DAYS' | 'CURRENCY' | 'FRACTION_PER_YEAR'
+export type ObjectiveEligibility = 'ELIGIBLE' | 'OUTSIDE' | 'UNAVAILABLE'
+export type ObjectiveDominance = 'NON_DOMINATED' | 'DOMINATED'
+export type ObjectiveConstraintKey = 'minPlanningNpv' | 'maxFirstProductionDay'
+
+/** one entry of the dictionary: an objective a run answers, or one it does not */
+export interface ObjectiveMetricSpec {
+  key: string
+  supported: boolean
+  outcomeField: string | null
+  direction: ObjectiveDirection | null
+  unitKind: ObjectiveUnitKind | null
+  unit: string | null
+  reasonCode: string | null
+}
+export interface ObjectiveAxis {
+  key: ObjectiveMetricKey
+  outcomeField: string
+  direction: ObjectiveDirection
+  unitKind: ObjectiveUnitKind
+  unit: string | null
+  /** every compared row has the same value of it (null: none is compared) */
+  constant: boolean | null
+}
+export interface ObjectiveConstraint {
+  metric: ObjectiveMetricKey
+  bound: 'AT_LEAST' | 'AT_MOST'
+  value: number
+  unit: string | null
+}
+/** why a row is UNAVAILABLE or OUTSIDE — one entry per cause, as stored */
+export interface ObjectiveReason {
+  code:
+    | 'EXECUTION_NOT_COMPLETED'
+    | 'OUTCOME_NOT_AVAILABLE'
+    | 'METRIC_UNAVAILABLE'
+    | 'BELOW_MIN_PLANNING_NPV'
+    | 'ABOVE_MAX_FIRST_PRODUCTION_DAY'
+  metric: ObjectiveMetricKey | null
+  constraint: ObjectiveConstraintKey | null
+  status: string | null
+  reason: string | null
+  stage: string | null
+  limit: number | null
+  actual: number | null
+}
+export interface ObjectiveRow {
+  caseId: string
+  ordinal: number
+  label: string | null
+  baseline: boolean
+  candidate: {
+    candidateId: string
+    rank: number | null
+    family: string | null
+    targetGradient: number | null
+  } | null
+  factors: FactorMap | null
+  execution: CaseExecution
+  outcomeStatus: string | null
+  /** the stored number of every objective, raw (null: none is stored) */
+  values: Record<ObjectiveMetricKey, number | null>
+  endDay: number | null
+  eligibility: ObjectiveEligibility
+  reasons: ObjectiveReason[]
+  /** null: the row is not compared, or nothing is judged (INSUFFICIENT) */
+  dominance: ObjectiveDominance | null
+  /** EVERY row that dominates this one, in the order of the run */
+  dominatedByCaseIds: string[]
+  negativePlanningNpv: boolean | null
+}
+export interface ObjectivesSource {
+  experimentId: string
+  experimentName: string | null
+  runId: string
+  parentRunId: string | null
+  scenarioId: string
+  snapshotId: string
+  contentId: string
+  kind: ExperimentKind
+  baselineCaseId: string
+  runStatus: RunStatus
+  runReasonCode: string | null
+  runReason: string | null
+  contracts: Contracts
+  currencyCode: string | null
+  design: { designInputsId: string; catalogue: CatalogueIdentity; procedure: string } | null
+}
+export interface ObjectivesView {
+  format: 'experiment-objectives-v1'
+  source: ObjectivesSource
+  metrics: ObjectiveMetricSpec[]
+  x: ObjectiveAxis
+  y: ObjectiveAxis
+  constraints: Record<ObjectiveConstraintKey, ObjectiveConstraint | null>
+  state: 'READY' | 'INSUFFICIENT'
+  coverage: {
+    total: number
+    unavailable: number
+    outside: number
+    eligible: number
+    nonDominated: number | null
+    dominated: number | null
+    partialRun: boolean
+    complete: boolean
+  }
+  planningNpv: { eligible: number; known: number; negative: number; allNegative: boolean }
+  frontCaseIds: string[]
+  rows: ObjectiveRow[]
+  /** a what-if run: the inputs that vary over its cases (null: a design run) */
+  varyingFactors: { key: FactorKey; minimum: number; maximum: number; values: number[] }[] | null
+  warnings: string[]
+}
+/** the question a request asks: two objectives and the conditions that are
+ * set — each bound as the TEXT that is sent (null: no condition) */
+export interface ObjectivesQuestion {
+  x: ObjectiveMetricKey
+  y: ObjectiveMetricKey
+  minPlanningNpv: string | null
+  maxFirstProductionDay: string | null
+}
+/** an answer, and the bytes it was: what is saved is what the server sent */
+export interface ObjectivesAnswer {
+  view: ObjectivesView
+  text: string
+}

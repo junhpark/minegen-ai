@@ -497,13 +497,14 @@ def _what_if(
     damaged: dict[int, str] | None = None,
     warnings: list[str] | None = None,
     outcomes: dict[int, WhatIfOutcome] | None = None,
+    body: dict[str, Any] | None = None,
 ) -> tuple[RunRecord, RunView]:
-    """A run of the 3 × 3 grid and what its stored records answer — ``points``
-    is (first production day, planning NPV) per case, in the order of the run;
-    positions are from 1."""
+    """A run of the 3 × 3 grid (or of ``body``) and what its stored records
+    answer — ``points`` is (first production day, planning NPV) per case, in
+    the order of the run; positions are from 1."""
     points = C1_LIKE if points is None else points
     errors, not_run, damaged = errors or {}, not_run or set(), damaged or {}
-    run = run_record(experiment_record({"axes": GRID, "name": "three by three"}))
+    run = run_record(experiment_record(body or {"axes": GRID, "name": "three by three"}))
     results: dict[str, CaseResult] = {}
     for case, (day, npv) in zip(run.definition.cases, points, strict=True):
         if case.ordinal in not_run:

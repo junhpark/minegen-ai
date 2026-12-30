@@ -6,7 +6,9 @@
  */
 import { tr } from '@/i18n/t'
 import type { PlanningIrr } from '@/types/analysis'
+import type { ObjectiveAxis } from '@/types/experiments'
 import type { Metric } from './model'
+import { DIRECTION_LABEL, OBJECTIVE_LABEL } from './objectives'
 
 const MISSING = '—'
 
@@ -97,4 +99,17 @@ export function tickText(value: number, step: number): string {
 /** the unit a plot or a card shows a metric in */
 export function metricUnit(metric: Metric, currency: string | null): string {
   return metric === 'planningNpv' ? `${tr('million')} ${currency ?? ''}`.trim() : tr('days')
+}
+
+/** the unit an objective's axis is drawn in: days as they are, an amount in
+ * millions of the capture's currency, a rate in percent */
+export function axisUnit(axis: ObjectiveAxis): string {
+  if (axis.unitKind === 'DAYS') return tr('days')
+  if (axis.unitKind === 'FRACTION_PER_YEAR') return '%'
+  return `${tr('million')} ${axis.unit ?? ''}`.trim()
+}
+
+/** an axis title: the objective, its unit and which way is better */
+export function axisTitle(axis: ObjectiveAxis): string {
+  return `${tr(OBJECTIVE_LABEL[axis.key])} (${axisUnit(axis)}) · ${tr(DIRECTION_LABEL[axis.direction])}`
 }

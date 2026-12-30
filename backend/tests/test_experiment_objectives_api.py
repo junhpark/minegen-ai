@@ -43,10 +43,15 @@ from minegen.experiments.records import ExperimentRecord
 from minegen.experiments.runner import RunExecution
 from minegen.services.experiment_store import ExperimentStore
 from minegen.services.scenario_service import ScenarioStore
-from tests.experiment_support import GRID, ExperimentStack, WrittenPaths, run_record
+from tests.experiment_support import (
+    GRID,
+    ExperimentStack,
+    WrittenPaths,
+    experiment_record,
+    run_record,
+)
 from tests.test_evaluation_contract import _snapshot
 from tests.test_experiment_design import OUTCOMES, Workshop
-from tests.test_experiment_integrity import _pair
 from tests.test_experiment_run_records import (
     VIEWS,
     Stored,
@@ -57,6 +62,7 @@ from tests.test_experiment_run_records import (
     _what_if_store,
 )
 from tests.test_experiment_runner import ECONOMIC_GRID
+from tests.test_experiment_store import _snapshot_record
 
 DAY, NPV = "firstProductionDay", "planningNpv"
 CASH, IRR, LIFE = "undiscountedNetCashflow", "planningIrr", "mineDurationDays"
@@ -117,10 +123,18 @@ def _grid_store(root: Path) -> Grid:
         ("costs", ECONOMIC_GRID, "c0" * 8, "c1" * 8, "SUCCEEDED"),
         ("rates", {"axes": GRID}, "d0" * 8, "d1" * 8, "PARTIAL"),
     ):
-        pair, capture = _pair(body)
-        experiment = pair.model_copy(update={"experiment_id": experiment_id})
+        # ONE capture for both — in US dollars, as the in-memory assumptions are
+        capture = _snapshot_record().model_copy(update={"currency_code": "USD"})
+        experiment = experiment_record(body).model_copy(
+            update={
+                "experiment_id": experiment_id,
+                "snapshot_digest": snapshot_digest(capture),
+                "content_id": capture.content_id,
+                "scenario_id": capture.scenario_id,
+            }
+        )
         assert experiment_problems(experiment, capture) == []
-        assert experiment.snapshot_digest == snapshot_digest(capture)
+        assert experiment.units.currency == capture.currency_code == "USD"
         if not captured:
             store.publish_snapshot(capture)
             captured = True
@@ -432,6 +446,7 @@ def test_e06_a_run_of_nine_cases_and_every_question_of_the_reference(grid: Grid)
     assert early["rows"][8]["dominatedByCaseIds"] == ids[:8]  # EVERY case that dominates
     assert early["planningNpv"] == {"eligible": 9, "known": 9, "negative": 0, "allNegative": False}
     assert [f["key"] for f in early["varyingFactors"]] == ["developmentCost", "miningCost"]
+    assert early["source"]["currencyCode"] == "USD" and early["y"]["unit"] == "USD"
     # by the rate: four cases have one, and the five that have none say why
     by_rate = answers["RETURN_VALUE"]
     assert by_rate["state"] == "READY" and by_rate["coverage"]["eligible"] == 4
@@ -909,3 +924,15 @@ def test_asking_opens_files_of_the_experiment_store_and_none_of_a_mine(
     assert any(path.startswith(inside) for path in opened), "the run was not read from the store"
     scenarios = os.path.realpath(stored.root / "scenarios") + os.sep
     assert not [path for path in opened if path.startswith(scenarios)]
+
+
+def test_the_frontend_fixture_is_what_the_backend_answers() -> None:
+    """``frontend/src/experiments/objectives.fixture.json`` is what the
+    objectives screens are tested with: every answer in it is one the backend
+    gives NOW — which case is compared and which is dominated is never a
+    decision written into a frontend test (regenerate:
+    ``cd backend && python -m tests.objectives_fixture``)."""
+    from tests.objectives_fixture import FRONTEND_FIXTURE, frontend_fixture
+
+    stored = json.loads(FRONTEND_FIXTURE.read_text(encoding="utf-8"))
+    assert stored == frontend_fixture()
