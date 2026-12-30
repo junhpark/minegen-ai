@@ -76,6 +76,16 @@ class Settings(BaseSettings):
             "experiment run may build together."
         ),
     )
+    experiments_design_enabled: bool = Field(
+        default=True,
+        description=(
+            "Phase 24C (rule 238): the switch of DESIGN experiments (LAYOUT_CANDIDATE). "
+            "Off, this server defines no new design experiment and designs no candidate "
+            "again (403 EXPERIMENT_DESIGN_DISABLED); what is stored stays readable and "
+            "exportable, and WHAT_IF experiments are untouched. A run that is going when "
+            "the server is stopped is ended by the usual recovery at the next start."
+        ),
+    )
     engine_sha: str | None = Field(
         default=None,
         description=(

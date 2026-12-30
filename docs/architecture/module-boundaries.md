@@ -90,6 +90,28 @@ public evaluation entry (`EvaluationBudget`, `EvaluationBudgetExceededError`:
 exception and no new writer**; the evaluation boundary reaches 168 functions
 in 24 files, 0 findings.
 
+Phase 24 PR 2 (rule 238) adds three backend product files —
+`experiments/design.py` and `experiments/export.py` (pure) and
+`services/experiment_design.py` (the one observation of the original mine,
+the private root and one candidate designed in it): 232 backend files, 1017
+internal references (999 eager), the same 26 owners, 18 violations on 6 file
+pairs and 4 cycles, **no new exception**, and 106 writers — the 101 that were
+there and five named one function at a time ("Design experiments" below). The
+evaluation boundary is as it was (168 functions in 24 files, 0 findings): a
+design evaluates through the same public entry. On the frontend the reserved
+owner is in use for the first time: 14 product files (`types/experiments.ts`,
+twelve modules of `experiments/`, and the mount
+`components/panels/ExperimentsMount.tsx`) — 232 product files, 14 owners in
+use, 883 internal references (690 static, 4 only on demand, 189 types only),
+0 cycles, the same 8 recorded exceptions and none added. FE-02 now has two
+mounts in the policy (`AnalysisPanel.tsx` for the capacity comparison,
+`ExperimentsMount.tsx` for the workspace) and three more POSTs a
+comparison-only module may make — `postExperiment`, `postExperimentRun`,
+`postExperimentRunCancel`, the requests of the experiment store, none of
+which writes a mine; a fourth dynamic import
+(`ExperimentsMount.tsx → experiments/ExperimentsWorkspace.tsx`) is pinned
+with the other three.
+
 | | backend (`backend/src/minegen`) | frontend (`frontend/src`) |
 | --- | ---: | ---: |
 | product source files | 217 | 218 |
@@ -253,6 +275,17 @@ them:
 | --- | --- | --- | --- | --- | --- |
 | `<data>/experiments/**` (kept input bytes, snapshot / experiment / run / case / final records, request keys) | `POST /scenarios/{id}/experiments`, `POST /experiments/{id}/runs`, `POST …/runs/{runId}/cancel`; application start and stop (`create_app.lifespan`) | `ExperimentService.create`, `._keep`, `.start_run`, `.cancel_run`, `.start`, `._owner`, `._recover` | `ExperimentStore._publish` / `._appear` → `publish_bytes` (through `put_blob`, `publish_snapshot`, `claim_key`, `publish_experiment`, `create_run`, `write_progress`, `publish_case`, `publish_final`) | one owner process (`.owner.lock`); identifiers checked before a path exists; no symbolic link on the way; results and final records once | `test_experiment_store.py`, `test_experiments_api.py::test_a05_*`, `test_module_boundaries.py::test_a05_*` |
 
+**Design experiments (Phase 24 PR 2, rule 238).** Two write targets, and the
+original mine is not one of them:
+
+| target | external entry | service function(s) | final write | lock · check | held by |
+| --- | --- | --- | --- | --- | --- |
+| `<data>/experiments/**` (the five kept design inputs, the design capture record, the experiment record) | `POST /scenarios/{id}/experiments` with `kind = LAYOUT_CANDIDATE` | `ExperimentService._create_design` | the store's `publish_*` (`publish_bytes`) | the create lock; both revisions expected, the files observed again before anything is kept | `test_c02_…`, `test_c06_…` |
+| `<data>/experiments-work/<runId>/<nnnn>-<token>/**` (one candidate's private root) | the run worker | `DesignWorkshop._restore`, `DesignWorkshop.design` (through the ordinary services built on that root), `DesignWorkspace.remove`, `DesignWorkspace.sweep` | `publish_bytes`, `shutil.rmtree` | one candidate at a time; the root is made for a run and removed after each candidate, swept when the store is taken over | `test_c03_…`, `test_c06_…` (every write recorded at its real path) |
+
+`DesignInputs` (the observation of the mine), `ExperimentService.design_candidates`
+and `.export_run`, the candidates route and the export route write nothing.
+
 `ExperimentService.get`, `.list`, `.get_run`, `.restore` and `.wait`, the
 three `GET` routes and every function of the `experiments` package are NOT in
 the table: looking at an experiment writes nothing, and the package reaches a
@@ -371,7 +404,7 @@ requests.
 | --- | --- |
 | FE-00 | a product module importing a test, a fixture or a checker helper |
 | FE-01 | an import against the table above — first of all shared types, pure helpers and the API client importing a screen, a view or a store |
-| FE-02 | a comparison-only module (`CapacityPanel.tsx`, `capacityRun.ts`, `capacityStore.ts`; anything under the reserved `experiments/`) imported by anything but its one mount (`AnalysisPanel.tsx`) — the baseline 4D, the scene, the timeline evaluation, the exports and the scenario store above all; and such a module taking an API write (any `put`, `delete`, `patch`, any `post` but the read-only capacity POST), `setState` or an ACTION of the scenario store or of the timeline store, writing another view's cache, persisting, or reaching the server around the API client (`fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`) |
+| FE-02 | a comparison-only module (`CapacityPanel.tsx`, `capacityRun.ts`, `capacityStore.ts`; anything under `experiments/`, in use since Phase 24 PR 2) imported by anything but its one mount (`ExperimentsMount.tsx` for the workspace; `AnalysisPanel.tsx`) — the baseline 4D, the scene, the timeline evaluation, the exports and the scenario store above all; and such a module taking an API write (any `put`, `delete`, `patch`, any `post` but the read-only capacity POST), `setState` or an ACTION of the scenario store or of the timeline store, writing another view's cache, persisting, or reaching the server around the API client (`fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`) |
 | FE-03 | the physics engine (`@react-three/rapier`, `@dimforge/rapier3d-compat`) or the charts (`recharts`) reachable from `main.tsx` through static imports, by whatever detour |
 
 An edge is `static` (`import`, `import 'x'`, `export … from`, `export *`),

@@ -9,6 +9,7 @@ from typing import Any, ClassVar
 __all__ = [
     "ExperimentContractUnsupportedError",
     "ExperimentDefinitionError",
+    "ExperimentDesignDisabledError",
     "ExperimentDesignUnsupportedError",
     "ExperimentError",
     "ExperimentInputsDamagedError",
@@ -54,6 +55,18 @@ class ExperimentDesignUnsupportedError(ExperimentError):
 
     code = "EXPERIMENT_DESIGN_UNSUPPORTED"
     http_status = 422
+
+
+class ExperimentDesignDisabledError(ExperimentError):
+    """Design experiments are switched off in this server
+    (``MINEGEN_EXPERIMENTS_DESIGN_ENABLED=0``): no new one is defined and no
+    candidate is designed again. What is stored stays readable and
+    exportable, and a WHAT_IF experiment is untouched by the switch. The
+    request was understood and refused by configuration — sending it again
+    changes nothing."""
+
+    code = "EXPERIMENT_DESIGN_DISABLED"
+    http_status = 403
 
 
 class ExperimentLimitExceededError(ExperimentError):

@@ -225,6 +225,54 @@ single route at the base commit `6780472` before any Phase 24 code existed;
 route of the same process (exactly). It is never regenerated from the output
 of the code it checks.
 
+## Design experiments and the experiment workspace (Phase 24 PR 2, rule 238)
+
+The directive's twelve acceptance items, where each is proved, and in which tier.
+
+| item | what is proved | where | tier |
+| --- | --- | --- | --- |
+| C01 | two candidates alone, in order, reversed and with the baseline exchanged: every field of the two outcomes the same, the case ids the same, the difference's sign turned | `backend/tests/test_experiment_design_api.py` (`test_c01_…`), `backend/tests/test_experiment_design.py` | FULL (`e2e`), FAST |
+| C02 | an old revision, another mine, a duplicate, an uncertified, an unsupported or a missing candidate, a file replaced during the capture: refused with the reason, nothing kept, the winner never used instead | `test_c02_…` (three tests) | FULL |
+| C03 | the first candidate fails and the second is what it is alone; a cancellation between two stages; a process killed between two stages and the store taken over; no room to work in | `test_c03_…`, `backend/tests/test_experiment_process.py` (`test_c03_a_design_run_killed_between_two_stages_…`) | FULL |
+| C04 | the kept inputs design the candidates again after the mine was changed or deleted; a store written by the PR #69 code is read, answered and run again byte for byte | `test_c04_…`, `backend/tests/test_experiment_pr69_records.py` (+ `tests/fixtures/phase24/pr69`) | FULL, FAST |
+| C05 | two mines with the same candidate names; a cross reference, a changed definition, another procedure, a retry of another parent: the 69-01 … 69-04 checks hold for the new kind, a run that is wrongly connected evaluates nothing | `test_c05_…`, the PR #69 experiment tests unchanged | FULL |
+| C06 | the mine is used while its candidates are designed: paths, sizes, `mtime_ns`, hashes, catalogue ranking, winner, selection and active ramp unchanged; no write outside the experiment root and the work root; the watch catches a write aimed at the mine | `test_c06_…` (two tests) | FULL |
+| D01 | both kinds defined in a browser; the history; the experiment read back in a new browser with no mine open — GET requests only, not one stored byte moved | `backend/tests/test_shell_e2e.py` (`test_d01_d03_d04_…`, `test_d01_d02_…`), `test_d01_a_design_experiment_is_opened_again_…` | e2e gate, FULL |
+| D02 | the same key is one experiment when two requests arrive together and when an answer is lost; two clicks are one run; stop accepted is not CANCELLED; a late answer for one run is never shown for another; A → B → A; an ended run is not asked for again | `test_d02_the_same_request_key_…`, `test_d01_d03_d04_…`, `test_d01_d02_…` | FULL, e2e gate |
+| D03 | sort, filter, selection, grid, scatter, IRR not defined, a baseline without numbers: table, plot and detail agree; a selection never moves the baseline; not defined is not 0 | `frontend/src/experiments/*.test.ts(x)`, `test_d01_d03_d04_…` | frontend, e2e gate |
+| D04 | CSV and JSON saved from the browser, parsed by ordinary parsers and held against the API; the four ended states, the reasons, units, raw values and order; refused while running | `test_d04_a_design_run_is_exported_…`, `backend/tests/test_experiment_design.py` (export), `test_d01_d03_d04_…`, `test_d01_d02_…` | FULL, FAST, e2e gate |
+| D05 | Korean (the bundle's default) and English; 1440 × 900, 1280 × 720 and narrower; the keyboard alone; a long identifier copied whole; every other origin blocked; the experiment chunk not loaded with the page | `test_d05_d06_…` (production bundle), `frontend/src/experiments/views.test.tsx` | e2e gate, frontend |
+| D06 | a hundred rows; leaving the tab and the Analysis step and coming back while a design runs; design experiments switched off; the earlier browser tests unchanged | `test_d05_d06_…`, `test_d06_design_experiments_switched_off_…`, the whole of `test_shell_e2e.py` | e2e gate, FULL |
+
+Frontend (`cd frontend && npm test`): `experiments/model.test.ts`,
+`draft.test.ts`, `readouts.test.ts`, `views.test.tsx` and
+`components/panels/ExperimentsMount.test.tsx` render the pure bodies from
+`experiments/experiments.fixture.json` — answers of the real service on the
+small test mine, never edited by hand — and from copies of it put into each
+state of the directive's state table. `moduleBoundaries.test.ts` holds the
+one mount, the one new dynamic import and the three requests the workspace
+may make.
+
+**The reference (40 + 2).** The reference file is given from outside the
+program; it is never written by a script of this repository and never
+committed. Its 40 what-if rows are checked by the PR 1 commands above. Its two
+design cases need a real isolated run:
+
+```bash
+python scripts/phase24_reference.py design --store "$E2_RUN/store" --output "$OUT/design.json"
+python scripts/phase24_reference.py design-reference "$OUT/design.json" "$REF"   # verdict EQUAL
+python scripts/phase24_reference.py design-selftest  "$OUT/design.json" "$REF"   # every planted change noticed
+```
+
+`design` runs the two candidates three times (in order, reversed, baseline
+exchanged) and records that the source store did not change. Outcomes are
+held against the reference with a relative tolerance of 1e-9 or an absolute
+one of 1e-6; identifiers, units, order, states, reasons, booleans and nulls
+exactly. The difference a run stored is held EXACTLY against that run's own
+stored outcomes. `design-selftest` changes the collected run and the reference
+in turn (a value, a state, a missing candidate, two candidates exchanged, a
+baseline moved) and passes only if every change is noticed.
+
 ## Release authority (AC-01A)
 
 `fullAuthority` is a JUDGEMENT over the whole run, not "the mode was full and

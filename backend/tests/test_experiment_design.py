@@ -882,6 +882,55 @@ def test_d04_an_export_is_every_case_in_order_with_numbers_as_they_are_stored() 
     assert second["difference.planningNpv"] == "" and second["difference.reason"] == ""
 
 
+def test_d04_each_ended_state_and_a_damaged_result_are_exported_as_what_they_are() -> None:
+    """SUCCEEDED and FAILED beside the PARTIAL and CANCELLED runs of the two
+    tests around this one: a run that has ended is a file whatever it ended
+    as, a stored result that no longer reads is a row WITHOUT numbers and
+    with what is wrong, and a run with no result says why of every case."""
+    numbers = ("planningNpv", "annualRate", "mineDurationDays", "firstProductionDay", "endDay")
+
+    def exported(execution: RunExecution, view: Any) -> list[dict[str, str]]:
+        document = export_document(
+            execution.run,
+            view,
+            _capture(),
+            experiment_name="ended states",
+            exported_at="2026-01-02T00:00:00.000Z",
+        )
+        return _parsed(export_csv(export_rows(document)))
+
+    # SUCCEEDED — and one stored result that does not read as published
+    execution, store, workshop = _design_run()
+    final = execution.execute(lambda: workshop)
+    assert final.status == "SUCCEEDED"
+    damaged = execution.run.definition.cases[1].case_id
+    problem = "the stored result is not the result of this case"
+    rows = exported(execution, _view(execution, store, {damaged: problem}))
+    assert [r["runStatus"] for r in rows] == ["SUCCEEDED", "SUCCEEDED"]
+    assert rows[0]["execution"] == "COMPLETED" and rows[0]["planningNpv"] != ""
+    assert rows[1]["execution"] == "DAMAGED" and rows[1]["problem"] == problem
+    assert rows[1]["caseId"] == damaged and rows[1]["ordinal"] == "2"
+    for column in numbers:
+        assert rows[1][column] == "", column  # a damaged result is never rebuilt into a number
+    assert rows[1]["difference.planningNpv"] == ""
+
+    # FAILED — no candidate has a result; each row says where it stopped
+    execution, store, workshop = _design_run()
+    workshop.fail["SPIRAL-A"] = ("LEVELS", "LEVELS_FAILED")
+    workshop.fail["SPIRAL-C"] = ("TIMELINE", "TIMELINE_FAILED")
+    final = execution.execute(lambda: workshop)
+    assert final.status == "FAILED" and final.reason_code == "NO_VALID_RESULT"
+    rows = exported(execution, _view(execution, store))
+    assert [(r["runStatus"], r["runReasonCode"]) for r in rows] == [
+        ("FAILED", "NO_VALID_RESULT")
+    ] * 2
+    assert [(r["execution"], r["errorCode"], r["errorStage"]) for r in rows] == [
+        ("ERROR", "LEVELS_FAILED", "LEVELS"),
+        ("ERROR", "TIMELINE_FAILED", "TIMELINE"),
+    ]
+    assert all(r[column] == "" for r in rows for column in numbers)
+
+
 def test_d04_a_what_if_export_keeps_its_factors_its_not_run_cases_and_no_cell_is_a_formula() -> (
     None
 ):

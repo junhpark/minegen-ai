@@ -4215,3 +4215,118 @@ code, the code and the rule win and the map is corrected.
          request that changes something); `close_experiment_service` stops
          THE service of the process — its worker and its lock — and forgets
          it, and the lifespan calls it when the application stops.
+
+238. Design experiments and the experiment workspace (Phase 24 PR 2 — 24C
+     candidates designed again in a private root, 24D the workspace;
+     `docs/architecture.md` "Design experiments").
+     (a) A SECOND KIND, AND THE FIRST IS WHAT IT WAS. `LAYOUT_CANDIDATE`
+         compares two candidates of ONE layout catalogue; `WHAT_IF` keeps its
+         request, its status codes, its records and its views BYTE FOR BYTE
+         (`tests/fixtures/phase24/pr69`: a store written by the PR #69 code
+         is read, answered and run again unchanged). A kind has its OWN
+         models, told apart by `kind`; no field is ever added to a WHAT_IF
+         record or view (`extra="forbid"` would make every older reader
+         refuse it). A WHAT_IF run view still says no `kind`.
+     (b) A DESIGN DEFINITION IS TWO CANDIDATES AND AN EXPLICIT BASELINE.
+         Exactly two different candidate ids and `baselineCandidateId` among
+         them, checked before any mine is read; each must be FEASIBLE, ranked
+         and certified IN THE CAPTURED CATALOGUE. A candidate that is not is
+         refused by name — the winner is never put in its place. `caseId` =
+         the kind, the design inputs id, the catalogue's SHA-256 and the
+         candidate id: not the order, not which one is the baseline, not a
+         label. The same two candidates in another order, or with the other
+         baseline, are the same two cases with the difference's sign turned.
+     (c) THE DESIGN INPUTS ARE FIVE FILES, OBSERVED ONCE. `scenario.json`,
+         `arrays.npz`, `derived/world.json`, `derived/layout_v2.json` and
+         `economics.json`, read through the artifact reader in ONE observation
+         at the two revisions the request names (`expectedScenarioRevision`,
+         `expectedLayoutRevision`), held against their own rules (the world
+         record binds the scenario and the arrays; the catalogue is VALID),
+         observed AGAIN before anything is kept, and kept by content beside
+         the what-if captures with each file's `mtime_ns`. A mine that
+         declares a shaft, or a catalogue that is no success, is 422
+         `EXPERIMENT_DESIGN_UNSUPPORTED` with the reasons — never a design
+         with a part left out. The request key, the kept bytes, the capture
+         record and the experiment record (LAST) are written in that order; a
+         refusal leaves nothing.
+     (d) EACH CANDIDATE IS DESIGNED AGAIN IN A ROOT OF ITS OWN.
+         `<data>/experiments-work/<runId>/<nnnn>-<token>/scenarios/<sid>/` is
+         made for one candidate and removed after it: the five kept files are
+         published there (`publish_bytes`, then the recorded `mtime_ns`, so
+         every revision is the recorded one and the world record still
+         binds), a `ScenarioStore` and the EXISTING services are built on
+         that root, and they are called in the existing order — activate →
+         levels → network → capability → production → timeline → capture
+         (rule 236) → the default evaluation. No link into the original, no
+         switch of a global setting, no request to this server, no second
+         copy of a formula. One candidate at a time. A stage that fails is
+         THAT candidate's `ERROR` with its stage — the other candidate is
+         designed as if alone; kept inputs that are not what was kept stop
+         the run (`FAILED` / `INPUTS_DAMAGED`); a cancellation is honoured
+         between two stages and leaves no result for the candidate it
+         interrupts. The space is asked for before a run is registered (507)
+         and before each candidate; what a killed process left is swept at
+         the next start.
+     (e) THE ORIGINAL MINE IS READ, AND NOTHING ELSE. A design run writes
+         below the experiment root and the work root only (write-authority
+         table: `DesignWorkshop._restore` / `.design`, `DesignWorkspace.remove`
+         / `.sweep`, `ExperimentService._create_design`); the mine's files —
+         path, size, `mtime_ns`, content — its catalogue, its ranking, its
+         selected candidate and its active ramp are what they were, while it
+         is used and while its candidates are designed.
+     (f) WHAT A CANDIDATE'S RESULT IS. The same `WhatIfOutcome` an evaluation
+         stores, the stored case − baseline difference of THIS run, the
+         stages with their seconds, and where it came from (`designInputsId`,
+         `catalogueSha256`, `procedure`, the bytes of the work root).
+         `evaluationContentId` identifies the inputs that evaluation read and
+         is NOT reproducible across two designs of the same candidate: the
+         regenerated artifacts carry revisions of the files they were made
+         from. The numbers are; they are held against an independent
+         reference (`scripts/phase24_reference.py design`, `design-reference`,
+         `design-selftest` — the reference file is never written by the
+         program and never committed).
+     (g) A FILE IS MADE FROM WHAT IS STORED.
+         `GET /experiments/{id}/runs/{runId}/export?format=csv|json` writes
+         every case of ONE ended run in its defined order — whatever the
+         screen sorts or hides — from the records alone: no mine is opened,
+         nothing is evaluated, a run that has not ended is 409
+         `EXPERIMENT_RUN_NOT_FINISHED`. Fixed columns with units; a missing
+         number is an empty cell with its reason beside it, never 0; raw
+         values (an IRR is a fraction per year); text that a spreadsheet
+         would run is quoted; no path, no request key.
+     (h) THE SWITCH. `MINEGEN_EXPERIMENTS_DESIGN_ENABLED=0`: no design
+         experiment is defined and no candidate is designed again (403
+         `EXPERIMENT_DESIGN_DISABLED`; `newRuns` and the candidates view say
+         so first). What is stored is read and exported as it was, nothing
+         is converted or deleted, and WHAT_IF does not know the switch.
+     (i) THE WORKSPACE IS ONE ENTRY AND ITS OWN CHUNK. Analysis ›
+         Experiments, the only Analysis tab that needs no mine; opening it
+         completes no stage and starts nothing. `frontend/src/experiments/`
+         is imported by `components/panels/ExperimentsMount.tsx` and by
+         nothing else (FE-02), through `LazySection`, when the tab is first
+         opened; its chunk imports only what the page loads anyway (no
+         charting library — its plots are drawn by hand, its read-outs are
+         its own and held equal to the Analysis ones by a test). It makes the
+         three requests of the experiment store and no other write, reads
+         the open mine's identity and changes nothing of the application,
+         keeps its results under query keys that begin with `experiments`,
+         never writes a cache another view reads and persists nothing in the
+         browser. No AppMode, no scenario state, no WebGL canvas.
+     (j) WHAT THE SCREEN SHOWS IS WHAT IS STORED. A difference is the stored
+         `difference` — nothing is subtracted in the browser, and a what-if's
+         own deltas are not shown as it. Sorting, filtering and searching
+         change the LIST; the run, its order, its baseline and the plots do
+         not move. The baseline is a fixed badge, a selection an outline. A
+         case without a number says why; a Planning IRR that is not defined
+         is "Not defined" with its reason, never 0 %, and a difference of two
+         rates is in percentage points. No case is called best, winner or
+         recommended. A size or a limit the server has not said is "known
+         after the inputs are kept".
+     (k) ONE REQUEST, ONE KEY. Keeping the inputs and registering a run carry
+         an `Idempotency-Key`: the same request sent again after a lost
+         answer uses the same key and makes nothing twice; only another
+         request is another key. A run that has not ended is asked for again
+         with a growing delay (slower while the tab is hidden, not at all
+         while its screen is not shown, never once it has ended), an answer
+         is shown only for what is open, and "the stop was accepted" is not
+         "cancelled".

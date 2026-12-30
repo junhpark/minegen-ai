@@ -114,6 +114,7 @@ def get_experiment_service() -> ExperimentService:
                     run_budget=settings.experiments_run_budget,
                     engine_sha=engine_revision(settings.engine_sha),
                     work_root=settings.experiments_work_dir,
+                    design_enabled=settings.experiments_design_enabled,
                 )
                 _experiment_service = service
     return service

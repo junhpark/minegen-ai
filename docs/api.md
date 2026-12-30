@@ -1007,6 +1007,86 @@ Settings (`MINEGEN_…`): `EXPERIMENTS_MAX_CASES` (100; at most 9999),
 a checkout that tracks the package and in which it is unmodified, else
 `null`). The store is `<MINEGEN_DATA_DIR>/experiments`.
 
+### Design experiments and run export (Phase 24 PR 2, rule 238)
+
+A second kind of experiment on the same routes and the same store. A
+`LAYOUT_CANDIDATE` experiment designs two candidates of ONE layout catalogue
+again, each in a private root, and compares the two mines that result. The
+`WHAT_IF` kind is unchanged: its request, its status codes, its stored
+records and every answer above are what they were (a WHAT_IF run view still
+carries no `kind`).
+
+| request | answer |
+| --- | --- |
+| `GET /api/v1/scenarios/{id}/experiments/design-candidates` | what a design experiment could be defined on, NOW: `scenarioRevision` and `layoutRevision` (the two revisions a request names), `supported` and `reasons[]`, the catalogue's `candidates[]` — `candidateId`, `status`, `rank`, `family`, `targetGradient`, `eligible`, `reasons[]`, `selectedInSource` — and `inputBytes`, `workBytesPerCandidate`, `budget`. Reads the mine, writes nothing |
+| `POST /api/v1/scenarios/{id}/experiments` with `"kind": "LAYOUT_CANDIDATE"` | `expectedScenarioRevision`, `expectedLayoutRevision`, `candidateIds` (exactly two, different), `baselineCandidateId` (one of the two), optional `name` → 201 `ExperimentView` whose `definition.kind` is `LAYOUT_CANDIDATE`. The five design inputs are captured once; no candidate is designed yet |
+| `POST /api/v1/experiments/{experimentId}/runs` | as for a what-if; a design run answers a `DesignRunView` (`kind`, `design`, `current`) |
+| `GET /api/v1/experiments/{experimentId}/runs/{runId}/export?format=csv\|json` | every case of ONE run that has ended, in its defined order, as a file (`Content-Disposition: attachment`), from the stored records alone. Both kinds |
+
+A design definition holds `procedure` (`design-regeneration-v1`),
+`designInputsId`, `catalogue` (`layoutRevision`, `sha256`, `size`,
+`candidateCount`, `feasibleCount`, `winnerId`) and two cases — `caseId`,
+`ordinal`, `candidateId`, `rank`, `family`, `targetGradient`, `baseline`. A
+`caseId` is made of the kind, the design inputs id, the catalogue's SHA-256
+and the candidate id: the same two candidates in another order, or with the
+other baseline, are the same two case ids.
+
+The capture of a design experiment (`snapshot.kind = LAYOUT_CANDIDATE`,
+`inputsFormat = design-inputs-v1`) records five files with `present`,
+`revision`, `mtimeNs`, `size` and `sha256`: `scenario.json`, `arrays.npz`,
+`derived/world.json`, `derived/layout_v2.json`, `economics.json`.
+
+A case of a design run (`CandidateCaseView`) is the candidate (`candidateId`,
+`rank`, `family`, `targetGradient`), the same `execution` / `outcome` /
+`difference` / `error` a what-if case has, and
+
+| field | meaning |
+| --- | --- |
+| `stages[]` | `stage` (RESTORE, ACTIVATE, LEVELS, NETWORK, CAPABILITY, PRODUCTION, TIMELINE, CAPTURE, EVALUATE), `status` COMPLETED / FAILED, `seconds` — in the order they ran |
+| `provenance` | `designInputsId`, `catalogueSha256`, `procedure`, `evaluationContentId`, `timelineBuiltInDesign`, `artifacts[]` (`name`, `size`, `sha256`), `workBytes`, `workRootRemoved`. `evaluationContentId` is NOT the same for two designs of one candidate (the regenerated artifacts carry revisions of the files they were made from); the outcome is |
+| `error` | when a stage failed: its `code` and `stage`. The other candidate is designed as if alone |
+
+While a design run is going, `current` says which case is being designed and
+at which stage (`ordinal`, `caseId`, `candidateId`, `stage`); it is `null`
+before and after. Nothing here is an estimate of time.
+
+| refusal | answer |
+| --- | --- |
+| not two candidates, twice the same one, a baseline that is not one of the two | 422 `EXPERIMENT_DEFINITION_INVALID`, before any mine is read |
+| a candidate that is not in the catalogue, not FEASIBLE, not ranked or not certified | 422 `EXPERIMENT_DEFINITION_INVALID` naming the candidate — the winner is never used instead |
+| the mine declares a shaft; the catalogue is no success | 422 `EXPERIMENT_DESIGN_UNSUPPORTED` with `reasons[]` (the candidates view says the same, and also when fewer than two candidates are eligible) |
+| another `scenario.json` or `layout_v2.json` revision than the request names; a file that moved during the capture | 409 `READ_SNAPSHOT_CHANGED`; nothing is kept |
+| not enough room for the private root of one candidate | 507 `EXPERIMENT_STORAGE_INSUFFICIENT` |
+| design experiments switched off (`MINEGEN_EXPERIMENTS_DESIGN_ENABLED=0`) | 403 `EXPERIMENT_DESIGN_DISABLED` for a new definition, a new run and a retry. `newRuns.code` and the first entry of the candidates view's `reasons[]` say so before a request is made. What is stored is read and exported as it was; WHAT_IF is untouched |
+| an export of a run that has not ended | 409 `EXPERIMENT_RUN_NOT_FINISHED` |
+| `format` other than `csv` or `json` | 422 |
+
+**Export.** `exportFormat` is `experiment-run-export-v1`. The JSON document
+holds the definition as it was recorded, the run (ids, parent, status, reason,
+budget, work units, contracts and engine), the kept inputs' identities, the
+units and every case with its stored outcome and difference. The CSV is UTF-8,
+one case per row, with fixed columns in this order: `exportFormat`,
+`experimentId`, `runId`, `parentRunId`, `scenarioId`, `snapshotId`,
+`contentId`, `kind`, `runStatus`, `runReasonCode`, `caseId`, `ordinal`,
+`baseline`, `baselineCaseId`, `label`, `candidateId`, `candidateRank`,
+`candidateFamily`, `candidateTargetGradient`, the nine `factor.<key>`,
+`execution`, `status`, `reason`, `errorCode`, `errorStage`, `problem`,
+`planningNpv`, `undiscountedNetCashflow`, `currencyCode`, `planningIrrStatus`,
+`annualRate`, `irrReason`, `mineDurationDays`, `firstProductionDay`, `endDay`,
+`scheduleRebuilt`, the `difference.*` columns, `workUnits`, `budgetUnit`,
+`timeUnit`, `irrUnit`, `factorUnit`, `storeFormat`, `evaluationContract`,
+`engineSha`, `designProcedure`, `evaluationContentId`. Numbers are written
+with their full precision (`annualRate` is a fraction per year, not a
+percentage), a missing number is an empty cell — never 0 — with its reason in
+the row, and a text cell that begins with `=`, `+`, `-`, `@`, a tab or a
+carriage return is prefixed with `'` so that a spreadsheet does not run it. No
+path, no request key and no array of the mine is written. The current
+filter or sort of a screen does not exist here: a file is the whole run.
+
+Settings (`MINEGEN_…`): `EXPERIMENTS_DESIGN_ENABLED` (on). The private roots
+are `<MINEGEN_DATA_DIR>/experiments-work/<runId>/…`, removed after each
+candidate and swept when the store is taken over.
+
 ## Reading a persisted artifact (AC-01F)
 
 Every persisted derived artifact is read through ONE validated read authority

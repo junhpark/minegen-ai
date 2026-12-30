@@ -50,7 +50,7 @@ from minegen.services.experiment_design import DESIGN_FILES, DesignWorkshop
 from minegen.services.scenario_service import ScenarioStore
 from minegen.services.world_service import WorldService
 from tests.evaluation_support import Mine, Mines, copy_of, state
-from tests.experiment_support import ExperimentStack, Gate, WrittenPaths, at
+from tests.experiment_support import ExperimentStack, Gate, WrittenPaths, at, stack_on
 from tests.test_evaluation_snapshot import _counted
 from tests.test_experiments_api import generators_counted
 
@@ -351,6 +351,74 @@ def test_d04_a_design_run_is_exported_as_it_is_stored(shared: dict[str, Any]) ->
     for never in ("mtimeNs", "requestDigest", str(shared["root"])):
         assert never not in json.dumps(document) and never not in text
     assert stack.client.get(url, params={"format": "xlsx"}).status_code == 422
+
+
+# --------------------------------------------------------------------------- #
+# D06 / directive §10 — design experiments switched off
+# --------------------------------------------------------------------------- #
+def test_d06_design_experiments_switched_off_block_new_designs_and_nothing_else(
+    shared: dict[str, Any], tmp_path: Path
+) -> None:
+    """``MINEGEN_EXPERIMENTS_DESIGN_ENABLED=0``: no new design experiment is
+    defined and no candidate is designed again — a new run and a retry are
+    refused with the reason the experiment's own view already gives. What is
+    stored is read and exported as it was, nothing is written or deleted,
+    and a WHAT_IF experiment is defined and run as ever."""
+    mine, a, b = shared["mine"], shared["a"], shared["b"]
+    experiment, run = shared["experiments"]["forward"], shared["runs"]["forward"]
+    eid = experiment["experimentId"]
+    url = f"/api/v1/experiments/{eid}/runs/{run['runId']}/export"
+    exported = shared["stack"].client.get(url, params={"format": "csv"}).content
+    # the records as a server that is started again finds them
+    root = tmp_path / "experiments"
+    shutil.copytree(shared["root"] / "experiments", root)
+    before = state(mine)
+    code = "EXPERIMENT_DESIGN_DISABLED"
+    with stack_on(mine.store, root, design_enabled=False) as off:
+        kept = off.files()
+        with _counted(DesignWorkshop, "design") as designed:
+            # -- what is stored: read and exported exactly as it was ---------- #
+            assert off.run(eid, run["runId"]).json() == run
+            again = off.experiment(eid).json()
+            assert again["definition"] == experiment["definition"]
+            assert again["integrity"] == {"state": "OK", "problems": []}
+            assert again["inputs"]["state"] == "OK"
+            assert off.client.get(url, params={"format": "csv"}).content == exported
+            # -- and it says itself that it cannot be run here ---------------- #
+            assert again["newRuns"]["allowed"] is False
+            assert again["newRuns"]["code"] == code
+            assert "MINEGEN_EXPERIMENTS_DESIGN_ENABLED" in again["newRuns"]["reasons"][0]
+            for body in (None, {"retryOf": run["runId"]}):
+                refused = off.start(eid, body)
+                assert refused.status_code == 403, refused.text
+                assert refused.json()["detail"]["code"] == code
+            # -- the mine is described as it is, and nothing is defined on it -- #
+            listing = _listing(off, mine.sid)
+            assert listing["supported"] is False and listing["reasons"] == [code]
+            assert listing["candidates"] == shared["listing"]["candidates"]
+            assert listing["layoutRevision"] == shared["listing"]["layoutRevision"]
+            response = off.post_experiment(mine.sid, _body(shared["listing"], [a, b], a), "key-off")
+            assert response.status_code == 403, response.text
+            assert response.json()["detail"]["code"] == code
+            # a request that is no design request at all is told so first
+            assert (
+                off.post_experiment(mine.sid, _body(shared["listing"], [a, a], a)).status_code
+                == 422
+            )
+        assert designed == []
+        assert off.files() == kept, "a refused design request wrote or deleted something"
+        assert _work(off) == []
+        # -- a WHAT_IF experiment does not know the switch --------------------- #
+        what_if = off.created(mine.sid, axes=[{"key": "miningRate", "values": [1, 1.2]}])
+        assert what_if["newRuns"]["allowed"] is True
+        done = off.finished(what_if["experimentId"])
+        assert done["status"] == "SUCCEEDED" and done["counts"]["available"] == 2
+        assert "kind" not in done
+    assert state(mine) == before
+    # switched on again over the same records, the experiment runs as before
+    with stack_on(mine.store, root) as on:
+        assert on.experiment(eid).json()["newRuns"]["allowed"] is True
+        assert _listing(on, mine.sid)["supported"] is True
 
 
 # --------------------------------------------------------------------------- #

@@ -73,6 +73,7 @@ from minegen.core.artifacts import ARRAYS_FILE, LAYOUT_V2_ARTIFACT, SCENARIO_FIL
 from minegen.experiments.definitions import ExperimentRequest, normalize, request_digest
 from minegen.experiments.design import (
     CANDIDATE_COUNT,
+    DESIGN_KIND,
     DesignDefinition,
     DesignExperimentRequest,
     check_design_request,
@@ -81,6 +82,7 @@ from minegen.experiments.design import (
 )
 from minegen.experiments.errors import (
     ExperimentContractUnsupportedError,
+    ExperimentDesignDisabledError,
     ExperimentDesignUnsupportedError,
     ExperimentError,
     ExperimentInputsDamagedError,
@@ -277,9 +279,13 @@ class ExperimentService:
         clock: Clock | None = None,
         checkpoint: Checkpoint | None = None,
         work_root: Path | None = None,
+        design_enabled: bool = True,
     ) -> None:
         self.analysis = analysis
         self.store = store
+        #: the switch of design experiments: off, none is defined and no
+        #: candidate is designed again; reading what is stored is untouched
+        self.design_enabled = design_enabled
         #: the ORIGINAL mine, for a design experiment: observed, never written
         self.design_inputs = DesignInputs(analysis.store, analysis)
         #: where the candidates of design runs are designed again — beside
@@ -665,6 +671,8 @@ class ExperimentService:
 
         The mine is read and never written. No candidate is designed here."""
         check_design_request(request)
+        if not self.design_enabled:
+            raise self._design_disabled()
         scope = f"scenario:{scenario_id}"
         digest = design_request_digest(scope, request)
         self._owner()
@@ -757,11 +765,29 @@ class ExperimentService:
         designed again here, and its catalogue's candidates with the reason a
         candidate is not one of them. Reads the mine and writes nothing."""
         try:
-            return self.design_inputs.candidates(scenario_id, self.budget)
+            view = self.design_inputs.candidates(scenario_id, self.budget)
         except ScenarioUpgradeRequiredError as err:
             raise ExperimentScenarioUpgradeRequiredError(
                 str(err), foundVersion=err.found_version, currentVersion=err.current_version
             ) from err
+        if self.design_enabled:
+            return view
+        # the mine is described as it is; that nothing can be defined on it
+        # HERE is said first, with the reason a request would be refused with
+        return view.model_copy(
+            update={
+                "supported": False,
+                "reasons": [ExperimentDesignDisabledError.code, *view.reasons],
+            }
+        )
+
+    @staticmethod
+    def _design_disabled() -> ExperimentDesignDisabledError:
+        return ExperimentDesignDisabledError(
+            "design experiments are switched off in this server "
+            "(MINEGEN_EXPERIMENTS_DESIGN_ENABLED): no new one is defined and no candidate "
+            "is designed again; what is stored stays readable"
+        )
 
     def _design_relation(self, record: DesignCaptureRecord) -> SourceRelation:
         """The five design input files of the mine NOW against the capture:
@@ -1014,6 +1040,8 @@ class ExperimentService:
                 evaluationContract=bound.experiment.contracts.evaluation_contract,
                 storeFormat=bound.experiment.contracts.store_format,
             )
+        if not self.design_enabled and bound.experiment.definition.kind == DESIGN_KIND:
+            raise self._design_disabled()
         return bound.snapshot
 
     def _read_run(self, experiment_id: str, run_id: str) -> RunRecord:
@@ -1120,6 +1148,8 @@ class ExperimentService:
             code, reasons = ExperimentRecordDamagedError.code, bound.problems
         elif bound.contract is not None:
             code, reasons = ExperimentContractUnsupportedError.code, [bound.contract]
+        elif not self.design_enabled and bound.experiment.definition.kind == DESIGN_KIND:
+            code, reasons = ExperimentDesignDisabledError.code, [str(self._design_disabled())]
         elif inputs.state != "OK":
             code, reasons = ExperimentInputsDamagedError.code, inputs.problems
         return NewRuns(allowed=code is None, code=code, reasons=reasons, budget=self.budget)
