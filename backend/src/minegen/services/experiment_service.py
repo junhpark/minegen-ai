@@ -88,6 +88,7 @@ from minegen.experiments.errors import (
     ExperimentError,
     ExperimentInputsDamagedError,
     ExperimentNotFoundError,
+    ExperimentObjectivesUnavailableError,
     ExperimentQueueFullError,
     ExperimentRecordDamagedError,
     ExperimentRequestKeyConflictError,
@@ -115,6 +116,7 @@ from minegen.experiments.integrity import (
     run_request_digest,
     snapshot_digest,
 )
+from minegen.experiments.objectives import ObjectivesQuery, ObjectivesView, objectives_view
 from minegen.experiments.ports import CandidateWorkshop, PublishedFile
 from minegen.experiments.records import (
     STORE_FORMAT,
@@ -1737,6 +1739,54 @@ class ExperimentService:
             "application/json",
             json.dumps(document, ensure_ascii=False, indent=1).encode("utf-8"),
         )
+
+    # -- objectives ------------------------------------------------------------------- #
+
+    def objectives(self, experiment_id: str, run_id: str, query: ObjectivesQuery) -> ObjectivesView:
+        """Two objectives over ONE run that has ENDED (rule 239): which of
+        its cases can be compared, which are outside the conditions of the
+        question and which are not dominated — from the stored records
+        alone. The run is read the way every shown or exported run is
+        (``_shown``): its record is the record it was registered as, its
+        final record is the end of that run and says what its published
+        cases say, and a result that does not read as published is a DAMAGED
+        row without a number. Nothing is evaluated, no mine is read and
+        nothing is written because the question is asked.
+
+        Refused: a run that has not ended (409 ``EXPERIMENT_RUN_NOT_FINISHED``
+        — what it would say could still change); a run record that is not
+        the record it was registered as (409 ``EXPERIMENT_RECORD_DAMAGED``,
+        like every read of it); and — the comparison ONLY, the run stays
+        readable and exportable — a run of a contract this build does not
+        read, or one whose currency is not established (409
+        ``EXPERIMENT_OBJECTIVES_UNAVAILABLE`` with ``reasonCode``). What is
+        decided is never read out of a warning: each of these is a check of
+        the records themselves."""
+        run, view = self._shown(experiment_id, run_id)
+        if view.status not in TERMINAL_STATUSES:
+            raise ExperimentRunNotFinishedError(
+                f"run {run_id} has not ended; its objectives are compared once it has"
+            )
+        unsupported = contract_problem(run.contracts)
+        if unsupported is not None:
+            raise ExperimentObjectivesUnavailableError(
+                f"the objectives of run {run_id} are not compared here: {unsupported}. "
+                "The run is shown and exported as it was stored",
+                reasonCode="CONTRACT_UNSUPPORTED",
+                storeFormat=run.contracts.store_format,
+                evaluationContract=run.contracts.evaluation_contract,
+            )
+        capture = self._capture_of(run)
+        if capture is None:
+            raise ExperimentObjectivesUnavailableError(
+                f"the objectives of run {run_id} are not compared here: the record of capture "
+                f"{run.snapshot_id}, which the run names, cannot be read as that capture, so the "
+                "currency of its amounts is not established. The run is shown and exported as "
+                "it was stored",
+                reasonCode="CURRENCY_NOT_ESTABLISHED",
+                snapshotId=run.snapshot_id,
+            )
+        return objectives_view(run, view, currency=capture.currency_code, query=query)
 
     def wait(self, experiment_id: str, run_id: str, timeout: float = 120.0) -> RunView:
         """Block until the run has ended (tests, scripts)."""
