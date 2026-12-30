@@ -62,7 +62,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable, Mapping
+import stat
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -97,7 +98,7 @@ from minegen.core.artifacts import (
 )
 from minegen.core.mesh_record import mesh_commit_name, mesh_commit_rejection
 from minegen.core.models import ApiModel
-from minegen.core.revision import file_revision
+from minegen.core.revision import file_revision, revision_of_stat
 from minegen.core.world_record import WORLD_RECORD_FILE, record_rejection
 from minegen.infrastructure.models import CommunicationPayload, SensorPayload
 from minegen.layout.certification import (
@@ -159,6 +160,7 @@ __all__ = [
     "FileObservation",
     "ReadSpec",
     "ReadState",
+    "StatObservation",
 ]
 
 ReadState = Literal["ABSENT", "VALID", "STALE", "MALFORMED", "LEGACY"]
@@ -190,6 +192,22 @@ class FileObservation:
     revision: str | None
     #: the bytes at that instant (``None`` when absent, and for a GLB unless
     #: the snapshot was asked for GLB bytes)
+    data: bytes | None
+
+
+@dataclass(frozen=True)
+class StatObservation:
+    """ONE file as it was at one instant, with the stat identity it had there
+    — its size and modification time, the two numbers a revision is made of —
+    AND its bytes (:meth:`ArtifactReader.observe_with_stat`). What a copy of
+    the file has to be given to BE that revision somewhere else."""
+
+    #: its place below the scenario directory (``derived/<file>`` or ``<file>``)
+    name: str
+    present: bool
+    revision: str | None
+    size: int | None
+    mtime_ns: int | None
     data: bytes | None
 
 
@@ -1418,6 +1436,75 @@ class ArtifactReader:
             files=observations,
             scenario_data=scenario_data,
         )
+
+    def observe_with_stat(
+        self, scenario_id: str, names: Sequence[str], *, stat_only: Sequence[str] = ()
+    ) -> tuple[StatObservation, ...]:
+        """The named files of ONE scenario under one lock hold, each with its
+        stat identity and its bytes (Phase 24C, rule 238: the design inputs
+        of an experiment — the document, the world arrays and their commit
+        record, the catalogue, the assumptions).
+
+        A name is ``<file>`` (below the scenario directory) or
+        ``derived/<file>``; nothing else is a name. Each file is ``stat`` →
+        read → ``stat`` again: bytes that are not the bytes OF the observed
+        identity are ``ReadSnapshotChangedError``, never half a file. A file
+        that is not there is an absent observation; one that is there and is
+        no regular file, or cannot be read, is ``ArtifactMalformedError``.
+        A name in ``stat_only`` is observed without its bytes (``data`` is
+        ``None``): its identity is all a caller needs of it.
+        NEVER WRITES, and it validates nothing — the caller holds what it
+        observed against the rules of each file."""
+        scenario_dir = self.store.scenario_dir(scenario_id)
+        derived = self.store.derived_dir(scenario_id)
+        out: list[StatObservation] = []
+        with self.store.lock(scenario_id):
+            for name in names:
+                head, _, tail = name.partition("/")
+                plain = tail if tail else head
+                if (
+                    not plain
+                    or plain in (".", "..")
+                    or "/" in plain
+                    or "\\" in plain
+                    or (tail and head != "derived")
+                ):
+                    raise ValueError(f"'{name}' is not a file of a scenario")
+                path = (derived if tail else scenario_dir) / plain
+                try:
+                    before = path.stat()
+                except FileNotFoundError:
+                    out.append(StatObservation(name, False, None, None, None, None))
+                    continue
+                except OSError as err:
+                    raise ArtifactMalformedError(name, "it could not be observed") from err
+                if not stat.S_ISREG(before.st_mode):
+                    raise ArtifactMalformedError(name, "is not a regular file")
+                data: bytes | None = None
+                if name not in stat_only:
+                    try:
+                        data = path.read_bytes()
+                        after = path.stat()
+                    except OSError as err:
+                        raise ArtifactMalformedError(name, "its bytes could not be read") from err
+                    if (after.st_size, after.st_mtime_ns) != (
+                        before.st_size,
+                        before.st_mtime_ns,
+                    ) or len(data) != before.st_size:
+                        raise ReadSnapshotChangedError(
+                            scenario_id, f"{name} changed while it was read"
+                        )
+                out.append(
+                    StatObservation(
+                        name,
+                        True,
+                        revision_of_stat(path.name, before.st_size, before.st_mtime_ns),
+                        before.st_size,
+                        before.st_mtime_ns,
+                        data,
+                    )
+                )
+        return tuple(out)
 
     @classmethod
     def _observe_world_record(cls, derived: Path) -> FileObservation:

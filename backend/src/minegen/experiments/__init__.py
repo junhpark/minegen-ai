@@ -7,6 +7,11 @@ What this package owns — and it is all it owns:
   cases, or axes whose product is the list) is checked and normalized into an
   ordered list of cases, each with a stable ``caseId`` and exactly one of them
   the baseline;
+* ``design`` (Phase 24C, rule 238): the SECOND kind of experiment — two
+  candidates of one layout catalogue, each designed again from kept design
+  inputs. Its request, its definition, the identity of a candidate case (the
+  kept inputs, the catalogue and the candidate — never a rank or a position)
+  and the stages a candidate goes through. A what-if is untouched by it;
 * ``records``: what is kept — the record of a captured input set, of an
   experiment, of a run, of a case result and of a finished run — and what a
   request for them answers;
@@ -20,8 +25,12 @@ What this package owns — and it is all it owns:
   and the definition it was registered with, a result and its case, a record
   and the evaluation contract this build evaluates. Pure: records in, what is
   wrong out;
+* ``export``: a run that has ended as ONE document, and that document as
+  rows — from the stored records, nothing evaluated and nothing re-derived;
 * ``ports``: what it needs from outside to do that — somewhere to keep
-  records (``RunStore``) — as interfaces. It implements none of them.
+  records (``RunStore``) and, for a design run, somebody who designs a
+  candidate again (``CandidateWorkshop``) — as interfaces. It implements
+  none of them.
 
 What it never does: it opens no file and knows no directory, reaches no
 service and no store, sends no request, and calculates nothing of a mine —
@@ -30,6 +39,7 @@ names in that module's ``__all__`` and nothing else of the engines), and the
 only arithmetic here is the plain difference of two such numbers.
 
 The service layer captures the inputs, keeps and restores them, and hands
-this package a snapshot and a store (``services/experiment_service.py``,
-``services/experiment_store.py``).
+this package a snapshot — or a workshop — and a store
+(``services/experiment_service.py``, ``services/experiment_store.py``,
+``services/experiment_design.py``).
 """

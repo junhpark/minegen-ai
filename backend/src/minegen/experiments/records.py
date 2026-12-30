@@ -26,6 +26,19 @@ read from the run, never from a definition that may have changed since.
 ``experiments/integrity.py`` is the one place that holds them against each
 other.
 
+Phase 24C (rule 238) added a SECOND KIND of experiment beside the what-if:
+a design experiment (``LAYOUT_CANDIDATE``), whose cases are two candidates of
+one layout catalogue, each designed again from kept design inputs. It has its
+own definition (``design.DesignDefinition``), its own capture record
+(:class:`DesignCaptureRecord` — five files, each with the modification time
+it had in the mine) and its own case result (:class:`CandidateCaseResult` —
+the candidate, its stages, what it was computed from). The records of a
+WHAT-IF are exactly what PR #69 wrote: no field was added to any of them, so
+a what-if record written then reads, and writes back, byte for byte, and
+every digest is the digest it was. A record says of which kind it is
+(``definition.kind``; a capture and a result carry ``kind`` only when they
+are a design's), and a reader that does not know a kind reads nothing of it.
+
 Three kinds of status are kept apart everywhere: the status of a RUN
 (``RunStatus``), whether a CASE was executed (``COMPLETED`` — there is an
 outcome; ``ERROR`` — the run failed to produce one; ``NOT_RUN``), and the
@@ -35,7 +48,9 @@ status of an EVALUATION, which is the outcome's own (``AVAILABLE`` /
 
 from __future__ import annotations
 
-from typing import Final, Literal
+from typing import Annotated, Final, Literal
+
+from pydantic import Field
 
 from minegen.analysis.evaluation import (
     EvaluationProvenance,
@@ -44,16 +59,35 @@ from minegen.analysis.evaluation import (
 )
 from minegen.core.models import ApiModel
 from minegen.experiments.definitions import ExperimentDefinition
+from minegen.experiments.design import (
+    DESIGN_INPUTS_FORMAT,
+    CatalogueIdentity,
+    DesignDefinition,
+    Stage,
+)
 
 __all__ = [
     "STORE_FORMAT",
     "TERMINAL_STATUSES",
+    "AnyCaseResult",
     "BaselineDifference",
+    "CandidateCaseResult",
+    "CandidateCaseView",
+    "CandidateError",
+    "CandidateOption",
+    "CandidateProvenance",
+    "Capture",
     "CaseError",
     "CaseResult",
     "CaseView",
     "Contracts",
     "Counts",
+    "Definition",
+    "DesignCandidatesView",
+    "DesignCaptureRecord",
+    "DesignInputFile",
+    "DesignRunFacts",
+    "DesignRunView",
     "ExperimentPage",
     "ExperimentRecord",
     "ExperimentSummary",
@@ -65,9 +99,11 @@ __all__ = [
     "IntegrityState",
     "Limits",
     "NewRuns",
+    "ProducedArtifact",
     "ProvenanceRecord",
     "RequestIdentity",
     "RunBudget",
+    "RunCurrent",
     "RunFinal",
     "RunProgress",
     "RunRecord",
@@ -79,6 +115,7 @@ __all__ = [
     "SourceDifference",
     "SourceRelation",
     "SourceRevisions",
+    "StageRecord",
     "Units",
     "provenance_of",
     "provenance_record",
@@ -103,6 +140,11 @@ ReasonCode = Literal[
     "INTERNAL_ERROR",
 ]
 EvaluationStatus = Literal["AVAILABLE", "NOT_AVAILABLE", "FAILED"]
+
+
+#: a definition of either kind; a record says which by its ``kind``. A what-if
+#: definition is exactly the record PR #69 wrote — nothing is added to it
+Definition = Annotated[ExperimentDefinition | DesignDefinition, Field(discriminator="kind")]
 
 
 # --------------------------------------------------------------------------- #
@@ -218,6 +260,52 @@ class SnapshotRecord(ApiModel):
     files: list[InputFile]
 
 
+class DesignInputFile(ApiModel):
+    """One file of the kept DESIGN inputs: where it came from, the stat
+    identity it had there, and what is kept of it."""
+
+    #: its place below the scenario directory (``derived/…`` for the two
+    #: derived ones)
+    name: str
+    kind: Literal["SCENARIO", "ARRAYS", "WORLD_RECORD", "CATALOGUE", "ECONOMICS"]
+    present: bool
+    #: its revision in the mine at the capture (``None``: not there)
+    revision: str | None
+    #: its modification time in the mine, in nanoseconds — a restore installs
+    #: the kept bytes with THIS time, so every revision the kept files hold
+    #: each other to (the world record names the document's and the arrays')
+    #: is the revision it was
+    mtime_ns: int | None
+    size: int | None
+    sha256: str | None
+
+
+class DesignCaptureRecord(ApiModel):
+    """ONE capture of the inputs a layout candidate is designed again from
+    (rule 238): the scenario document, the world arrays and their commit
+    record, the Layout V2 catalogue with its certifications, and the
+    assumptions — nothing downstream of the catalogue. ``contentId`` is the
+    kept bytes as one value (names, presence, sizes, SHA-256): two captures
+    of the same inputs share the kept bytes and each is its own record."""
+
+    format_version: Format = STORE_FORMAT
+    kind: Literal["LAYOUT_CANDIDATE"]
+    inputs_format: Literal["design-inputs-v1"] = DESIGN_INPUTS_FORMAT
+    snapshot_id: str
+    captured_at: str
+    scenario_id: str
+    content_id: str
+    total_bytes: int
+    scenario: ScenarioFacts
+    currency_code: str | None
+    catalogue: CatalogueIdentity
+    files: list[DesignInputFile]
+
+
+#: the record of a capture of either kind
+Capture = SnapshotRecord | DesignCaptureRecord
+
+
 # --------------------------------------------------------------------------- #
 # the experiment
 # --------------------------------------------------------------------------- #
@@ -267,7 +355,7 @@ class ExperimentRecord(ApiModel):
     #: the content identifier of that snapshot (repeated here for a listing)
     content_id: str
     created_at: str
-    definition: ExperimentDefinition
+    definition: Definition
     #: SHA-256 of the canonical definition, as it was normalized
     definition_digest: str
     units: Units
@@ -314,7 +402,7 @@ class RunRecord(ApiModel):
     case_count: int
     #: the definition the run was registered WITH — a copy, never a reference:
     #: every result of this run is a result of one of THESE cases
-    definition: ExperimentDefinition
+    definition: Definition
     definition_digest: str
     budget: RunBudget
     contracts: Contracts
@@ -369,6 +457,88 @@ class CaseResult(ApiModel):
     started_at: str
     finished_at: str
     seconds: float
+
+
+class StageRecord(ApiModel):
+    """One stage of one candidate, as it went."""
+
+    stage: Stage
+    status: Literal["COMPLETED", "FAILED"]
+    seconds: float
+
+
+class CandidateError(ApiModel):
+    """Why the RUN produced no outcome for a candidate: the stage it stopped
+    at and a code — the code of the refusal the existing operation answered
+    (or the name of its exception), never its message and never a traceback."""
+
+    code: str
+    #: BUDGET: the evaluation was refused by the run's budget; WORKSPACE: the
+    #: private root of the case could not be made
+    stage: Stage | Literal["BUDGET", "WORKSPACE"]
+    needed: int | None = None
+    limit: int | None = None
+    scope: Literal["CASE", "RUN"] | None = None
+
+
+class ProducedArtifact(ApiModel):
+    """A file a candidate's design produced in its private root — gone with
+    that root; the name, size and SHA-256 say what it was."""
+
+    name: str
+    size: int
+    sha256: str
+
+
+class CandidateProvenance(ApiModel):
+    """What one candidate's numbers were computed FROM: the kept design
+    inputs and catalogue (the same for both candidates of an experiment) and
+    the mine that was designed from them for THIS candidate."""
+
+    design_inputs_id: str
+    catalogue_sha256: str
+    procedure: str
+    #: ``EvaluationSnapshot.content_id()`` of the regenerated mine — what the
+    #: evaluation read, whatever file or time it was read from (``None``: the
+    #: design did not get that far)
+    evaluation_content_id: str | None
+    #: the schedule was built in the design stage of this candidate. The
+    #: outcome's ``scheduleRebuilt: false`` says only that the evaluation at
+    #: every factor 1 built none AGAIN
+    timeline_built_in_design: bool
+    artifacts: list[ProducedArtifact]
+    #: the bytes of the private root when the case ended
+    work_bytes: int | None
+    #: the private root is gone. ``False``: it could not be removed (said in
+    #: a warning of the run; nothing of a mine or a record is touched for it)
+    work_root_removed: bool
+
+
+class CandidateCaseResult(ApiModel):
+    format_version: Format = STORE_FORMAT
+    kind: Literal["LAYOUT_CANDIDATE"]
+    experiment_id: str
+    run_id: str
+    case_id: str
+    ordinal: int
+    label: str | None
+    candidate_id: str
+    baseline: bool
+    execution: Literal["COMPLETED", "ERROR"]
+    #: the evaluation of the regenerated mine at every factor 1, as it
+    #: answered (``None`` on ERROR)
+    outcome: WhatIfOutcome | None
+    error: CandidateError | None
+    work_units: int
+    stages: list[StageRecord]
+    provenance: CandidateProvenance
+    started_at: str
+    finished_at: str
+    seconds: float
+
+
+#: the stored result of a case of either kind
+AnyCaseResult = CaseResult | CandidateCaseResult
 
 
 class BaselineDifference(ApiModel):
@@ -455,6 +625,29 @@ class CaseView(ApiModel):
     problem: str | None = None
 
 
+class CandidateCaseView(ApiModel):
+    case_id: str
+    ordinal: int
+    label: str | None
+    candidate_id: str
+    #: the catalogue's rank, family and gradient of the candidate, as they
+    #: were when the run was registered
+    rank: int | None
+    family: str | None
+    target_gradient: float | None
+    baseline: bool
+    execution: Literal["COMPLETED", "ERROR", "NOT_RUN", "PENDING", "DAMAGED"]
+    outcome: WhatIfOutcome | None
+    error: CandidateError | None
+    difference: BaselineDifference | None
+    work_units: int | None
+    stages: list[StageRecord] | None
+    provenance: CandidateProvenance | None
+    started_at: str | None
+    finished_at: str | None
+    problem: str | None = None
+
+
 class RunSummary(ApiModel):
     run_id: str
     status: RunStatus
@@ -494,6 +687,33 @@ class RunView(ApiModel):
     cases: list[CaseView]
     #: what a reader has to know before trusting the numbers above
     warnings: list[str]
+
+
+class RunCurrent(ApiModel):
+    """The case a run that has not ended is working on NOW, as the process
+    that holds the run says it — never stored, and absent when no process
+    here holds the run."""
+
+    ordinal: int
+    case_id: str
+    candidate_id: str
+    stage: Stage | None
+
+
+class DesignRunFacts(ApiModel):
+    design_inputs_id: str
+    catalogue: CatalogueIdentity
+    procedure: str
+
+
+class DesignRunView(RunView):
+    """A run of a design experiment: everything a run answers, and beside it
+    the candidate of each case, its stages and what it was computed from."""
+
+    kind: Literal["LAYOUT_CANDIDATE"] = "LAYOUT_CANDIDATE"
+    cases: list[CandidateCaseView]  # type: ignore[assignment]
+    current: RunCurrent | None
+    design: DesignRunFacts
 
 
 class SourceDifference(ApiModel):
@@ -574,13 +794,53 @@ class ExperimentView(ApiModel):
     experiment_id: str
     scenario_id: str
     created_at: str
-    definition: ExperimentDefinition
+    definition: Definition
     units: Units
     limits: Limits
     contracts: Contracts
-    snapshot: SnapshotRecord
+    snapshot: Capture
     integrity: IntegrityState
     source: SourceRelation
     inputs: InputsState
     new_runs: NewRuns
     runs: list[RunSummary]
+
+
+class CandidateOption(ApiModel):
+    """One candidate of a mine's catalogue, as a design experiment may take
+    it — or the reasons it may not. The catalogue's own verdict."""
+
+    candidate_id: str
+    status: str
+    rank: int | None
+    family: str | None
+    target_gradient: float | None
+    eligible: bool
+    reasons: list[str]
+    #: it is the candidate selected in the mine NOW. That is a fact about the
+    #: mine: an experiment neither needs it nor changes it
+    selected_in_source: bool
+
+
+class DesignCandidatesView(ApiModel):
+    """What a design experiment could be defined on, for THIS mine as it is
+    now: the two revisions a request has to name, whether the mine is one a
+    candidate can be designed again for (and why not), and the candidates of
+    its catalogue. Reads only; never stored."""
+
+    scenario_id: str
+    scenario_revision: str
+    layout_revision: str
+    supported: bool
+    reasons: list[str]
+    #: how many candidates one design experiment takes
+    candidate_count: int
+    winner_id: str | None
+    selected_candidate_id: str | None
+    currency_code: str | None
+    #: the bytes a capture of these inputs keeps
+    input_bytes: int
+    #: a bound for the private working space ONE candidate needs while it runs
+    work_bytes_per_candidate: int
+    budget: RunBudget
+    candidates: list[CandidateOption]

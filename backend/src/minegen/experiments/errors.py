@@ -9,6 +9,7 @@ from typing import Any, ClassVar
 __all__ = [
     "ExperimentContractUnsupportedError",
     "ExperimentDefinitionError",
+    "ExperimentDesignUnsupportedError",
     "ExperimentError",
     "ExperimentInputsDamagedError",
     "ExperimentLimitExceededError",
@@ -42,6 +43,16 @@ class ExperimentDefinitionError(ExperimentError):
     and axes. Nothing was captured and nothing stored."""
 
     code = "EXPERIMENT_DEFINITION_INVALID"
+    http_status = 422
+
+
+class ExperimentDesignUnsupportedError(ExperimentError):
+    """The mine is not one a layout candidate can be designed again for by
+    this build (it declares a shaft, its catalogue is no success). The
+    reasons are in the response; nothing was kept, and no candidate is
+    designed with a part of the mine left out."""
+
+    code = "EXPERIMENT_DESIGN_UNSUPPORTED"
     http_status = 422
 
 

@@ -45,10 +45,19 @@ import json
 from minegen.analysis.evaluation import EVALUATION_CONTRACT
 from minegen.core.models import ApiModel
 from minegen.experiments.definitions import ExperimentDefinition, case_id, verify
+from minegen.experiments.design import (
+    SUPPORTED_DESIGN_PROCEDURES,
+    DesignDefinition,
+    design_case_id,
+    verify_design,
+)
 from minegen.experiments.records import (
     STORE_FORMAT,
-    CaseResult,
+    AnyCaseResult,
+    CandidateCaseResult,
+    Capture,
     Contracts,
+    DesignCaptureRecord,
     ExperimentRecord,
     RunFinal,
     RunRecord,
@@ -64,6 +73,7 @@ __all__ = [
     "digest_of",
     "experiment_problems",
     "final_problems",
+    "procedure_problem",
     "result_problem",
     "run_problems",
     "run_record_problems",
@@ -85,12 +95,34 @@ def digest_of(record: ApiModel) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def definition_digest(definition: ExperimentDefinition) -> str:
+def definition_digest(definition: ExperimentDefinition | DesignDefinition) -> str:
     return digest_of(definition)
 
 
-def snapshot_digest(snapshot: SnapshotRecord) -> str:
+def snapshot_digest(snapshot: Capture) -> str:
     return digest_of(snapshot)
+
+
+def _verify(definition: ExperimentDefinition | DesignDefinition) -> list[str]:
+    """The stored definition held against the rules of ITS kind."""
+    if isinstance(definition, DesignDefinition):
+        return verify_design(definition)
+    return verify(definition)
+
+
+def procedure_problem(definition: ExperimentDefinition | DesignDefinition) -> str | None:
+    """Why this build does not design the candidates of ``definition``
+    again (``None``: it does, or the definition is no design). A record of
+    a regeneration procedure this build does not have is read, and not run:
+    its numbers came out of other stages than the ones this build runs."""
+    if not isinstance(definition, DesignDefinition):
+        return None
+    if definition.procedure not in SUPPORTED_DESIGN_PROCEDURES:
+        return (
+            f"its candidates were designed by procedure {definition.procedure!r}; this "
+            f"build runs {', '.join(sorted(SUPPORTED_DESIGN_PROCEDURES))}"
+        )
+    return None
 
 
 def contract_problem(contracts: Contracts) -> str | None:
@@ -111,7 +143,7 @@ def contract_problem(contracts: Contracts) -> str | None:
     return None
 
 
-def experiment_problems(experiment: ExperimentRecord, snapshot: SnapshotRecord | None) -> list[str]:
+def experiment_problems(experiment: ExperimentRecord, snapshot: Capture | None) -> list[str]:
     """What is wrong between an experiment record, its definition and the
     record of its capture (``snapshot`` is ``None`` when that record could not
     be read). Empty: they are one experiment."""
@@ -121,7 +153,7 @@ def experiment_problems(experiment: ExperimentRecord, snapshot: SnapshotRecord |
 def definition_problems(experiment: ExperimentRecord) -> list[str]:
     """Why the definition an experiment record holds is not the definition
     the experiment was recorded with."""
-    problems = [f"definition: {p}" for p in verify(experiment.definition)]
+    problems = [f"definition: {p}" for p in _verify(experiment.definition)]
     if definition_digest(experiment.definition) != experiment.definition_digest:
         problems.append(
             "definition: it is not the definition this experiment was recorded with "
@@ -135,7 +167,7 @@ def definition_problems(experiment: ExperimentRecord) -> list[str]:
     return problems
 
 
-def capture_problems(experiment: ExperimentRecord, snapshot: SnapshotRecord | None) -> list[str]:
+def capture_problems(experiment: ExperimentRecord, snapshot: Capture | None) -> list[str]:
     """Why the capture record an experiment names is not the capture the
     experiment was defined on (``snapshot`` is ``None`` when it cannot be
     read)."""
@@ -157,11 +189,26 @@ def capture_problems(experiment: ExperimentRecord, snapshot: SnapshotRecord | No
             f"capture: it was taken from scenario {snapshot.scenario_id!r}, the experiment is "
             f"of scenario {experiment.scenario_id!r}"
         )
-    if snapshot.provenance.scenario_id != snapshot.scenario_id:
+    definition = experiment.definition
+    if isinstance(snapshot, DesignCaptureRecord) != isinstance(definition, DesignDefinition):
         problems.append(
-            f"capture: its provenance names scenario {snapshot.provenance.scenario_id!r}, "
-            f"the record {snapshot.scenario_id!r}"
+            f"capture: it is the capture of another kind of experiment than {definition.kind}"
         )
+    if isinstance(snapshot, SnapshotRecord):
+        if snapshot.provenance.scenario_id != snapshot.scenario_id:
+            problems.append(
+                f"capture: its provenance names scenario {snapshot.provenance.scenario_id!r}, "
+                f"the record {snapshot.scenario_id!r}"
+            )
+    elif isinstance(definition, DesignDefinition):
+        if definition.design_inputs_id != snapshot.content_id:
+            problems.append(
+                "capture: the definition was made on other design inputs than this capture keeps"
+            )
+        if definition.catalogue != snapshot.catalogue:
+            problems.append(
+                "capture: the definition was made on another catalogue than this capture keeps"
+            )
     if snapshot.content_id != experiment.content_id:
         problems.append("capture: its content is not the content this experiment was defined on")
     if snapshot.currency_code != experiment.units.currency:
@@ -180,7 +227,7 @@ def capture_problems(experiment: ExperimentRecord, snapshot: SnapshotRecord | No
 def run_record_problems(run: RunRecord) -> list[str]:
     """What is wrong with a run record by itself: the copy of the definition
     it was registered with must be a definition, and the one it says."""
-    problems = [f"definition of the run: {p}" for p in verify(run.definition)]
+    problems = [f"definition of the run: {p}" for p in _verify(run.definition)]
     if definition_digest(run.definition) != run.definition_digest:
         problems.append(
             "definition of the run: it is not the definition the run was registered with "
@@ -219,10 +266,15 @@ def run_problems(experiment: ExperimentRecord, run: RunRecord) -> list[str]:
     return problems
 
 
-def result_problem(run: RunRecord, result: CaseResult) -> str | None:
+def result_problem(run: RunRecord, result: AnyCaseResult) -> str | None:
     """Why a stored result is not the result of a case of ``run`` (``None``:
     it is). The case is found in the run's OWN copy of the definition."""
-    cases = {case.case_id: case for case in run.definition.cases}
+    definition = run.definition
+    if isinstance(definition, DesignDefinition):
+        return _candidate_result_problem(definition, result)
+    if isinstance(result, CandidateCaseResult):
+        return "the stored result is of another kind of experiment than the run"
+    cases = {case.case_id: case for case in definition.cases}
     case = cases.get(result.case_id)
     if case is None:
         return "the stored result is of a case the run does not have"
@@ -230,12 +282,44 @@ def result_problem(run: RunRecord, result: CaseResult) -> str | None:
         return "the stored result is at another position than its case"
     if dict(result.factors) != dict(case.factors):
         return "the stored result was computed with other factors than its case has"
-    if case_id(run.definition.kind, result.factors) != result.case_id:
+    if case_id(definition.kind, result.factors) != result.case_id:
         return "the stored result names a case its factors do not make"
     if result.outcome is not None:
         computed = result.outcome.factors.model_dump(by_alias=True)
         if computed != dict(case.factors):
             return "the stored outcome says it was computed with other factors than its case has"
+    return None
+
+
+def _candidate_result_problem(definition: DesignDefinition, result: AnyCaseResult) -> str | None:
+    """A stored result held against the candidate case it names: the
+    candidate, its position, the kept inputs and catalogue it says it was
+    designed from, and the factors its outcome was evaluated with (all 1)."""
+    if not isinstance(result, CandidateCaseResult):
+        return "the stored result is of another kind of experiment than the run"
+    cases = {case.case_id: case for case in definition.cases}
+    case = cases.get(result.case_id)
+    if case is None:
+        return "the stored result is of a case the run does not have"
+    if result.ordinal != case.ordinal or result.baseline != case.baseline:
+        return "the stored result is at another position than its case"
+    if result.candidate_id != case.candidate_id:
+        return "the stored result is of another candidate than its case"
+    made = design_case_id(
+        definition.design_inputs_id, definition.catalogue.sha256, result.candidate_id
+    )
+    if made != result.case_id:
+        return "the stored result names a case its candidate does not make"
+    provenance = result.provenance
+    if (
+        provenance.design_inputs_id != definition.design_inputs_id
+        or provenance.catalogue_sha256 != definition.catalogue.sha256
+    ):
+        return "the stored result was designed from other inputs than the run was registered on"
+    if result.outcome is not None and any(
+        value != 1.0 for value in result.outcome.factors.model_dump().values()
+    ):
+        return "the stored outcome was evaluated with a factor that is not 1"
     return None
 
 
