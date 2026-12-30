@@ -94,10 +94,23 @@ BACKEND_SRC = REPO / "backend" / "src"
 JOB_TIMEOUT_MS = 420_000
 
 
+#: every port this module has handed out
+_HANDED_OUT: set[int] = set()
+
+
 def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
+    """A port nothing listens on — and one this module has not handed out
+    before. The ports of several servers are chosen before any of them is
+    started, and the kernel may answer the same free port twice: the backend
+    and the preview of the production bundle were then one address, the
+    preview could not start and every production test failed in its setup."""
+    while True:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = int(s.getsockname()[1])
+        if port not in _HANDED_OUT:
+            _HANDED_OUT.add(port)
+            return port
 
 
 def _wait_http(url: str, timeout: float) -> None:
