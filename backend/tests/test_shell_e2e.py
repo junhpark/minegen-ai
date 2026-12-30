@@ -3230,6 +3230,31 @@ def test_d05_d06_experiments_in_the_production_bundle_korean_narrow_keyboard_and
             "document.activeElement && document.activeElement.getAttribute('data-testid')"
             " === 'experiments-history-open'"
         )
+        # closed and opened again in ONE turn of the page: whatever closing a
+        # drawer leaves to be done, it is done WITH the close — nothing arrives
+        # afterwards and takes the keyboard out of the drawer that is open now
+        # (a focus returned by a timer did; under load the first full gate run
+        # of this very test failed on it)
+        history_opener.click()
+        drawer.wait_for()
+        page.evaluate(
+            """() => {
+                document.querySelector('[data-testid="experiments-history-close"]').click()
+                document.querySelector('[data-testid="experiments-history-open"]').click()
+            }"""
+        )
+        drawer.wait_for()
+        page.wait_for_timeout(400)  # every timer a close could have set has fired by now
+        assert page.evaluate(
+            "document.activeElement !== null && document.activeElement.closest("
+            "'[data-testid=\"experiments-history-drawer\"]') !== null"
+        ), "the keyboard was taken out of a drawer that had just been opened"
+        page.keyboard.press("Escape")
+        drawer.wait_for(state="detached")
+        page.wait_for_function(
+            "document.activeElement && document.activeElement.getAttribute('data-testid')"
+            " === 'experiments-history-open'"
+        )
         row = page.locator('[data-testid="experiment-row"][data-ordinal="3"] button')
         row.scroll_into_view_if_needed()
         row.focus()

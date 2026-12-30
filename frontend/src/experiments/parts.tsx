@@ -4,7 +4,7 @@
  * that says its state in TEXT (never by colour alone), a long identifier
  * that can be copied. (The readouts of backend numbers are `readouts.ts`.)
  */
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import type { RunStatus } from '@/types/experiments'
 import { tr } from '@/i18n/t'
 import { RUN_STATUS_LABEL } from './model'
@@ -21,7 +21,14 @@ const BUTTON: Record<ButtonKind, string> = {
 
 /** A side drawer. The keyboard is put INTO it when it opens — Escape and Tab
  * work at once, without first walking through the page under it — and Escape
- * closes it. Where the keyboard goes afterwards is the caller's (`onClose`). */
+ * closes it. When it goes, the keyboard goes back to what had it when the
+ * drawer opened, if that is still on the page (a caller whose opener is gone
+ * by then sends it somewhere itself).
+ *
+ * Both happen WITH the change of the page (a layout effect and its cleanup),
+ * never "a moment later": a focus that is returned by a timer arrives after
+ * whatever the person did next — and took the keyboard out of a drawer that
+ * was opened again at once. */
 export function Drawer(p: {
   label: string
   side: 'left' | 'right'
@@ -30,8 +37,12 @@ export function Drawer(p: {
   children: ReactNode
 }) {
   const box = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null
     box.current?.focus()
+    return () => {
+      if (before !== null && before.isConnected) before.focus()
+    }
   }, [])
   return (
     <div

@@ -11,6 +11,7 @@
  * defined is "Not defined" with its reason, never 0 %. Nothing here calls a
  * case the best, the winner or a recommendation.
  */
+import { useLayoutEffect, useRef } from 'react'
 import { tr } from '@/i18n/t'
 import type { ExperimentDefinition } from '@/types/experiments'
 import { detailShown, type CompareState, type PlotKind } from './compareState'
@@ -628,11 +629,20 @@ export function CompareView(p: CompareProps) {
   const selected = p.rows.find((row) => row.caseId === p.state.selectedCaseId) ?? null
   const shown = detailShown(p.state, p.layout)
   const drawer = p.layout === 'NARROW'
+  // The detail is closed by the person: the keyboard goes back to the row it
+  // is the detail of — WITH the change that takes the detail away (a layout
+  // effect: the row and the button that opens the detail are on the page by
+  // then), never by a timer that would arrive after what they did next.
+  const closedByPerson = useRef(false)
   const close = () => {
+    closedByPerson.current = true
     p.onChange({ detail: 'CLOSED' })
-    // after React has taken the detail away
-    if (typeof window !== 'undefined') window.setTimeout(focusSelectedRow, 0)
   }
+  useLayoutEffect(() => {
+    if (shown || !closedByPerson.current) return
+    closedByPerson.current = false
+    focusSelectedRow()
+  }, [shown])
   const detail = (
     <>
       <header className="mb-2 flex items-center justify-between gap-2">

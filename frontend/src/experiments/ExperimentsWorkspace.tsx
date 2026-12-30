@@ -395,18 +395,11 @@ export function ExperimentsWorkspace() {
     },
   })
 
-  /** close the history drawer; the keyboard goes back to the button that opened it */
-  const closeHistory = () => {
-    setHistoryOpen(false)
-    if (typeof window !== 'undefined') {
-      window.setTimeout(() => {
-        document.querySelector<HTMLElement>('[data-testid="experiments-history-open"]')?.focus()
-      }, 0)
-    }
-  }
+  /** close the history drawer (the drawer itself gives the keyboard back to its opener) */
+  const closeHistory = () => setHistoryOpen(false)
   const open = (experimentId: string) => {
     setCreating(false)
-    if (historyOpen) closeHistory()
+    setHistoryOpen(false)
     setProblem(null)
     openExperiment(experimentId)
   }
@@ -426,7 +419,7 @@ export function ExperimentsWorkspace() {
       selectedId={creating ? null : openId}
       onOpen={open}
       onNew={() => {
-        if (historyOpen) closeHistory()
+        setHistoryOpen(false)
         setWizardProblem(null)
         setCreating(true)
       }}
