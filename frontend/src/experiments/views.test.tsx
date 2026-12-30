@@ -92,6 +92,7 @@ function detail(patch: Partial<DetailProps> = {}): string {
     cancelling: false,
     exporting: false,
     problem: null,
+    rereadProblem: null,
     compare: { ...INITIAL_COMPARE, selectedCaseId: whatIf.run.cases[0]?.caseId ?? null },
     onCompare: noop,
     layout: 'WIDE',
@@ -217,6 +218,8 @@ describe('the comparison of a what-if', () => {
     const opened = compare(whatIf.experiment, whatIf.run, { detail: 'OPEN' }, 'NARROW')
     expect(opened).toContain('data-detail="drawer"')
     expect(opened).toContain('role="dialog"')
+    // the drawer can take the keyboard itself (Escape works before anything in it is reached)
+    expect(tags(opened, 'experiment-detail-drawer')[0]).toContain('tabindex="-1"')
     const hidden = compare(whatIf.experiment, whatIf.run, { detail: 'CLOSED' }, 'WIDE')
     expect(hidden).toContain('data-detail="closed"')
   })
@@ -327,6 +330,23 @@ describe('one experiment: the states that limit its numbers', () => {
     expect(html).toContain('The mine has changed since these inputs were kept.')
     expect(html).toContain('scenario.json')
     expect(tags(html, 'experiment-notice-integrity')[0]).toContain('role="alert"')
+  })
+
+  it('a refused re-read is said beside the last answer; nothing is said when there is none', () => {
+    expect(detail()).not.toContain('experiment-reread-problem')
+    const html = detail({
+      rereadProblem: 'EXPERIMENT_RECORD_DAMAGED: the record of this experiment cannot be read',
+    })
+    const notice = tags(html, 'experiment-reread-problem')[0] ?? ''
+    expect(notice).toContain('role="alert"')
+    expect(html).toContain('This experiment could not be read again.')
+    expect(html).toContain(
+      'EXPERIMENT_RECORD_DAMAGED: the record of this experiment cannot be read',
+    )
+    // what was read before is still there, under the notice
+    expect(html.indexOf('experiment-reread-problem')).toBeLessThan(
+      html.indexOf('experiment-runbar'),
+    )
   })
 
   it('a deleted mine and an unknown relation are told apart', () => {

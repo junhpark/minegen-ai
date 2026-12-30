@@ -4221,7 +4221,11 @@ code, the code and the rule win and the map is corrected.
      `docs/architecture.md` "Design experiments").
      (a) A SECOND KIND, AND THE FIRST IS WHAT IT WAS. `LAYOUT_CANDIDATE`
          compares two candidates of ONE layout catalogue; `WHAT_IF` keeps its
-         request, its status codes, its records and its views BYTE FOR BYTE
+         request, its status codes, its REFUSALS (a body that fails
+         validation is validated by the same model the same way — the create
+         route dispatches on `kind` by hand, never through a union that
+         would name its member in every error path), its records and its
+         views BYTE FOR BYTE
          (`tests/fixtures/phase24/pr69`: a store written by the PR #69 code
          is read, answered and run again unchanged). A kind has its OWN
          models, told apart by `kind`; no field is ever added to a WHAT_IF
@@ -4266,7 +4270,13 @@ code, the code and the rule win and the map is corrected.
          between two stages and leaves no result for the candidate it
          interrupts. The space is asked for before a run is registered (507)
          and before each candidate; what a killed process left is swept at
-         the next start.
+         the next start. A generating stage whose answer is FAILED — the
+         capability graph included — is a stage that failed. The scenario id
+         a capture record holds is ONE directory name or the record is no
+         design capture (`is_directory_name`: integrity DAMAGED, no run; the
+         workshop makes no directory of another name, and every restored
+         file is inside its private root) — a stored value is checked where
+         it becomes a path, whatever identifiers and digests say.
      (e) THE ORIGINAL MINE IS READ, AND NOTHING ELSE. A design run writes
          below the experiment root and the work root only (write-authority
          table: `DesignWorkshop._restore` / `.design`, `DesignWorkspace.remove`
@@ -4293,7 +4303,17 @@ code, the code and the rule win and the map is corrected.
          `EXPERIMENT_RUN_NOT_FINISHED`. Fixed columns with units; a missing
          number is an empty cell with its reason beside it, never 0; raw
          values (an IRR is a fraction per year); text that a spreadsheet
-         would run is quoted; no path, no request key.
+         would run is quoted; no path, no request key. A row that has
+         numbers and no difference says why in `difference.reason`.
+     (g2) A FINAL RECORD SAYS WHAT ITS PUBLISHED CASES SAY (both kinds).
+         Everything a final record DERIVES — how each case ended, each
+         difference, the counts, the work, how the run ended — is derived
+         again from the published case results by `build_final` itself and
+         held against the record (`integrity.final_content_problems`); a
+         record that says otherwise is not shown, exported or retried as the
+         run (409 `EXPERIMENT_RECORD_DAMAGED`). What it only STATES (when,
+         why it was interrupted) is taken from it. A store nobody edited is
+         answered exactly as before.
      (h) THE SWITCH. `MINEGEN_EXPERIMENTS_DESIGN_ENABLED=0`: no design
          experiment is defined and no candidate is designed again (403
          `EXPERIMENT_DESIGN_DISABLED`; `newRuns` and the candidates view say
@@ -4321,7 +4341,10 @@ code, the code and the rule win and the map is corrected.
          is "Not defined" with its reason, never 0 %, and a difference of two
          rates is in percentage points. No case is called best, winner or
          recommended. A size or a limit the server has not said is "known
-         after the inputs are kept".
+         after the inputs are kept". A grid is made only when EVERY row sits
+         under the multipliers of its cell — a definition that is not the one
+         the rows were evaluated with gives no grid, never a number under a
+         multiplier it was not computed with.
      (k) ONE REQUEST, ONE KEY. Keeping the inputs and registering a run carry
          an `Idempotency-Key`: the same request sent again after a lost
          answer uses the same key and makes nothing twice; only another
@@ -4329,4 +4352,10 @@ code, the code and the rule win and the map is corrected.
          with a growing delay (slower while the tab is hidden, not at all
          while its screen is not shown, never once it has ended), an answer
          is shown only for what is open, and "the stop was accepted" is not
-         "cancelled".
+         "cancelled". A run asked for AFTER a run the page has seen is another
+         request (the newest known run is part of what the key stands for);
+         what a run registered holds back, it holds back in ITS experiment
+         only; a run that ends while another run is open is learned from the
+         experiment, which is asked again while such a run is going; and a
+         re-read the server refuses is SAID beside the last answer — never
+         left looking current, never asked for again and again.

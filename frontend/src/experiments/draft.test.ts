@@ -13,6 +13,8 @@ import {
   designRequest,
   draftReducer,
   INITIAL_DRAFT,
+  MAX_AXES,
+  MAX_LISTED,
   prepared,
   RequestKeys,
   stepProblems,
@@ -22,6 +24,7 @@ import {
   type DraftAction,
   type MineCheck,
 } from './draft'
+import { FACTOR_KEYS } from './model'
 
 const fixture = JSON.parse(readFileSync(join(__dirname, 'experiments.fixture.json'), 'utf8')) as {
   candidates: DesignCandidatesView
@@ -100,13 +103,18 @@ describe('a what-if draft', () => {
     expect(whatIfRequest(INITIAL_DRAFT, null).request).toBeNull()
   })
 
-  it('axes are added up to three, with a factor not yet used, and one always stays', () => {
-    const three = play([{ type: 'AXIS_ADD' }, { type: 'AXIS_ADD' }])
+  it('axes are added with a factor not yet used — one per factor, as the server accepts — and one always stays', () => {
+    const three = play([{ type: 'AXIS_ADD' }])
     expect(three.axes.map((a) => a.key)).toEqual([
       'developmentRate',
       'miningRate',
       'grossRevenuePerMinedTonne',
     ])
+    // every factor may be an axis; a tenth axis has no factor left
+    const all = play(Array.from({ length: 12 }, () => ({ type: 'AXIS_ADD' }) as const))
+    expect(MAX_AXES).toBe(FACTOR_KEYS.length)
+    expect(all.axes).toHaveLength(FACTOR_KEYS.length)
+    expect(new Set(all.axes.map((a) => a.key))).toEqual(new Set(FACTOR_KEYS))
     const one = play([
       { type: 'AXIS_REMOVE', index: 0 },
       { type: 'AXIS_REMOVE', index: 0 },
@@ -339,5 +347,31 @@ describe('request keys', () => {
     keys.settle()
     expect(keys.keyFor({ ...body, scenarioId: 'b' })).toBe('key-3')
     expect(made).toBe(3)
+  })
+
+  it('a run asked for after another run is another request, also with the same body', () => {
+    let made = 0
+    const keys = new RequestKeys(() => `key-${String(++made)}`)
+    // "start": the answer is lost, and it is sent again as it was — one run
+    const first = { experimentId: 'e', body: {}, after: null }
+    expect(keys.keyFor(first)).toBe('key-1')
+    expect(keys.keyFor({ experimentId: 'e', body: {}, after: null })).toBe('key-1')
+    // the page has since SEEN the run that key made (it was read again by hand):
+    // "run again" is the run after it — never the lost request once more
+    expect(keys.keyFor({ experimentId: 'e', body: {}, after: 'run_1' })).toBe('key-2')
+    // a retry of that run is yet another request
+    expect(keys.keyFor({ experimentId: 'e', body: { retryOf: 'run_1' }, after: 'run_1' })).toBe(
+      'key-3',
+    )
+  })
+
+  it('an explicit list holds as many cases as the server accepts by default', () => {
+    expect(MAX_LISTED).toBe(100)
+    const many = play([
+      { type: 'MODE', mode: 'LIST' },
+      ...Array.from({ length: 120 }, () => ({ type: 'CASE_ADD' }) as const),
+    ])
+    // the baseline is one of the hundred
+    expect(many.cases.length + 1).toBe(MAX_LISTED)
   })
 })

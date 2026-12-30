@@ -103,6 +103,7 @@ from minegen.experiments.integrity import (
     contract_problem,
     definition_digest,
     definition_problems,
+    final_content_problems,
     final_problems,
     procedure_problem,
     result_problem,
@@ -1110,6 +1111,17 @@ class ExperimentService:
             None if final is not None else self.store.read_progress(run.experiment_id, run.run_id)
         )
         published, damaged = self._cases(run, final)
+        if final is not None:
+            # what the final record DERIVES (how each case ended, each
+            # difference, the counts, how the run ended) is what its
+            # published cases say — or the record is not shown as the run
+            problems = final_content_problems(run, final, published, damaged)
+            if problems:
+                raise ExperimentRecordDamagedError(
+                    f"the final record of run {run.run_id} does not say what the published "
+                    "cases of that run say — " + "; ".join(problems),
+                    problems=problems,
+                )
         if final is None and progress is not None:
             warnings.append(
                 "this run is not held by this server process: it belongs to another process, "

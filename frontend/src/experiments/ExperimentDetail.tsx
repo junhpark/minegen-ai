@@ -40,6 +40,8 @@ export interface DetailProps {
   cancelling: boolean
   exporting: boolean
   problem: ActionProblem | null
+  /** the experiment was asked for again and the server refused: what is shown is the last answer */
+  rereadProblem: string | null
   compare: CompareState
   onCompare: (patch: Partial<CompareState>) => void
   layout: Layout
@@ -418,6 +420,14 @@ export function ExperimentDetailBody(p: DetailProps) {
           })}
         </p>
       </header>
+      {p.rereadProblem !== null ? (
+        <Notice tone="danger" testId="experiment-reread-problem">
+          {tr(
+            'This experiment could not be read again. What is shown is the last answer — it may no longer be what the server holds.',
+          )}{' '}
+          <span className="readout break-words">{p.rereadProblem}</span>
+        </Notice>
+      ) : null}
       <StateNotices experiment={experiment} run={run} />
       <RunBar {...p} />
       {experiment.runs.length === 0 ? (

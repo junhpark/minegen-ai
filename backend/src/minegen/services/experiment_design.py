@@ -84,9 +84,11 @@ from minegen.experiments.design import (
     DesignDefinition,
     Stage,
     eligibility_problems,
+    is_directory_name,
 )
 from minegen.experiments.errors import (
     ExperimentInputsDamagedError,
+    ExperimentStorageError,
     ExperimentStorageInsufficientError,
 )
 from minegen.experiments.ports import CandidateEvaluation
@@ -485,6 +487,11 @@ def record_problems(record: DesignCaptureRecord) -> list[str]:
     one of each kind under its own name, the three a design cannot do without
     present, and every present one kept with its identity."""
     problems: list[str] = []
+    if not is_directory_name(record.scenario_id):
+        # the id names the directory a candidate is designed in, below a
+        # private root: an id with a separator would name a place outside it
+        problems.append(f"the scenario id {record.scenario_id!r} is not the name of a scenario")
+        return problems
     listed = [(f.kind, f.name) for f in record.files]
     if sorted(listed) != sorted(DESIGN_FILES):
         problems.append("the record does not list exactly the five design input files")
@@ -523,8 +530,15 @@ class DesignWorkspace:
         return self.root / run_id
 
     def free_bytes(self) -> int:
-        self.root.mkdir(parents=True, exist_ok=True)
-        return shutil.disk_usage(self.root).free
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+            return shutil.disk_usage(self.root).free
+        except OSError as err:
+            # not a directory, not writable, gone: the same typed failure the
+            # experiment store answers for a directory of its own
+            raise ExperimentStorageError(
+                f"the work directory of design runs cannot be used ({type(err).__name__})"
+            ) from err
 
     def require_space(self, needed: int) -> None:
         """Enough room for ``needed`` bytes beside the reserve, or the typed
@@ -631,12 +645,19 @@ class DesignWorkshop:
     def _restore(self, scenario_dir: Path) -> None:
         """The kept bytes, each under its name and with the modification time
         it had in the mine — so each IS the revision it was, and the files
-        hold each other to those revisions exactly as they did."""
+        hold each other to those revisions exactly as they did. Every file
+        is written INSIDE ``scenario_dir`` (a name of the record is never a
+        way out of it)."""
+        inside = scenario_dir.resolve()
         for f in self.record.files:
             if not f.present or f.sha256 is None or f.size is None or f.mtime_ns is None:
                 continue
             data = self._read_blob(f.sha256, f.size, f.name)
             path = scenario_dir.joinpath(*f.name.split("/"))
+            if not path.resolve().is_relative_to(inside):
+                raise ExperimentInputsDamagedError(
+                    f"the kept design inputs name {f.name!r}, which is no file of a scenario"
+                )
             path.parent.mkdir(parents=True, exist_ok=True)
             publish_bytes(path, data)
             os.utime(path, ns=(f.mtime_ns, f.mtime_ns))
@@ -689,6 +710,14 @@ class DesignWorkshop:
             self.workspace.require_space(work_bytes_bound(self.record.total_bytes))
             root = self.workspace.make(run_id, case.ordinal)
             scenarios = root / "scenarios"
+            # the scenario is a directory of its own name DIRECTLY below the
+            # private root's store — never a path that leads out of it (the
+            # id is a stored value: it is checked here, where it becomes a path)
+            if not is_directory_name(scenario_id) or (scenarios / scenario_id).parent != scenarios:
+                raise ExperimentInputsDamagedError(
+                    f"the kept design inputs name scenario {scenario_id!r}, which is not the "
+                    "name of a scenario"
+                )
             store = ScenarioStore(scenarios)
             reader = ArtifactReader(store)
             worlds = WorldService(store)
@@ -714,7 +743,10 @@ class DesignWorkshop:
                 ("ACTIVATE", activate),
                 ("LEVELS", lambda: _succeeded(design.generate_levels(scenario_id), "LEVELS")),
                 ("NETWORK", lambda: _succeeded(design.generate_network(scenario_id), "NETWORK")),
-                ("CAPABILITY", lambda: design.generate_capability_graph(scenario_id)),
+                (
+                    "CAPABILITY",
+                    lambda: _succeeded(design.generate_capability_graph(scenario_id), "CAPABILITY"),
+                ),
                 (
                     "PRODUCTION",
                     lambda: _succeeded(design.generate_production(scenario_id), "PRODUCTION"),

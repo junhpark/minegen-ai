@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { DesignRunView, ExperimentView, RunView, WhatIfRunView } from '@/types/experiments'
 import {
+  awaitsListing,
   defaultSelection,
   doneCount,
   heatmapOf,
@@ -229,6 +230,34 @@ describe('the two plots', () => {
     expect(days?.cells[1]?.[1]?.value).toBe(rows[4]?.outcome?.mineDurationDays)
   })
 
+  it('a grid is made only of rows that sit under their own multipliers', () => {
+    const rows = rowsOf(whatIf.run)
+    const definition = whatIf.experiment.definition
+    if (definition.kind !== 'WHAT_IF' || definition.axes === null) throw new Error('fixture')
+    expect(heatmapOf(definition, rows, 'planningNpv')).not.toBeNull()
+    // the same shape, other multipliers: the definition is not the one these
+    // rows were evaluated with — no number is put under a multiplier it was
+    // not computed with
+    const [first, ...others] = definition.axes
+    if (first === undefined) throw new Error('fixture')
+    const other = {
+      ...definition,
+      axes: [{ ...first, values: first.values.map((v) => (v === 1 ? 1 : v + 0.05)) }, ...others],
+    }
+    expect(heatmapOf(other, rows, 'planningNpv')).toBeNull()
+    // … and the same axes in another order are other cells
+    expect(
+      heatmapOf({ ...definition, axes: [...definition.axes].reverse() }, rows, 'planningNpv'),
+    ).toBeNull()
+    // one row whose multiplier is not its cell's
+    const moved = rows.map((row, i) =>
+      i === 0 && row.factors !== null
+        ? { ...row, factors: { ...row.factors, [first.key]: 9 } }
+        : row,
+    )
+    expect(heatmapOf(definition, moved, 'planningNpv')).toBeNull()
+  })
+
   it('a cell without a number has no value and no shade; a design run is no grid', () => {
     const run = withCase(whatIf.run, 1, { execution: 'NOT_RUN', outcome: null, difference: null })
     const grid = heatmapOf(whatIf.experiment.definition, rowsOf(run), 'planningNpv')
@@ -273,6 +302,41 @@ describe('the two plots', () => {
     expect(single[0]).toBeLessThan(5)
     expect(single[single.length - 1]).toBeGreaterThan(5)
   })
+
+  it('values the numbers cannot tell apart are one value: the ticks end, and differ', () => {
+    // one and two units in the last place apart (a step below that never moves a tick)
+    for (const [low, high] of [
+      [1095.037728049466, 1095.0377280494663],
+      [170961788.1424735, 170961788.14247352],
+      [1, 1.0000000000000002],
+      [-3.0000000000000004, -3],
+      [1e-300, 1.0000000001e-300],
+    ] as const) {
+      expect(high).toBeGreaterThan(low)
+      const ticks = niceTicks(low, high)
+      expect(ticks.length).toBeGreaterThanOrEqual(2)
+      expect(ticks.length).toBeLessThanOrEqual(24)
+      expect(new Set(ticks).size).toBe(ticks.length)
+      expect([...ticks].sort((a, b) => a - b)).toEqual(ticks)
+      expect(ticks[0]).toBeLessThanOrEqual(low)
+      expect(ticks[ticks.length - 1]).toBeGreaterThanOrEqual(high)
+    }
+    // a scatter of such rows is drawn like a scatter of equal rows
+    const rows = rowsOf(design.run).map((row, i) =>
+      row.outcome === null
+        ? row
+        : {
+            ...row,
+            outcome: {
+              ...row.outcome,
+              mineDurationDays: i === 0 ? 1095.037728049466 : 1095.0377280494663,
+            },
+          },
+    )
+    const scatter = scatterOf(rows)
+    expect(scatter.x.high).toBeGreaterThan(scatter.x.low)
+    expect(scatter.points).toHaveLength(rows.length)
+  })
 })
 
 describe('the screen', () => {
@@ -316,6 +380,31 @@ describe('the screen', () => {
     }
     expect(isTerminal('QUEUED')).toBe(false)
     expect(isTerminal('RUNNING')).toBe(false)
+  })
+
+  it('a run the server refuses to give is not asked for again and again', () => {
+    // no answer yet, or the server could not answer: it is asked again
+    expect(pollDelayMs(undefined, 3, true)).toBeGreaterThan(0)
+    expect(pollDelayMs('RUNNING', 3, true, false)).toBeGreaterThan(0)
+    // an answer that refuses (404, 409 …) ends the asking, whatever was last known
+    expect(pollDelayMs(undefined, 3, true, true)).toBe(false)
+    expect(pollDelayMs('RUNNING', 3, true, true)).toBe(false)
+    expect(pollDelayMs('QUEUED', 0, false, true)).toBe(false)
+  })
+
+  it('a registered run holds back a second run in ITS experiment only, and only until it is listed', () => {
+    const registered = { experimentId: 'exp_a', runId: 'run_1' }
+    // nothing was registered: nothing is held back
+    expect(awaitsListing(null, 'exp_a', [])).toBe(false)
+    // the experiment it was registered in does not list it yet
+    expect(awaitsListing(registered, 'exp_a', [])).toBe(true)
+    expect(awaitsListing(registered, 'exp_a', [{ runId: 'run_0' }])).toBe(true)
+    // … and now it does
+    expect(awaitsListing(registered, 'exp_a', [{ runId: 'run_0' }, { runId: 'run_1' }])).toBe(false)
+    // ANOTHER experiment never lists it: its own first run is not held back by it
+    expect(awaitsListing(registered, 'exp_b', [])).toBe(false)
+    expect(awaitsListing(registered, 'exp_b', [{ runId: 'run_9' }])).toBe(false)
+    expect(awaitsListing(registered, null, [])).toBe(false)
   })
 
   it('a request without an answer may be sent again as it was; a refusal ends it', () => {

@@ -4,7 +4,7 @@
  * that says its state in TEXT (never by colour alone), a long identifier
  * that can be copied. (The readouts of backend numbers are `readouts.ts`.)
  */
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import type { RunStatus } from '@/types/experiments'
 import { tr } from '@/i18n/t'
 import { RUN_STATUS_LABEL } from './model'
@@ -17,6 +17,41 @@ const BUTTON: Record<ButtonKind, string> = {
     'bg-gradient-to-b from-lamp to-lamp-deep/90 text-rock-950 hover:from-chalk hover:to-lamp',
   plain: 'border border-rock-600 text-chalk hover:border-lamp hover:text-lamp',
   danger: 'border border-danger/70 text-danger hover:bg-danger hover:text-rock-950',
+}
+
+/** A side drawer. The keyboard is put INTO it when it opens — Escape and Tab
+ * work at once, without first walking through the page under it — and Escape
+ * closes it. Where the keyboard goes afterwards is the caller's (`onClose`). */
+export function Drawer(p: {
+  label: string
+  side: 'left' | 'right'
+  onClose: () => void
+  testId: string
+  children: ReactNode
+}) {
+  const box = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    box.current?.focus()
+  }, [])
+  return (
+    <div
+      ref={box}
+      role="dialog"
+      aria-label={p.label}
+      tabIndex={-1}
+      className={`fixed inset-y-0 z-30 overflow-y-auto bg-rock-800 p-3 shadow-2xl focus:outline-none ${
+        p.side === 'left'
+          ? 'left-0 w-[min(300px,92vw)] border-r border-rock-600'
+          : 'right-0 w-[min(320px,92vw)] border-l border-rock-600'
+      }`}
+      data-testid={p.testId}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') p.onClose()
+      }}
+    >
+      {p.children}
+    </div>
+  )
 }
 
 export function Button(p: {

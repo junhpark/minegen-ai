@@ -883,7 +883,7 @@ scoped to the scenario (create) or to the experiment (run).
 | a new run or a retry of an experiment recorded under an evaluation contract (or store format) this build does not evaluate; a retry of a RUN recorded under one | 409 `EXPERIMENT_CONTRACT_UNSUPPORTED` with `evaluationContract`, `storeFormat` — read-only: `GET` still answers. Another engine commit under the same contract is NOT refused |
 | more than 8 runs waiting or running | 429 `EXPERIMENT_QUEUE_FULL` with `pending`, `limit` |
 | an experiment or run that does not exist — including a run of ANOTHER experiment and an identifier that is not one | 404 `EXPERIMENT_NOT_FOUND` / `EXPERIMENT_RUN_NOT_FOUND` |
-| a record that does not parse, validate or name its own identifier; a record of an unknown store format; a run record whose copy of the definition changed; a final record of other cases than its run has | 409 `EXPERIMENT_RECORD_DAMAGED` (never repaired from a scenario) |
+| a record that does not parse, validate or name its own identifier; a record of an unknown store format; a run record whose copy of the definition changed; a final record of other cases than its run has, or one that does not say what the published cases of its run say (how a case ended, a difference from the baseline, the counts, the work, how the run ended — each derived again from the case results and held against the record) | 409 `EXPERIMENT_RECORD_DAMAGED` (never repaired from a scenario) |
 | create / run / cancel on a server process that does not own the store, or that is stopping | 503 `EXPERIMENT_STORE_UNAVAILABLE` (reads still answer; the process asks for the store again at its next such request and takes over when the owner is gone) |
 | the store cannot be taken or written at all (a lock file that cannot be opened, no advisory locks, no space for a record) | 500 `EXPERIMENT_STORAGE_FAILED` — for this request; the next one tries again, and no other route of the application is affected |
 
@@ -1057,6 +1057,8 @@ before and after. Nothing here is an estimate of time.
 | the mine declares a shaft; the catalogue is no success | 422 `EXPERIMENT_DESIGN_UNSUPPORTED` with `reasons[]` (the candidates view says the same, and also when fewer than two candidates are eligible) |
 | another `scenario.json` or `layout_v2.json` revision than the request names; a file that moved during the capture | 409 `READ_SNAPSHOT_CHANGED`; nothing is kept |
 | not enough room for the private root of one candidate | 507 `EXPERIMENT_STORAGE_INSUFFICIENT` |
+| the work directory of design runs cannot be used (a file is in its place, it cannot be written) | 500 `EXPERIMENT_STORAGE_FAILED`; nothing is registered |
+| a capture record whose scenario id is not one directory name (a stored record rewritten into a path) | `integrity: DAMAGED`; a new run and a retry are 409 `EXPERIMENT_RECORD_DAMAGED`, nothing is designed and nothing is written |
 | design experiments switched off (`MINEGEN_EXPERIMENTS_DESIGN_ENABLED=0`) | 403 `EXPERIMENT_DESIGN_DISABLED` for a new definition, a new run and a retry. `newRuns.code` and the first entry of the candidates view's `reasons[]` say so before a request is made. What is stored is read and exported as it was; WHAT_IF is untouched |
 | an export of a run that has not ended | 409 `EXPERIMENT_RUN_NOT_FINISHED` |
 | `format` other than `csv` or `json` | 422 |
@@ -1078,7 +1080,8 @@ one case per row, with fixed columns in this order: `exportFormat`,
 `engineSha`, `designProcedure`, `evaluationContentId`. Numbers are written
 with their full precision (`annualRate` is a fraction per year, not a
 percentage), a missing number is an empty cell — never 0 — with its reason in
-the row, and a text cell that begins with `=`, `+`, `-`, `@`, a tab or a
+the row (a row that has numbers and no difference says why in
+`difference.reason`), and a text cell that begins with `=`, `+`, `-`, `@`, a tab or a
 carriage return is prefixed with `'` so that a spreadsheet does not run it. No
 path, no request key and no array of the mine is written. The current
 filter or sort of a screen does not exist here: a file is the whole run.

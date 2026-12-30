@@ -1242,6 +1242,8 @@ export const KO: Record<string, string> = {
     '두께 변동은 1 − 핀치 하한 이하여야 합니다. 지질학적으로 그럴듯한 합성 형태일 뿐 실측·추정 광체가 아닙니다.',
   'This browser is offline; what is shown is the last answer.':
     '브라우저가 오프라인입니다. 표시된 내용은 마지막 응답입니다.',
+  'This experiment could not be read again. What is shown is the last answer — it may no longer be what the server holds.':
+    '이 실험을 다시 읽지 못했습니다. 표시된 내용은 마지막 응답이며, 서버에 있는 내용과 다를 수 있습니다.',
   'This experiment does not change the source mine.': '이 실험은 원본 광산을 변경하지 않습니다.',
   'This is the baseline': '이 케이스가 기준입니다',
   'This method schedules no backfill: no fill quantity is defined.':

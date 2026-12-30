@@ -326,6 +326,17 @@ export function heatmapOf(
     return rows[index] as Row
   }
   const grid = first.values.map((_, i) => second.values.map((__, j) => rowAt(i, j)))
+  // A cell is headed by two multipliers and held at the others: the row in it
+  // must have been evaluated with exactly those. A definition that is not the
+  // one the rows were made from gives no grid — never a number under a
+  // multiplier it was not computed with.
+  const sits = (row: Row | undefined, i: number, j: number): boolean =>
+    row !== undefined &&
+    row.factors !== null &&
+    row.factors[first.key] === first.values[i] &&
+    row.factors[second.key] === second.values[j] &&
+    held.every((axis) => row.factors?.[axis.key] === axis.values[axis.index])
+  if (!grid.every((line, i) => line.every((row, j) => sits(row, i, j)))) return null
   const valueOf = (row: Row): number | null =>
     row.outcome !== null && row.outcome.status === 'AVAILABLE' ? row.outcome[metric] : null
   const shown = grid
@@ -373,16 +384,24 @@ export interface Scatter {
 
 /** tick values that read well, covering `low … high` */
 export function niceTicks(low: number, high: number, count = 5): number[] {
-  if (!(high > low)) {
-    const pad = Math.abs(low) > 0 ? Math.abs(low) * 0.05 : 1
-    return niceTicks(low - pad, high + pad, count)
+  // Values that differ by less than the numbers can tell apart on an axis
+  // (a few units in the last place) are ONE value: the axis is padded around
+  // it. A step below that would never move a tick — the loop would not end.
+  const scale = Math.max(Math.abs(low), Math.abs(high))
+  if (!(high - low > scale * 1e-9)) {
+    const middle = high > low ? (low + high) / 2 : low
+    const pad = Math.abs(middle) > 0 ? Math.abs(middle) * 0.05 : 1
+    return niceTicks(middle - pad, middle + pad, count)
   }
   const raw = (high - low) / count
   const magnitude = 10 ** Math.floor(Math.log10(raw))
   const step = ([1, 2, 2.5, 5, 10].find((m) => m * magnitude >= raw) ?? 10) * magnitude
   const start = Math.floor(low / step) * step
   const ticks: number[] = []
-  for (let tick = start; tick <= high + step * 1e-9; tick += step) {
+  // by index, never by adding up: a bounded number of ticks whatever the values
+  for (let i = 0; i <= 4 * count + 4; i += 1) {
+    const tick = start + i * step
+    if (tick > high + step * 1e-9) break
     ticks.push(Number(tick.toPrecision(12)))
   }
   if ((ticks[ticks.length - 1] ?? high) < high)
@@ -426,8 +445,12 @@ export function pollDelayMs(
   status: RunStatus | undefined,
   asked: number,
   visible: boolean,
+  refused = false,
 ): number | false {
   if (status !== undefined && isTerminal(status)) return false
+  // the server ANSWERED that it will not give this run (4xx): asking again
+  // and again changes nothing; it is asked again by hand
+  if (refused) return false
   const base = Math.min(1000 * 1.5 ** Math.min(asked, 6), 8000)
   return Math.round(visible ? base : Math.max(base * 4, 15000))
 }
@@ -535,6 +558,27 @@ export function refusalText(code: string): string | null {
  * refusal that is an answer (4xx) ends the request. */
 export function mayResend(status: number | null): boolean {
   return status === null || status >= 500
+}
+
+/** A run this page registered, and the experiment it was registered in. */
+export interface RegisteredRun {
+  experimentId: string
+  runId: string
+}
+
+/** `true` while the OPEN experiment does not list the run this page registered
+ * in it: no second run is offered until it does. A run registered in another
+ * experiment says nothing about this one — it locks nothing here. */
+export function awaitsListing(
+  registered: RegisteredRun | null,
+  openId: string | null,
+  runs: readonly { runId: string }[],
+): boolean {
+  return (
+    registered !== null &&
+    registered.experimentId === openId &&
+    !runs.some((r) => r.runId === registered.runId)
+  )
 }
 
 /** what a kind of experiment is called on screen (an i18n key) */

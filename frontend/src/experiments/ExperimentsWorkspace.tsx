@@ -38,6 +38,7 @@ import {
 import { ExperimentDetailBody, type ActionProblem } from './ExperimentDetail'
 import { HistoryBody } from './History'
 import {
+  awaitsListing,
   defaultSelection,
   isTerminal,
   layoutOf,
@@ -46,10 +47,11 @@ import {
   pollDelayMs,
   rowsOf,
   type Layout,
+  type RegisteredRun,
 } from './model'
 import { NewExperimentBody } from './NewExperiment'
 import { useExperimentSession } from './session'
-import { Button, Notice } from './parts'
+import { Button, Drawer, Notice } from './parts'
 
 const PAGE = 25
 
@@ -65,6 +67,11 @@ function problemOf(error: unknown, action: ActionProblem['action']): ActionProbl
 /** a request that was answered is over; one that was not may be sent again as it was */
 function settleUnlessResendable(keys: RequestKeys, error: unknown): void {
   if (!mayResend(error instanceof ApiError ? error.status : null)) keys.settle()
+}
+
+/** the server ANSWERED, and the answer is a refusal (not: it did not answer) */
+function refusedBy(error: unknown): boolean {
+  return error instanceof ApiError && !mayResend(error.status)
 }
 
 /** the width of the workspace's own box */
@@ -107,8 +114,8 @@ export function ExperimentsWorkspace() {
   const chosenRunId = useExperimentSession((x) => x.runId)
   const openExperiment = useExperimentSession((x) => x.open)
   const setChosenRunId = useExperimentSession((x) => x.chooseRun)
-  /** the run this page registered last, until the experiment lists it */
-  const [registered, setRegistered] = useState<string | null>(null)
+  /** the run this page registered last — in WHICH experiment — until that experiment lists it */
+  const [registered, setRegistered] = useState<RegisteredRun | null>(null)
   const [creating, setCreating] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historySearch, setHistorySearch] = useState('')
@@ -143,11 +150,29 @@ export function ExperimentsWorkspace() {
   const items = history.data?.pages.flatMap((page) => page.items) ?? []
 
   // -- the open experiment and its run --------------------------------------- //
+  /** the run that is open: it is asked for under its own key */
+  const shownRunRef = useRef<string | null>(null)
   const experiment = useQuery({
     queryKey: ['experiments', 'one', openId],
     queryFn: () => api.getExperiment(openId ?? ''),
     enabled: active && openId !== null,
     retry: false,
+    // A run that is going and is NOT the open one is followed by nothing else
+    // (an earlier run is being looked at while a new one runs): the experiment
+    // is asked again until it says that run has ended. The open run needs no
+    // such asking — its own end re-reads the experiment (below).
+    refetchInterval: (query) =>
+      (query.state.data?.runs ?? []).some(
+        (r) => !isTerminal(r.status) && r.runId !== shownRunRef.current,
+      )
+        ? pollDelayMs(
+            undefined,
+            query.state.dataUpdateCount + query.state.errorUpdateCount,
+            pageVisible(),
+            refusedBy(query.state.error),
+          )
+        : false,
+    refetchIntervalInBackground: true,
   })
   const runs = experiment.data?.runs ?? []
   // the runs are listed oldest first: without a choice the newest is open
@@ -155,6 +180,7 @@ export function ExperimentsWorkspace() {
     chosenRunId !== null && runs.some((r) => r.runId === chosenRunId)
       ? chosenRunId
       : (runs[runs.length - 1]?.runId ?? null)
+  shownRunRef.current = runId
   const run = useQuery({
     queryKey: ['experiments', 'run', openId, runId],
     queryFn: () => api.getExperimentRun(openId ?? '', runId ?? ''),
@@ -162,11 +188,13 @@ export function ExperimentsWorkspace() {
     retry: false,
     // a run that has not ended is asked for again: quick at first, slower as
     // it goes on, much slower while the tab is hidden, never once it has ended
+    // — and not again and again once the server has refused to give it
     refetchInterval: (query) =>
       pollDelayMs(
         query.state.data?.status,
         query.state.dataUpdateCount + query.state.errorUpdateCount,
         pageVisible(),
+        refusedBy(query.state.error),
       ),
     refetchIntervalInBackground: true,
   })
@@ -182,6 +210,24 @@ export function ExperimentsWorkspace() {
     void qc.invalidateQueries({ queryKey: ['experiments', 'one', openId] })
     void qc.invalidateQueries({ queryKey: ['experiments', 'list'] })
   }, [runEnded, runId, openId, qc])
+
+  // what the experiment says of its runs changed while it was open (a run that
+  // is not the open one has ended): the history says the same
+  const runsSignature = runs.map((r) => `${r.runId}:${r.status}`).join('|')
+  const runsSeenRef = useRef<{ experimentId: string; signature: string } | null>(null)
+  const experimentShown = experiment.data?.experimentId ?? null
+  useEffect(() => {
+    if (experimentShown === null || experimentShown !== openId) return
+    const seen = runsSeenRef.current
+    runsSeenRef.current = { experimentId: experimentShown, signature: runsSignature }
+    if (
+      seen !== null &&
+      seen.experimentId === experimentShown &&
+      seen.signature !== runsSignature
+    ) {
+      void qc.invalidateQueries({ queryKey: ['experiments', 'list'] })
+    }
+  }, [experimentShown, openId, runsSignature, qc])
 
   // A comparison opens on a row; another run is another comparison. Until the
   // person chooses a row, the open row follows the run (while it runs, the row
@@ -280,8 +326,11 @@ export function ExperimentsWorkspace() {
       setProblem(null)
       openExperiment(payload.experimentId)
     },
-    onError: (error) => {
+    onError: (error, v) => {
       settleUnlessResendable(createKeys, error)
+      // the refusal of a request made on a mine the person has since left is
+      // not shown in the wizard of another mine
+      if (mineRef.current !== v.scenarioId) return
       setWizardProblem(problemOf(error, 'RUN'))
       // the mine is not what was read here: it is read again, and what is
       // kept next is another request (another body, another key)
@@ -300,7 +349,11 @@ export function ExperimentsWorkspace() {
 
   // -- running ---------------------------------------------------------------- //
   const startRun = useMutation({
-    mutationFn: (v: { experimentId: string; body: { retryOf?: string } }) =>
+    // `after` is the newest run the page knew when the run was asked for. It is
+    // not sent: it makes "the next run after R" another request than "the next
+    // run after nothing", so a key whose answer was lost is never used for a
+    // run the person asks for once they have seen the run that key made.
+    mutationFn: (v: { experimentId: string; body: { retryOf?: string }; after: string | null }) =>
       api.postExperimentRun(v.experimentId, v.body, runKeys.keyFor(v)),
     onSuccess: ({ payload }, v) => {
       runKeys.settle()
@@ -309,7 +362,7 @@ export function ExperimentsWorkspace() {
       if (openRef.current !== v.experimentId) return
       setProblem(null)
       // no second run is offered until the experiment itself lists this one
-      setRegistered(payload.runId)
+      setRegistered({ experimentId: v.experimentId, runId: payload.runId })
       setChosenRunId(payload.runId)
     },
     onError: (error, v) => {
@@ -342,9 +395,18 @@ export function ExperimentsWorkspace() {
     },
   })
 
+  /** close the history drawer; the keyboard goes back to the button that opened it */
+  const closeHistory = () => {
+    setHistoryOpen(false)
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        document.querySelector<HTMLElement>('[data-testid="experiments-history-open"]')?.focus()
+      }, 0)
+    }
+  }
   const open = (experimentId: string) => {
     setCreating(false)
-    setHistoryOpen(false)
+    if (historyOpen) closeHistory()
     setProblem(null)
     openExperiment(experimentId)
   }
@@ -364,7 +426,7 @@ export function ExperimentsWorkspace() {
       selectedId={creating ? null : openId}
       onOpen={open}
       onNew={() => {
-        setHistoryOpen(false)
+        if (historyOpen) closeHistory()
         setWizardProblem(null)
         setCreating(true)
       }}
@@ -402,6 +464,7 @@ export function ExperimentsWorkspace() {
     </p>
   ) : experiment.data !== undefined && experiment.data.experimentId === openId ? (
     <ExperimentDetailBody
+      rereadProblem={refusedBy(experiment.error) ? problemText(experiment.error) : null}
       experiment={experiment.data}
       run={runData}
       runId={runId}
@@ -416,6 +479,7 @@ export function ExperimentsWorkspace() {
         startRun.mutate({
           experimentId: openId,
           body: retry && runData !== null ? { retryOf: runData.runId } : {},
+          after: runs[runs.length - 1]?.runId ?? null,
         })
       }}
       onCancelRun={() => {
@@ -424,9 +488,7 @@ export function ExperimentsWorkspace() {
       onExport={(format) => {
         if (runId !== null) exportRun.mutate({ experimentId: openId, runId, format })
       }}
-      starting={
-        startRun.isPending || (registered !== null && !runs.some((r) => r.runId === registered))
-      }
+      starting={startRun.isPending || awaitsListing(registered, openId, runs)}
       cancelling={cancelRun.isPending}
       exporting={exportRun.isPending}
       problem={problem ?? (run.isError ? problemOf(run.error, 'LOAD') : null)}
@@ -469,22 +531,19 @@ export function ExperimentsWorkspace() {
           </div>
           <div className="min-w-0">{main}</div>
           {historyOpen ? (
-            <div
-              role="dialog"
-              aria-label={tr('Experiment history')}
-              className="fixed inset-y-0 left-0 z-30 w-[min(300px,92vw)] overflow-y-auto border-r border-rock-600 bg-rock-800 p-3 shadow-2xl"
-              data-testid="experiments-history-drawer"
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') setHistoryOpen(false)
-              }}
+            <Drawer
+              label={tr('Experiment history')}
+              side="left"
+              onClose={closeHistory}
+              testId="experiments-history-drawer"
             >
               <div className="mb-2 flex justify-end">
-                <Button onClick={() => setHistoryOpen(false)} testId="experiments-history-close">
+                <Button onClick={closeHistory} testId="experiments-history-close">
                   {tr('Close')}
                 </Button>
               </div>
               {historyPane}
-            </div>
+            </Drawer>
           ) : null}
         </div>
       )}

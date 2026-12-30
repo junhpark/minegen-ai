@@ -58,6 +58,7 @@ __all__ = [
     "design_case_id",
     "design_request_digest",
     "eligibility_problems",
+    "is_directory_name",
     "normalize_design",
     "verify_design",
 ]
@@ -73,6 +74,20 @@ DESIGN_PROCEDURE: Final = "design-regeneration-v1"
 SUPPORTED_DESIGN_PROCEDURES: frozenset[str] = frozenset({DESIGN_PROCEDURE})
 #: the first supported scope: two distinct candidates, one of them the baseline
 CANDIDATE_COUNT: Final = 2
+
+
+def is_directory_name(value: str) -> bool:
+    """``value`` is ONE name a directory can have below another: not empty,
+    not ``.`` or ``..``, and without a separator of any kind, a drive or a
+    NUL. The scenario id a capture record holds names the directory a
+    candidate is designed in below its private root — an id that is anything
+    else would name a place outside that root."""
+    return (
+        value not in ("", ".", "..")
+        and value == value.strip()
+        and not any(c in value for c in ("/", "\\", ":", "\x00"))
+    )
+
 
 Stage = Literal[
     "RESTORE",

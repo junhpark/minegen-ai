@@ -34,10 +34,12 @@ export const STEP_LABEL: Record<WizardStep, string> = {
   REVIEW: 'Review and keep the inputs',
 }
 
-/** how many axes a what-if may have here (the server has its own case limit) */
-export const MAX_AXES = 3
-/** how many cases an explicit list may hold here, the baseline included */
-export const MAX_LISTED = 24
+/** how many axes a what-if may have: one per factor. How many CASES the axes
+ * may ask for is the server's limit, and the server says so when it is passed. */
+export const MAX_AXES = FACTOR_KEYS.length
+/** how many cases an explicit list may hold, the baseline included: the
+ * server's default limit of cases (the server's own limit is what decides) */
+export const MAX_LISTED = 100
 
 /** a what-if is a grid of axes, or a list of cases written one by one */
 export type FactorMode = 'AXES' | 'LIST'

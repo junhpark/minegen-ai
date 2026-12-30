@@ -29,12 +29,14 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Response, status
+from fastapi.exceptions import RequestValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from minegen.api.deps import get_experiment_service
 from minegen.api.errors import ROUTER_DESIGN, guard
 from minegen.core.models import ErrorDetail
 from minegen.experiments.definitions import ExperimentRequest
-from minegen.experiments.design import DesignExperimentRequest
+from minegen.experiments.design import DESIGN_KIND, DesignExperimentRequest
 from minegen.experiments.errors import ExperimentError
 from minegen.experiments.records import (
     DesignCandidatesView,
@@ -64,11 +66,64 @@ RequestKey = Annotated[
 ]
 
 
-#: a request of either kind — its ``kind`` says which; a WHAT_IF body is
-#: exactly what it was before a second kind existed
-AnyExperimentRequest = Annotated[
-    ExperimentRequest | DesignExperimentRequest, Body(discriminator="kind")
-]
+_WHAT_IF_REQUEST: TypeAdapter[ExperimentRequest] = TypeAdapter(ExperimentRequest)
+_DESIGN_REQUEST: TypeAdapter[DesignExperimentRequest] = TypeAdapter(DesignExperimentRequest)
+
+
+def _request_of(body: Any) -> ExperimentRequest | DesignExperimentRequest:
+    """The request a create body is. ``kind: LAYOUT_CANDIDATE`` is a design
+    request; EVERYTHING else is held against the what-if request exactly as it
+    was before a second kind existed — the same model, validated the way a
+    declared body is — so a body that is no what-if request is answered with
+    the errors it always was. (A union of the two would name its member in
+    every ``loc`` and answer a missing or unknown ``kind`` in other words.)"""
+    design = isinstance(body, dict) and body.get("kind") == DESIGN_KIND
+    try:
+        if design:
+            return _DESIGN_REQUEST.validate_python(body, from_attributes=True)
+        return _WHAT_IF_REQUEST.validate_python(body, from_attributes=True)
+    except ValidationError as exc:
+        raise RequestValidationError(
+            [{**error, "loc": ("body", *error["loc"])} for error in exc.errors(include_url=False)],
+            body=body,
+        ) from exc
+
+
+def _inlined(schema: dict[str, Any]) -> dict[str, Any]:
+    """A JSON schema with its ``$defs`` written where they are used: an
+    OpenAPI operation has no ``$defs`` of its own to point into."""
+    defs: dict[str, Any] = schema.get("$defs", {})
+
+    def walk(node: Any) -> Any:
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/$defs/"):
+                return walk(defs[ref.removeprefix("#/$defs/")])
+            return {key: walk(value) for key, value in node.items() if key != "$defs"}
+        if isinstance(node, list):
+            return [walk(value) for value in node]
+        return node
+
+    inlined: dict[str, Any] = walk(schema)
+    return inlined
+
+
+#: what the create body is documented as: one of the two typed requests
+_CREATE_BODY: dict[str, Any] = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "application/json": {
+                "schema": {
+                    "oneOf": [
+                        _inlined(ExperimentRequest.model_json_schema()),
+                        _inlined(DesignExperimentRequest.model_json_schema()),
+                    ]
+                }
+            }
+        },
+    }
+}
 
 
 def _fail(exc: Exception, scenario_id: str | None = None) -> HTTPException:
@@ -87,10 +142,10 @@ def _fail(exc: Exception, scenario_id: str | None = None) -> HTTPException:
     raise exc
 
 
-@scenario_router.post("", status_code=status.HTTP_201_CREATED)
+@scenario_router.post("", status_code=status.HTTP_201_CREATED, openapi_extra=_CREATE_BODY)
 def create_experiment(
     scenario_id: str,
-    request: AnyExperimentRequest,
+    body: Annotated[Any, Body()],
     response: Response,
     svc: Service,
     key: RequestKey = None,
@@ -119,6 +174,7 @@ def create_experiment(
     declares a shaft: ``reasons``); 409 ``LAYOUT_V2_NOT_GENERATED`` /
     ``WORLD_NOT_GENERATED`` and the artifact reader's refusals of a
     catalogue it does not serve."""
+    request = _request_of(body)
     try:
         view, created = svc.create(scenario_id, request, key)
     except Exception as exc:

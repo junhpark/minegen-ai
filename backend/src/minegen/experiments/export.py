@@ -256,11 +256,26 @@ def export_rows(document: Mapping[str, Any]) -> list[list[str]]:
     units = document["units"]
     definition = document["definition"]
     rows: list[list[str]] = [list(COLUMNS)]
+    baseline_damaged = any(
+        case["caseId"] == run["baselineCaseId"] and case["execution"] == "DAMAGED"
+        for case in document["cases"]
+    )
     for case in document["cases"]:
         outcome: Mapping[str, Any] = case["outcome"] or {}
         irr: Mapping[str, Any] = outcome.get("planningIrr") or {}
         error: Mapping[str, Any] = case["error"] or {}
         difference: Mapping[str, Any] = case["difference"] or {}
+        if case["difference"] is None and case["outcome"] is not None:
+            # numbers, and no difference beside them: the row says why (a file
+            # has no place for the notes of the run; a missing number never
+            # stands without its reason)
+            difference = {
+                "reason": (
+                    "the stored result of the baseline is damaged; no difference is shown"
+                    if baseline_damaged
+                    else "no difference from the baseline is recorded for this case"
+                )
+            }
         candidate: Mapping[str, Any] = case.get("candidate") or {}
         provenance: Mapping[str, Any] = case.get("provenance") or {}
         values: dict[str, object] = {

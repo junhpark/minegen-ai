@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Collection, Mapping
 
 from minegen.analysis.evaluation import EVALUATION_CONTRACT
 from minegen.core.models import ApiModel
@@ -49,8 +50,10 @@ from minegen.experiments.design import (
     SUPPORTED_DESIGN_PROCEDURES,
     DesignDefinition,
     design_case_id,
+    is_directory_name,
     verify_design,
 )
+from minegen.experiments.ports import PublishedFile
 from minegen.experiments.records import (
     STORE_FORMAT,
     AnyCaseResult,
@@ -59,10 +62,12 @@ from minegen.experiments.records import (
     Contracts,
     DesignCaptureRecord,
     ExperimentRecord,
+    ReasonCode,
     RunFinal,
     RunRecord,
     SnapshotRecord,
 )
+from minegen.experiments.runner import build_final
 
 __all__ = [
     "SUPPORTED_EVALUATION_CONTRACTS",
@@ -72,6 +77,7 @@ __all__ = [
     "definition_problems",
     "digest_of",
     "experiment_problems",
+    "final_content_problems",
     "final_problems",
     "procedure_problem",
     "result_problem",
@@ -201,6 +207,12 @@ def capture_problems(experiment: ExperimentRecord, snapshot: Capture | None) -> 
                 f"the record {snapshot.scenario_id!r}"
             )
     elif isinstance(definition, DesignDefinition):
+        # a design run makes a directory of this name below its private root
+        if not is_directory_name(snapshot.scenario_id):
+            problems.append(
+                f"capture: its scenario id {snapshot.scenario_id!r} is not the name of a "
+                "scenario — a candidate cannot be designed in a directory of that name"
+            )
         if definition.design_inputs_id != snapshot.content_id:
             problems.append(
                 "capture: the definition was made on other design inputs than this capture keeps"
@@ -333,4 +345,78 @@ def final_problems(run: RunRecord, final: RunFinal) -> list[str]:
         problems.append("the final record names another baseline than the run has")
     if final.counts.total != len(run.definition.cases):
         problems.append("the final record counts another number of cases than the run has")
+    return problems
+
+
+#: why a run ended FAILED for a reason its published cases do not say: the
+#: process, the server, the store, the kept inputs or the runner itself
+_INTERRUPTIONS: frozenset[str] = frozenset(
+    {"INPUTS_DAMAGED", "PROCESS_INTERRUPTED", "SERVER_STOPPED", "STORAGE_FAILED", "INTERNAL_ERROR"}
+)
+
+
+def final_content_problems(
+    run: RunRecord,
+    final: RunFinal,
+    published: Mapping[str, tuple[AnyCaseResult, PublishedFile]],
+    damaged: Collection[str],
+) -> list[str]:
+    """Why a final record does not say what the published cases of its run
+    say.
+
+    Everything a final record DERIVES — how each case ended, each difference
+    from the baseline, the counts, the work, and with them how the run ended —
+    is derived AGAIN from the results that read as published, by the function
+    that wrote the record (``build_final``), and held against the record.
+    What a final record only STATES is taken from it: when, why the run was
+    interrupted, how often the evaluation was called.
+
+    ``damaged``: the cases whose stored result cannot be read as published.
+    They are shown as DAMAGED where the run is shown; the totals of a run
+    that has one cannot be derived again and are not judged, nor is a
+    difference whose baseline is one of them."""
+    interruption: ReasonCode | None = (
+        final.reason_code
+        if final.status == "FAILED" and final.reason_code in _INTERRUPTIONS
+        else None
+    )
+    derived = build_final(
+        run,
+        published,
+        started_at=final.started_at,
+        finished_at=final.finished_at,
+        cancel_requested_at=final.cancel_requested_at,
+        interruption=interruption,
+        interruption_reason=final.reason if interruption is not None else None,
+        evaluations=final.evaluations,
+    )
+    problems: list[str] = []
+    recorded = {case.case_id: case for case in final.cases}
+    baseline_read = run.definition.baseline_case_id not in damaged
+    for entry in derived.cases:
+        stored = recorded.get(entry.case_id)
+        if stored is None or entry.case_id in damaged:
+            continue  # another case list is ``final_problems``; a damaged case is shown as one
+        if not baseline_read:
+            # no difference can be derived against a baseline that cannot be read
+            entry = entry.model_copy(update={"difference": stored.difference})
+        if entry != stored:
+            problems.append(
+                f"the final record does not say of case {entry.ordinal} what the published "
+                "result of that case says (how it ended, or its difference from the baseline)"
+            )
+    if not damaged:
+        if derived.counts != final.counts:
+            problems.append("the final record counts other results than the run published")
+        if derived.work_units != final.work_units:
+            problems.append("the final record sums another amount of work than the cases did")
+        if (derived.status, derived.reason_code, derived.reason) != (
+            final.status,
+            final.reason_code,
+            final.reason,
+        ):
+            problems.append(
+                f"the final record says the run ended {final.status}; its published cases "
+                f"say {derived.status}"
+            )
     return problems

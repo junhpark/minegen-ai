@@ -38,12 +38,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 import minegen.services.experiment_design as design_module
-from minegen.analysis.evaluation import WhatIfFactors, evaluate_case
+from minegen.analysis.evaluation import EvaluationBudget, WhatIfFactors, evaluate_case
 from minegen.core.revision import file_revision
-from minegen.experiments.design import STAGES
+from minegen.experiments.design import STAGES, DesignDefinition
+from minegen.experiments.errors import ExperimentInputsDamagedError
 from minegen.experiments.export import COLUMNS
-from minegen.experiments.integrity import definition_digest
-from minegen.experiments.records import ExperimentRecord
+from minegen.experiments.integrity import definition_digest, snapshot_digest
+from minegen.experiments.records import DesignCaptureRecord, ExperimentRecord
 from minegen.services.analysis_service import AnalysisService
 from minegen.services.design_service import DesignService
 from minegen.services.experiment_design import DESIGN_FILES, DesignWorkshop
@@ -648,6 +649,47 @@ def test_c03_the_first_candidate_fails_and_the_second_is_what_it_is_alone(
     assert state(mine) == shared["before"]
 
 
+def test_c03_a_capability_graph_that_failed_is_that_candidates_failure(
+    shared: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A candidate whose mine does not pass the product's own capability
+    validation is not evaluated as if it had: the stage is FAILED like every
+    other generating stage whose answer is FAILED, and the other candidate is
+    designed as if alone."""
+    mine, a, b = shared["mine"], shared["a"], shared["b"]
+    generate = DesignService.generate_capability_graph
+    calls: list[str] = []
+
+    def first_one_fails(self: DesignService, scenario_id: str) -> Any:
+        payload = generate(self, scenario_id)
+        calls.append(payload.status)
+        if len(calls) == 1:
+            return payload.model_copy(
+                update={"status": "FAILED", "failure_reason": "a required capability has no path"}
+            )
+        return payload
+
+    monkeypatch.setattr(DesignService, "generate_capability_graph", first_one_fails)
+    stack = ExperimentStack(mine.store, tmp_path / "experiments")
+    experiment = _define(stack, mine.sid, [a, b], a)
+    run = stack.finished(experiment["experimentId"])
+    assert calls == ["SUCCESS", "SUCCESS"]  # the operation itself answered; the answer was FAILED
+    assert run["status"] == "PARTIAL"
+    failed, sound = run["cases"]
+    assert failed["execution"] == "ERROR" and failed["outcome"] is None
+    assert (failed["error"]["code"], failed["error"]["stage"]) == (
+        "CAPABILITY_FAILED",
+        "CAPABILITY",
+    )
+    assert [(s["stage"], s["status"]) for s in failed["stages"]][-1] == ("CAPABILITY", "FAILED")
+    assert [s["stage"] for s in failed["stages"]] == list(STAGES[: STAGES.index("CAPABILITY") + 1])
+    clean = _by_candidate(shared["runs"]["forward"])[b]
+    assert sound["execution"] == "COMPLETED" and sound["outcome"] == clean["outcome"]
+    assert run["evaluations"] == 1 and _work(stack) == []
+    stack.close()
+    assert state(mine) == shared["before"]
+
+
 def test_c03_a_cancellation_between_two_stages_and_a_run_with_no_room_to_work_in(
     shared: dict[str, Any], tmp_path: Path
 ) -> None:
@@ -704,6 +746,16 @@ def test_c03_a_cancellation_between_two_stages_and_a_run_with_no_room_to_work_in
     assert refused.json()["detail"]["code"] == "EXPERIMENT_STORAGE_INSUFFICIENT"
     assert _stored(stack) == runs_before and _work(stack) == []
     stack.service.workspace.min_free_bytes = 0
+    # -- a work directory that cannot be used: a typed refusal, nothing registered -- #
+    usable = stack.service.workspace.root
+    occupied = tmp_path / "occupied"
+    occupied.write_text("a file where the work directory would be")
+    stack.service.workspace.root = occupied
+    unusable = stack.start(eid)
+    assert unusable.status_code == 500
+    assert unusable.json()["detail"]["code"] == "EXPERIMENT_STORAGE_FAILED"
+    assert _stored(stack) == runs_before
+    stack.service.workspace.root = usable
     stack.close()
     # -- no room for the SECOND candidate only: it is an error, the first one stays
     holder: dict[str, Any] = {}
@@ -896,6 +948,31 @@ def test_c05_two_mines_with_the_same_candidate_names_are_never_taken_for_each_ot
     assert retry.status_code == looked.status_code == 409 and designed == []
     assert retry.json()["detail"]["code"] == "EXPERIMENT_RECORD_DAMAGED"
     run_file.write_bytes(kept)
+    # -- the FINAL record alone is edited: a difference, the status, the counts --- #
+    final_file = run_file.parent / "final.json"
+    ended = final_file.read_bytes()
+
+    def edit_the_end(raw: dict[str, Any]) -> None:
+        raw["cases"][1]["difference"].update(planningNpv=123456789.0)
+        raw["status"] = "PARTIAL"
+        raw["counts"].update(available=1, executionErrors=1)
+
+    _rewrite(final_file, edit_the_end)
+    export_url = f"/api/v1/experiments/{eid}/runs/{run['runId']}/export"
+    with _counted(DesignWorkshop, "design") as designed:
+        looked = stack.run(eid, run["runId"])
+        as_csv = stack.client.get(export_url, params={"format": "csv"})
+        as_json = stack.client.get(export_url, params={"format": "json"})
+        retry = stack.start(eid, {"retryOf": run["runId"]})
+    for answer in (looked, as_csv, as_json, retry):
+        assert answer.status_code == 409, answer.text
+        assert answer.json()["detail"]["code"] == "EXPERIMENT_RECORD_DAMAGED"
+    said = looked.json()["detail"]["message"]
+    assert "does not say what the published cases of that run say" in said
+    assert "of case 2" in said and "ended PARTIAL" in said and "counts other results" in said
+    assert designed == [] and "123456789" not in looked.text + as_csv.text + as_json.text
+    final_file.write_bytes(ended)
+    assert stack.run(eid, run["runId"]).json() == run
     # -- a stored result that is not the result that was published: no number --- #
     case_dir = run_file.parent / "cases"
     target = sorted(case_dir.iterdir())[0]
@@ -912,10 +989,78 @@ def test_c05_two_mines_with_the_same_candidate_names_are_never_taken_for_each_ot
     )
     assert rows[0]["execution"] == "DAMAGED" and rows[0]["planningNpv"] == ""
     assert rows[0]["problem"] != "" and rows[1]["difference.planningNpv"] == ""
+    # the row that kept its numbers says why it has no difference beside them
+    assert rows[1]["planningNpv"] != "" and rows[1]["difference.reason"] == (
+        "the stored result of the baseline is damaged; no difference is shown"
+    )
     target.write_bytes(published)
     assert stack.run(eid, run["runId"]).json() == run
     stack.close()
     assert state(first) == shared["before"]
+
+
+def test_c05_a_scenario_id_rewritten_into_a_path_designs_nothing_and_writes_nothing(
+    evaluation_mines: Mines, tmp_path: Path
+) -> None:
+    """The capture record and the experiment record rewritten CONSISTENTLY —
+    the scenario id replaced by a path from a private root back to the mine,
+    the digest recomputed (a plain SHA-256: no secret is needed). Every
+    identifier and every digest then says "one experiment"; a design run
+    would restore the kept files INTO THE MINE. It is no experiment, it is
+    not run, and the workshop itself — asked past every record check — makes
+    no directory of that name."""
+    mine = copy_of(evaluation_mines["longhole"], tmp_path / "copy")
+    stack = ExperimentStack(mine.store, tmp_path / "experiments")
+    a, b = _pair(_listing(stack, mine.sid))
+    experiment = _define(stack, mine.sid, [a, b], a)
+    eid, snapshot_id = experiment["experimentId"], experiment["snapshot"]["snapshotId"]
+    # the mine moves on after the capture: kept bytes written into it would be seen
+    config = mine.client.get(mine.url("/analysis/economics-config")).json()["config"]
+    config["initialCapitalCost"] = float(config["initialCapitalCost"]) * 3.0
+    assert mine.client.put(mine.url("/analysis/economics-config"), json=config).status_code == 200
+    before = state(mine)
+    work = stack.service.workspace.root
+    inside = work / ("0" * 16) / "0001-00000000" / "scenarios"
+    path = os.path.relpath(mine.root, inside)
+    assert path.startswith("..") and (inside / path).resolve() == mine.root.resolve()
+    _rewrite(
+        stack.root / "snapshots" / f"{snapshot_id}.json", lambda raw: raw.update(scenarioId=path)
+    )
+    rewritten = stack.store.read_snapshot(snapshot_id)
+    assert isinstance(rewritten, DesignCaptureRecord) and rewritten.scenario_id == path
+    _rewrite(
+        stack.root / "experiments" / eid / "experiment.json",
+        lambda raw: raw.update(scenarioId=path, snapshotDigest=snapshot_digest(rewritten)),
+    )
+    shown = stack.experiment(eid).json()
+    assert shown["integrity"]["state"] == "DAMAGED"
+    assert "is not the name of a scenario" in "; ".join(shown["integrity"]["problems"])
+    assert shown["newRuns"]["allowed"] is False
+    assert shown["newRuns"]["code"] == "EXPERIMENT_RECORD_DAMAGED"
+    stored = _stored(stack)
+    with _counted(DesignWorkshop, "design") as designed:
+        refused = stack.start(eid)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "EXPERIMENT_RECORD_DAMAGED"
+    assert designed == [] and _stored(stack) == stored and _work(stack) == []
+    assert state(mine) == before
+    # asked directly, past the records: the kept inputs are no design inputs …
+    definition = DesignDefinition.model_validate(experiment["definition"])
+    workshop = DesignWorkshop(rewritten, definition, stack.store.read_blob, stack.service.workspace)
+    with pytest.raises(ExperimentInputsDamagedError, match="not the name of a scenario"):
+        workshop.verify_inputs()
+    # … and a design makes no directory of that name: nothing is restored anywhere
+    with pytest.raises(ExperimentInputsDamagedError, match="not the name of a scenario"):
+        workshop.design(
+            "0" * 16,
+            definition.cases[0],
+            budget=EvaluationBudget(limit=20_000),
+            stop=lambda: False,
+            stage=lambda _stage: None,
+        )
+    assert state(mine) == before and _work(stack) == []
+    stack.close()
+    mine.close()
 
 
 # --------------------------------------------------------------------------- #

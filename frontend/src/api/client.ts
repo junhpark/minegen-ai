@@ -453,8 +453,7 @@ export const api = {
     const text = q.toString()
     return request<ExperimentPage>(`/experiments${text === '' ? '' : `?${text}`}`)
   },
-  getExperiment: (experimentId: string) =>
-    request<ExperimentView>(`/experiments/${experimentId}`),
+  getExperiment: (experimentId: string) => request<ExperimentView>(`/experiments/${experimentId}`),
   getExperimentRun: (experimentId: string, runId: string) =>
     request<RunView>(`/experiments/${experimentId}/runs/${runId}`),
   /** what a LAYOUT_CANDIDATE experiment could be defined on, for this mine now */

@@ -20,10 +20,13 @@ import io
 import json
 import threading
 from collections.abc import Callable
-from typing import Any
+from pathlib import Path
+from typing import Annotated, Any
 
 import pytest
-from pydantic import TypeAdapter, ValidationError
+from fastapi import Body, FastAPI
+from fastapi.exceptions import RequestValidationError
+from fastapi.testclient import TestClient
 
 from minegen.analysis.evaluation import (
     EvaluationBudget,
@@ -31,7 +34,8 @@ from minegen.analysis.evaluation import (
     WhatIfOutcome,
     evaluate_case,
 )
-from minegen.api.experiments import AnyExperimentRequest
+from minegen.api.deps import get_experiment_service
+from minegen.api.experiments import _request_of, scenario_router
 from minegen.experiments.definitions import FACTOR_KEYS, ExperimentRequest
 from minegen.experiments.design import (
     CANDIDATE_COUNT,
@@ -48,10 +52,15 @@ from minegen.experiments.design import (
     design_case_id,
     design_request_digest,
     eligibility_problems,
+    is_directory_name,
     normalize_design,
     verify_design,
 )
-from minegen.experiments.errors import ExperimentDefinitionError, ExperimentInputsDamagedError
+from minegen.experiments.errors import (
+    ExperimentDefinitionError,
+    ExperimentInputsDamagedError,
+    ExperimentStorageError,
+)
 from minegen.experiments.export import (
     COLUMNS,
     EXPORT_FORMAT,
@@ -63,12 +72,14 @@ from minegen.experiments.integrity import (
     capture_problems,
     definition_digest,
     definition_problems,
+    final_content_problems,
+    final_problems,
     procedure_problem,
     result_problem,
     run_record_problems,
     snapshot_digest,
 )
-from minegen.experiments.ports import CandidateEvaluation
+from minegen.experiments.ports import CandidateEvaluation, PublishedFile
 from minegen.experiments.records import (
     CandidateCaseResult,
     CandidateError,
@@ -85,6 +96,8 @@ from minegen.experiments.records import (
 )
 from minegen.experiments.runner import RunExecution
 from minegen.experiments.views import run_view
+from minegen.main import validation_exception_handler
+from minegen.services.experiment_design import DesignWorkspace, record_problems
 from tests.experiment_support import CONTRACTS, MemoryRunStore, experiment_record, run_record
 from tests.test_evaluation_contract import _snapshot
 
@@ -264,11 +277,10 @@ def test_c02_a_candidate_the_catalogue_does_not_hold_as_designable_is_never_repl
 
 
 def test_c02_a_request_says_of_which_kind_it_is_and_a_what_if_body_is_what_it_was() -> None:
-    either: TypeAdapter[Any] = TypeAdapter(AnyExperimentRequest)
     what_if = {"kind": "WHAT_IF", "expectedScenarioRevision": "r", "cases": [{"factors": {}}]}
-    assert isinstance(either.validate_python(what_if), ExperimentRequest)
+    assert isinstance(_request_of(what_if), ExperimentRequest)
     design = _request().model_dump(by_alias=True)
-    assert isinstance(either.validate_python(design), DesignExperimentRequest)
+    assert isinstance(_request_of(design), DesignExperimentRequest)
     for body in (
         {**design, "kind": "WHAT_IF"},  # a design body is no what-if
         {**what_if, "kind": "LAYOUT_CANDIDATE"},  # and a what-if body no design
@@ -277,8 +289,75 @@ def test_c02_a_request_says_of_which_kind_it_is_and_a_what_if_body_is_what_it_wa
         {k: v for k, v in design.items() if k != "expectedLayoutRevision"},
         {k: v for k, v in design.items() if k != "baselineCandidateId"},
     ):
-        with pytest.raises(ValidationError):
-            either.validate_python(body)
+        with pytest.raises(RequestValidationError):
+            _request_of(body)
+    # a design body that is refused is told by its own fields — no member of a
+    # union stands in the path
+    with pytest.raises(RequestValidationError) as refused:
+        _request_of({k: v for k, v in design.items() if k != "baselineCandidateId"})
+    assert [(e["type"], e["loc"]) for e in refused.value.errors()] == [
+        ("missing", ("body", "baselineCandidateId"))
+    ]
+
+
+def test_c04_a_what_if_body_that_is_refused_is_answered_as_before_a_second_kind_existed() -> None:
+    """The create route as PR #69 declared it (``request: ExperimentRequest``)
+    beside the route as it is: a body that is no what-if request gets the
+    SAME answer, to the byte — status, code, every error's type, path and
+    message. (A union of the two kinds would name its member in every path
+    and answer a missing or unknown ``kind`` in other words.)"""
+    app = FastAPI()
+    app.add_exception_handler(RequestValidationError, validation_exception_handler)
+
+    @app.post("/before/{scenario_id}/experiments")
+    def before(scenario_id: str, request: ExperimentRequest) -> dict[str, str]:
+        return {}
+
+    @app.post("/parsed/{scenario_id}/experiments")
+    def parsed(scenario_id: str, body: Annotated[Any, Body()]) -> dict[str, str]:
+        _request_of(body)
+        return {}
+
+    app.include_router(scenario_router, prefix="/now")
+    # validation comes before the service: a refused body never reaches it
+    app.dependency_overrides[get_experiment_service] = lambda: None
+    client = TestClient(app)
+    route = next(r for r in scenario_router.routes if getattr(r, "methods", None) == {"POST"})
+    now = "/now" + route.path.replace("{scenario_id}", "mine")  # type: ignore[attr-defined]
+    bodies: list[Any] = [
+        {"kind": "WHAT_IF", "cases": [{"factors": {}}]},  # no revision
+        {"kind": "WHAT_IF", "expectedScenarioRevision": "r", "bogus": 1},
+        {"expectedScenarioRevision": "r", "cases": [{"factors": {}}]},  # no kind
+        {"kind": "GRID", "expectedScenarioRevision": "r"},  # a kind that is none
+        {
+            "kind": "WHAT_IF",
+            "expectedScenarioRevision": "r",
+            "cases": [{"factors": {"miningRate": "1.2"}}],
+        },
+        {"kind": "WHAT_IF", "expectedScenarioRevision": "r", "axes": [{"values": "x"}]},
+        {"kind": "WHAT_IF", "expectedScenarioRevision": 7, "name": ["n"]},
+        {},
+        [],
+        ["WHAT_IF"],
+        "WHAT_IF",
+        7,
+        None,
+    ]
+    for body in bodies:
+        was = client.post("/before/mine/experiments", json=body)
+        through = client.post("/parsed/mine/experiments", json=body)
+        answered = client.post(now, json=body)
+        assert was.status_code == through.status_code == answered.status_code == 422, body
+        assert was.json() == through.json() == answered.json(), body
+        assert was.content == answered.content, body
+    # a body that is no JSON, and no body at all
+    for raw in (b"{", b"", b"\xff"):
+        headers = {"content-type": "application/json"}
+        was = client.post("/before/mine/experiments", content=raw, headers=headers)
+        answered = client.post(now, content=raw, headers=headers)
+        # (bytes that are no text are refused before any body is read: 400)
+        assert was.status_code == answered.status_code and was.status_code in (400, 422), raw
+        assert was.content == answered.content, raw
 
 
 def test_the_request_digest_is_the_request_and_is_decided_without_a_mine() -> None:
@@ -439,6 +518,55 @@ def test_a_design_experiment_and_its_capture_are_one_experiment_or_they_are_not(
     later = DesignDefinition.model_validate({**raw, "procedure": "design-regeneration-v9"})
     assert verify_design(later) == []  # it IS a definition
     assert "design-regeneration-v9" in str(procedure_problem(later))
+
+
+def test_c05_a_scenario_id_in_a_kept_record_is_a_name_never_a_path() -> None:
+    """The scenario id of a capture record becomes a directory below a private
+    root. Rewritten CONSISTENTLY in the capture and in the experiment — with
+    the digest recomputed, which needs no secret — it would name a place
+    outside that root: the records are then no experiment, and the kept
+    inputs no design inputs."""
+    for name in ("mine", "e1-l-longhole", "fa5bacc7790c", "a.b_c", "mine 2"):
+        assert is_directory_name(name), name
+    for path in (
+        "",
+        ".",
+        "..",
+        "../mine",
+        "../../../../scenarios/mine",
+        "a/b",
+        "/abs",
+        "a\\b",
+        "C:mine",
+        "mine/",
+        " mine",
+        "mine\x00",
+    ):
+        assert not is_directory_name(path), path
+        capture = _capture(scenarioId=path)
+        experiment = _design_experiment().model_copy(
+            update={"scenario_id": path, "snapshot_digest": snapshot_digest(capture)}
+        )
+        # everything an identifier or a digest can say, says "the same experiment"
+        assert capture.scenario_id == experiment.scenario_id
+        assert snapshot_digest(capture) == experiment.snapshot_digest
+        assert "is not the name of a scenario" in "; ".join(capture_problems(experiment, capture))
+        assert "is not the name of a scenario" in "; ".join(record_problems(capture))
+    # the sound record is what it was
+    assert capture_problems(_design_experiment(), _capture()) == []
+    assert record_problems(_capture()) == []
+
+
+def test_c03_a_work_directory_that_cannot_be_used_is_a_typed_refusal(tmp_path: Path) -> None:
+    occupied = tmp_path / "experiments-work"
+    occupied.write_text("a file where the work directory would be")
+    workspace = DesignWorkspace(occupied)
+    with pytest.raises(ExperimentStorageError) as refused:
+        workspace.require_space(1)
+    assert refused.value.code == "EXPERIMENT_STORAGE_FAILED" and refused.value.http_status == 500
+    assert occupied.read_text() == "a file where the work directory would be"
+    # a directory that can be used answers a number
+    assert DesignWorkspace(tmp_path / "work").free_bytes() > 0
 
 
 # --------------------------------------------------------------------------- #
@@ -813,6 +941,135 @@ def test_c05_a_stored_result_is_the_result_of_its_candidate_or_it_is_not_shown()
 # --------------------------------------------------------------------------- #
 # D04 — an export is the stored run
 # --------------------------------------------------------------------------- #
+def _published(store: MemoryRunStore) -> dict[str, tuple[Any, PublishedFile]]:
+    """The published cases as the store hands them to a reader."""
+    return {
+        case_id: (result, PublishedFile(f"cases/{result.ordinal:04d}-{case_id}.json", 1, "0" * 64))
+        for case_id, result in store.cases.items()
+    }
+
+
+def test_c05_a_final_record_says_what_its_published_cases_say_or_it_is_not_the_run() -> None:
+    """Everything a final record DERIVES — how each case ended, every
+    difference, the counts, the work, how the run ended — is derived again
+    from the published cases and held against it. Editing the final record
+    alone (no case, no digest touched) is seen for every such field."""
+
+    def ended(**workshop_state: Any) -> tuple[RunExecution, MemoryRunStore]:
+        execution, store, workshop = _design_run()
+        for key, value in workshop_state.items():
+            getattr(workshop, key).update(value)
+        execution.execute(lambda: workshop)
+        return execution, store
+
+    def problems(execution: RunExecution, store: MemoryRunStore, raw: dict[str, Any]) -> list[str]:
+        final = type(store.final).model_validate(raw)  # type: ignore[union-attr]
+        assert final_problems(execution.run, final) == []  # the old check sees none of it
+        return final_content_problems(execution.run, final, _published(store), [])
+
+    # -- every way a run ends is the end its cases say --------------------------- #
+    succeeded = ended()
+    partial = ended(fail={"SPIRAL-A": ("LEVELS", "LEVELS_FAILED")})
+    failed = ended(
+        fail={"SPIRAL-A": ("LEVELS", "LEVELS_FAILED"), "SPIRAL-C": ("TIMELINE", "TIMELINE_FAILED")}
+    )
+    statuses = []
+    for execution, store in (succeeded, partial, failed):
+        assert store.final is not None
+        statuses.append(store.final.status)
+        assert final_content_problems(execution.run, store.final, _published(store), []) == []
+    assert statuses == ["SUCCEEDED", "PARTIAL", "FAILED"]
+    # a cancelled run: the first candidate kept, the second never run
+    execution, store, workshop = _design_run()
+    workshop.at[("SPIRAL-C", "RESTORE")] = execution.request_cancel
+    cancelled = execution.execute(lambda: workshop)
+    assert cancelled.status == "CANCELLED" and cancelled.counts.not_run == 1
+    assert final_content_problems(execution.run, cancelled, _published(store), []) == []
+    # a run the server stopped: FAILED for a reason its cases do not say — stated, not derived
+    execution, store, workshop = _design_run()
+    workshop.at[("SPIRAL-C", "RESTORE")] = execution.request_stop
+    stopped = execution.execute(lambda: workshop)
+    assert (stopped.status, stopped.reason_code) == ("FAILED", "SERVER_STOPPED")
+    assert final_content_problems(execution.run, stopped, _published(store), []) == []
+
+    # -- the final record alone is edited ----------------------------------------- #
+    execution, store = succeeded
+    assert store.final is not None
+    sound = store.final.model_dump(mode="json", by_alias=True)
+    second = sound["cases"][1]
+    assert second["difference"]["planningNpv"] < 0
+
+    def edited(change: Callable[[dict[str, Any]], None]) -> str:
+        raw = json.loads(json.dumps(sound))
+        change(raw)
+        return "; ".join(problems(execution, store, raw))
+
+    assert edited(lambda raw: None) == ""
+    assert "what the published result of that case says" in edited(
+        lambda raw: raw["cases"][1]["difference"].update(planningNpv=123456789.0)
+    )
+    assert "what the published result of that case says" in edited(
+        lambda raw: raw["cases"][1]["difference"].update(firstProductionDay=-999.0)
+    )
+    assert "what the published result of that case says" in edited(
+        lambda raw: raw["cases"][1].update(evaluationStatus="NOT_AVAILABLE")
+    )
+    assert "counts other results" in edited(
+        lambda raw: raw["counts"].update(available=1, executionErrors=1)
+    )
+    assert "another amount of work" in edited(lambda raw: raw.update(workUnits=1))
+    said = edited(lambda raw: raw.update(status="PARTIAL"))
+    assert "ended PARTIAL; its published cases say SUCCEEDED" in said
+
+    # the reviewer's edit, whole: a difference, the status and the counts together
+    def whole(raw: dict[str, Any]) -> None:
+        raw["cases"][1]["difference"].update(planningNpv=123456789.0, mineDurationDays=-999.0)
+        raw["status"] = "PARTIAL"
+        raw["counts"].update(available=1, executionErrors=1)
+
+    said = edited(whole)
+    for part in ("of case 2", "counts other results", "ended PARTIAL"):
+        assert part in said, said
+    # an ending that is only STATED cannot be derived — but it cannot hide a case either
+    assert "ended CANCELLED" in edited(
+        lambda raw: raw.update(
+            status="CANCELLED",
+            reasonCode="CANCELLED_BY_REQUEST",
+            reason="cancelled on request before every case was run",
+            cancelRequestedAt=raw["finishedAt"],
+        )
+    )
+
+    # -- a case that cannot be read: it is shown DAMAGED, the totals are not judged -- #
+    first, other = (case.case_id for case in execution.run.definition.cases)
+    readable = {k: v for k, v in _published(store).items() if k != other}
+    assert final_content_problems(execution.run, store.final, readable, [other]) == []
+    # … the case that still reads is still held to its own result
+    raw = json.loads(json.dumps(sound))
+    raw["cases"][0]["evaluationStatus"] = "FAILED"
+    changed = type(store.final).model_validate(raw)
+    assert final_content_problems(execution.run, changed, readable, [other]) != []
+    # … and no difference is derived against a baseline that cannot be read
+    without_baseline = {k: v for k, v in _published(store).items() if k != first}
+    assert final_content_problems(execution.run, store.final, without_baseline, [first]) == []
+
+    # -- a what-if run is held the same way --------------------------------------- #
+    what_if = experiment_record(
+        {"cases": [{"factors": {}}, {"factors": {"miningCost": 1.1}}, {"factors": {"x": 1}}][:2]}
+    )
+    run = run_record(what_if)
+    memory = MemoryRunStore()
+    RunExecution(run, memory, owner="test").execute(_snapshot)  # type: ignore[arg-type]
+    assert memory.final is not None and memory.final.status == "SUCCEEDED"
+    assert final_content_problems(run, memory.final, _published(memory), []) == []
+    raw = memory.final.model_dump(mode="json", by_alias=True)
+    raw["cases"][1]["difference"]["planningNpv"] = 0.0
+    assert (
+        final_content_problems(run, type(memory.final).model_validate(raw), _published(memory), [])
+        != []
+    )
+
+
 def _parsed(text: str) -> list[dict[str, str]]:
     rows = list(csv.reader(io.StringIO(text, newline="")))
     assert rows[0] == list(COLUMNS)
@@ -913,6 +1170,16 @@ def test_d04_each_ended_state_and_a_damaged_result_are_exported_as_what_they_are
     for column in numbers:
         assert rows[1][column] == "", column  # a damaged result is never rebuilt into a number
     assert rows[1]["difference.planningNpv"] == ""
+    # … and when it is the BASELINE that does not read: the other row keeps its
+    # numbers, has no difference — and says why beside the empty cells
+    baseline = execution.run.definition.cases[0].case_id
+    rows = exported(execution, _view(execution, store, {baseline: problem}))
+    assert rows[0]["execution"] == "DAMAGED" and rows[0]["planningNpv"] == ""
+    assert rows[1]["execution"] == "COMPLETED" and rows[1]["planningNpv"] != ""
+    assert rows[1]["difference.planningNpv"] == rows[1]["difference.endDay"] == ""
+    assert rows[1]["difference.reason"] == (
+        "the stored result of the baseline is damaged; no difference is shown"
+    )
 
     # FAILED — no candidate has a result; each row says where it stopped
     execution, store, workshop = _design_run()

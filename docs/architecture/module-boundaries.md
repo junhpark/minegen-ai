@@ -93,8 +93,8 @@ in 24 files, 0 findings.
 Phase 24 PR 2 (rule 238) adds three backend product files —
 `experiments/design.py` and `experiments/export.py` (pure) and
 `services/experiment_design.py` (the one observation of the original mine,
-the private root and one candidate designed in it): 232 backend files, 1017
-internal references (999 eager), the same 26 owners, 18 violations on 6 file
+the private root and one candidate designed in it): 232 backend files, 1019
+internal references (1001 eager), the same 26 owners, 18 violations on 6 file
 pairs and 4 cycles, **no new exception**, and 106 writers — the 101 that were
 there and five named one function at a time ("Design experiments" below). The
 evaluation boundary is as it was (168 functions in 24 files, 0 findings): a

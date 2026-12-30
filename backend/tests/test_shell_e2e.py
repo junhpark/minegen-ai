@@ -2552,6 +2552,12 @@ def test_d01_d03_d04_a_factor_experiment_is_defined_run_compared_saved_and_opene
         assert [r["case"] for r in rows] == [c["caseId"] for c in cases]
         assert [r["ordinal"] for r in rows] == [str(n) for n in range(1, 10)]
         assert [r["case"] for r in rows if r["baseline"] == "true"] == [run["baselineCaseId"]]
+        # a row is a row: the case column keeps a width of its own (a title that
+        # may break anywhere was squeezed to a letter a line by the other columns)
+        first_row = page.locator('[data-testid="experiment-row"]').first
+        case_cell, whole_row = first_row.locator("th").bounding_box(), first_row.bounding_box()
+        assert case_cell is not None and whole_row is not None
+        assert case_cell["width"] >= 150 and whole_row["height"] <= 110, (case_cell, whole_row)
         cells = page.locator('[data-testid="experiment-heat-cell"]')
         assert cells.count() == 9
         assert cells.evaluate_all("els => els.map(e => e.dataset.case)") == [
@@ -2625,6 +2631,40 @@ def test_d01_d03_d04_a_factor_experiment_is_defined_run_compared_saved_and_opene
         assert detail.get_attribute("data-case") == cases[2]["caseId"]
         assert points.nth(2).get_attribute("aria-pressed") == "true"
         assert by_id[run["baselineCaseId"]]["baseline"] is True
+
+        # -- a re-read the server REFUSES is said; what is shown is the last answer -- #
+        refusing = {"on": True}
+
+        def refuse_the_reread(route: Any) -> None:
+            if refusing["on"] and route.request.method == "GET":
+                route.fulfill(
+                    status=409,
+                    content_type="application/json",
+                    headers={"access-control-allow-origin": stack["web"]},
+                    body=json.dumps(
+                        {
+                            "detail": {
+                                "code": "EXPERIMENT_RECORD_DAMAGED",
+                                "message": "the record of this experiment cannot be read",
+                            }
+                        }
+                    ),
+                )
+                return
+            route.continue_()
+
+        reread_url = re.compile(rf".*/experiments/{eid}$")
+        page.route(reread_url, refuse_the_reread)
+        page.click('[data-testid="experiments-refresh"]')
+        reread = page.locator('[data-testid="experiment-reread-problem"]')
+        reread.wait_for()
+        assert "EXPERIMENT_RECORD_DAMAGED" in reread.inner_text()
+        assert "the last answer" in reread.inner_text()
+        assert [r["case"] for r in _experiment_rows(page)] == [c["caseId"] for c in cases]
+        refusing["on"] = False
+        page.click('[data-testid="experiments-refresh"]')
+        reread.wait_for(state="detached")
+        page.unroute(reread_url, refuse_the_reread)
 
         # -- D04: both files, parsed by ordinary parsers, held against the API --- #
         with page.expect_download() as saved_csv:
@@ -2908,9 +2948,30 @@ def test_d01_d02_design_candidates_are_compared_stopped_retried_and_never_mixed(
         assert run1 in page.locator('[data-testid="experiment-run-facts"]').inner_text()
         assert [r["case"] for r in _experiment_rows(page)] == [c["caseId"] for c in cases]
         assert [r["execution"] for r in _experiment_rows(page)] == ["COMPLETED", "COMPLETED"]
+        # run 3 ends on the server while run 1 is what is open. Nothing asks for
+        # run 3 — the experiment is asked until it says run 3 has ended, and
+        # then another run is offered; what is open stays run 1
+        assert _wait_api_run(stack, eid, run3)["status"] == "SUCCEEDED"
+        page.wait_for_selector('[data-testid="experiment-start-run"]:enabled', timeout=30_000)
+        assert page.locator('[data-testid="experiment-start-run"]').inner_text() == "RUN AGAIN"
+        assert page.locator(RUN_STATUS).get_attribute("data-status") == "SUCCEEDED"
+        assert run1 in page.locator('[data-testid="experiment-run-facts"]').inner_text()
 
         # -- A → B → A: what is shown is A -------------------------------------- #
         page.click(f'[data-testid="experiment-history-item"][data-experiment="{other_id}"]')
+        # a run registered in A holds back nothing in B: B's first run is offered,
+        # and what is registered is a run of B
+        page.wait_for_selector(f'[data-testid="experiment-detail"][data-experiment="{other_id}"]')
+        page.wait_for_selector('[data-testid="experiment-no-run"]')
+        offered = page.locator('[data-testid="experiment-start-run"]')
+        assert offered.inner_text() == "START THE RUN" and offered.is_enabled(), (
+            "a run registered in one experiment held back the first run of another"
+        )
+        with page.expect_response(
+            lambda r: r.url.endswith(f"/experiments/{other_id}/runs") and r.request.method == "POST"
+        ) as other_run:
+            offered.click()
+        assert other_run.value.status == 202, other_run.value.text()
         page.click(f'[data-testid="experiment-history-item"][data-experiment="{eid}"]')
         page.wait_for_selector(f'[data-testid="experiment-detail"][data-experiment="{eid}"]')
         assert page.locator('[data-testid="experiment-detail"]').get_attribute("data-kind") == (
@@ -2918,6 +2979,11 @@ def test_d01_d02_design_candidates_are_compared_stopped_retried_and_never_mixed(
         )
         page.select_option('[data-testid="experiment-run-select"]', run3)
         assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+        # … and the run registered in B holds back nothing in A
+        page.wait_for_selector('[data-testid="experiment-start-run"]:enabled')
+        assert page.locator('[data-testid="experiment-start-run"]').inner_text() == "RUN AGAIN"
+        other_runs = _api_call(stack, "GET", f"/experiments/{other_id}")[1]["runs"]
+        assert [r["runId"] for r in other_runs] == [other_run.value.json()["runId"]]
         final = _api_call(stack, "GET", f"/experiments/{eid}/runs/{run3}")[1]
         assert final["parentRunId"] == run2
         assert [c["outcome"] for c in final["cases"]] == [c["outcome"] for c in cases], (
@@ -3135,6 +3201,22 @@ def test_d05_d06_experiments_in_the_production_bundle_korean_narrow_keyboard_and
         assert drawer.locator('[data-testid="experiment-history-item"]').count() >= 2
         page.click('[data-testid="experiments-history-close"]')
         drawer.wait_for(state="detached")
+        # … and with the keyboard alone: the drawer takes the keyboard when it
+        # opens, Escape closes it at once and the keyboard is back on its opener
+        history_opener = page.locator('[data-testid="experiments-history-open"]')
+        history_opener.focus()
+        page.keyboard.press("Enter")
+        drawer.wait_for()
+        page.wait_for_function(
+            "document.activeElement && document.activeElement.closest("
+            "'[data-testid=\"experiments-history-drawer\"]') !== null"
+        )
+        page.keyboard.press("Escape")
+        drawer.wait_for(state="detached")
+        page.wait_for_function(
+            "document.activeElement && document.activeElement.getAttribute('data-testid')"
+            " === 'experiments-history-open'"
+        )
         row = page.locator('[data-testid="experiment-row"][data-ordinal="3"] button')
         row.scroll_into_view_if_needed()
         row.focus()
@@ -3148,7 +3230,12 @@ def test_d05_d06_experiments_in_the_production_bundle_korean_narrow_keyboard_and
         box = detail_drawer.bounding_box()
         assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= 1280
         assert big["cases"][2]["caseId"] in detail_drawer.inner_text()
-        detail_drawer.locator('[data-testid="experiment-detail-close"]').focus()
+        # the keyboard is IN the drawer the moment it opens: Escape closes it
+        # without a walk through the plot and the hundred rows under it
+        page.wait_for_function(
+            "document.activeElement && document.activeElement.closest("
+            "'[data-testid=\"experiment-detail-drawer\"]') !== null"
+        )
         page.keyboard.press("Escape")
         detail_drawer.wait_for(state="detached")
         page.wait_for_function(

@@ -228,7 +228,9 @@ function AxesEditor(p: WizardProps) {
       </p>
       {p.draft.axes.map((axis, index) => (
         <div
-          key={`${String(index)}-${axis.key}`}
+          // by position: choosing another factor must not replace the row
+          // (and with it the control the keyboard is in)
+          key={String(index)}
           className="flex flex-wrap items-end gap-2"
           data-testid="experiment-axis"
         >
@@ -316,7 +318,7 @@ function ListEditor(p: WizardProps) {
               </Button>
             </div>
             {written.factors.map((factor, at) => (
-              <div key={`${String(at)}-${factor.key}`} className="flex flex-wrap items-end gap-2">
+              <div key={String(at)} className="flex flex-wrap items-end gap-2">
                 <label className="flex flex-col gap-0.5 text-[10.5px] text-mute">
                   {tr('Factor')}
                   <FactorSelect

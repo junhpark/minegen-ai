@@ -28,7 +28,7 @@ import {
   type SortKey,
   type StatusFilter,
 } from './model'
-import { Button, Field, Identifier, Tag } from './parts'
+import { Button, Drawer, Field, Identifier, Tag } from './parts'
 import { HeatmapPlot, ScatterPlot } from './plots'
 import {
   bytesText,
@@ -65,14 +65,15 @@ function signedMillions(value: number | null | undefined): string {
   return `${value > 0 ? '+' : value < 0 ? '−' : '±'}${fmt2(Math.abs(value) / 1e6)}`
 }
 
-/** move the keyboard back to the selected row after its detail was closed */
+/** Move the keyboard back to the selected row after its detail was closed —
+ * or, when a filter hides that row, to the button that opens the detail. */
 function focusSelectedRow(): void {
   if (typeof document === 'undefined') return
-  document
-    .querySelector<HTMLElement>(
+  const target =
+    document.querySelector<HTMLElement>(
       '[data-testid="experiment-row"][data-selected="true"] [data-testid="experiment-row-select"]',
-    )
-    ?.focus()
+    ) ?? document.querySelector<HTMLElement>('[data-testid="experiment-detail-open"]')
+  target?.focus()
 }
 
 function SummaryCard(p: { label: string; value: string; unit: string; note: string; id: string }) {
@@ -338,7 +339,7 @@ function ResultTable(p: CompareProps) {
           </Button>
         </div>
       </header>
-      <div className="max-h-[560px] overflow-auto">
+      <div className="@container max-h-[560px] overflow-auto">
         <table className="w-full border-collapse" data-testid="experiment-table">
           <thead className="sticky top-0 z-[2]">
             <tr className="border-b border-rock-700">
@@ -407,7 +408,12 @@ function ResultTable(p: CompareProps) {
                       type="button"
                       onClick={() => p.onChange({ selectedCaseId: row.caseId })}
                       aria-pressed={selected}
-                      className="flex max-w-[220px] flex-wrap items-center gap-1.5 rounded px-1 py-0.5 text-left text-[11.5px] text-chalk hover:text-lamp focus-visible:outline focus-visible:outline-2 focus-visible:outline-lamp"
+                      // a width of its own: a long title may break anywhere, and a
+                      // column that may break anywhere is otherwise squeezed to one
+                      // letter a line by the columns that do not wrap. Never more
+                      // than 45 % of the table's box: the column stays in place
+                      // while the others are scrolled under it
+                      className="flex w-[min(190px,45cqw)] flex-wrap items-center gap-1.5 rounded px-1 py-0.5 text-left text-[11.5px] text-chalk hover:text-lamp focus-visible:outline focus-visible:outline-2 focus-visible:outline-lamp"
                       data-testid="experiment-row-select"
                     >
                       <span className="readout text-mute">#{String(row.ordinal)}</span>
@@ -676,17 +682,14 @@ export function CompareView(p: CompareProps) {
         </aside>
       ) : null}
       {shown && drawer ? (
-        <div
-          role="dialog"
-          aria-label={tr('Selected case')}
-          className="fixed inset-y-0 right-0 z-30 w-[min(320px,92vw)] overflow-y-auto border-l border-rock-600 bg-rock-800 p-3 shadow-2xl"
-          data-testid="experiment-detail-drawer"
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') close()
-          }}
+        <Drawer
+          label={tr('Selected case')}
+          side="right"
+          onClose={close}
+          testId="experiment-detail-drawer"
         >
           {detail}
-        </div>
+        </Drawer>
       ) : null}
     </div>
   )
