@@ -13,6 +13,13 @@ E06  the records of PR #69 as that code wrote them and the two candidates of
      another one in its place, after a restart, and with design experiments
      switched off — nothing evaluated, nothing written, the same bytes
 
+71-02 (independent review of PR #71)  a run registered on a capture WITHOUT
+     economic assumptions stores no amount and has no currency: a question
+     that names an amount — an objective in the currency, or the planning-NPV
+     bound — is refused with the cause, one that names none is answered, and
+     with a currency every one of them is answered (0 and a bound below zero
+     are bounds)
+
 Every answer is held against a decision WRITTEN HERE from the JSON a
 ``GET …/runs/{runId}`` answers (``_expected``): another reading of the same
 stored numbers, not the module under test.
@@ -27,21 +34,28 @@ whole, one of which eight cases have no outcome). The same on real mines:
 from __future__ import annotations
 
 import builtins
+import contextlib
+import dataclasses
 import hashlib
 import io
 import json
 import math
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+import minegen.experiments.runner as runner_module
+from minegen.analysis.evaluation import EvaluationSnapshot, WhatIfFactors, evaluate_case
+from minegen.experiments.design import CandidateCaseDefinition
 from minegen.experiments.integrity import experiment_problems, snapshot_digest
+from minegen.experiments.ports import CandidateEvaluation
 from minegen.experiments.records import ExperimentRecord
 from minegen.experiments.runner import RunExecution
+from minegen.services.experiment_design import DesignWorkshop
 from minegen.services.experiment_store import ExperimentStore
 from minegen.services.scenario_service import ScenarioStore
 from tests.experiment_support import (
@@ -51,9 +65,17 @@ from tests.experiment_support import (
     experiment_record,
     run_record,
 )
-from tests.test_evaluation_contract import _snapshot
-from tests.test_experiment_design import OUTCOMES, Workshop
+from tests.test_evaluation_contract import _bare, _inputs, _snapshot
+from tests.test_evaluation_snapshot import _counted
+from tests.test_experiment_design import (
+    OUTCOMES,
+    Workshop,
+    _capture,
+    _defined,
+    _design_experiment,
+)
 from tests.test_experiment_run_records import (
+    _DESIGN_FILES,
     VIEWS,
     Stored,
     _design_store,
@@ -131,29 +153,38 @@ class Grid:
 
 
 def _grid_store(
-    root: Path, wanted: dict[str, tuple[dict[str, Any], str, str, str]] | None = None
+    root: Path,
+    wanted: dict[str, tuple[dict[str, Any], str, str, str]] | None = None,
+    *,
+    currency: str | None = "USD",
+    restore: Callable[[], EvaluationSnapshot] = _snapshot,
 ) -> Grid:
+    """``currency`` is what the capture names (in US dollars, as the
+    in-memory assumptions are; ``None``: a capture without assumptions) and
+    ``restore`` hands over the inputs the cases are evaluated on."""
     store = ExperimentStore(root / "experiments")
     made: dict[str, tuple[str, str]] = {}
-    # ONE capture for all — in US dollars, as the in-memory assumptions are
-    capture = _snapshot_record().model_copy(update={"currency_code": "USD"})
+    # ONE capture for all
+    capture = _snapshot_record().model_copy(update={"currency_code": currency})
     store.publish_snapshot(capture)
     for name, (body, experiment_id, run_id, ends) in (wanted or GRID_RUNS).items():
-        experiment = experiment_record(body).model_copy(
+        record = experiment_record(body)
+        experiment = record.model_copy(
             update={
                 "experiment_id": experiment_id,
                 "snapshot_digest": snapshot_digest(capture),
                 "content_id": capture.content_id,
                 "scenario_id": capture.scenario_id,
+                "units": record.units.model_copy(update={"currency": currency}),
             }
         )
         assert experiment_problems(experiment, capture) == []
-        assert experiment.units.currency == capture.currency_code == "USD"
+        assert experiment.units.currency == capture.currency_code == currency
         store.publish_experiment(experiment)
         run = run_record(experiment, run_id)
         execution = RunExecution(run, store, owner="test")
         store.create_run(run, execution.progress())
-        assert execution.execute(_snapshot).status == ends, name
+        assert execution.execute(restore).status == ends, name
         made[name] = (experiment_id, run_id)
     stack = ExperimentStack(ScenarioStore(root / "scenarios"), root / "experiments")
     stack.service.start()
@@ -833,6 +864,295 @@ def test_e05_a_capture_that_cannot_be_read_leaves_the_currency_unknown(stored: S
         shown = stored.stack.run(stored.eid, stored.rid)
         assert shown.status_code == 200 and shown.json()["cases"][0]["outcome"] is not None
         assert stored.export("json").status_code == 200
+
+
+# --------------------------------------------------------------------------- #
+# independent review 71-02 — a capture WITHOUT economic assumptions
+# --------------------------------------------------------------------------- #
+#: the two cases of the review: the base, and development 1.2 × as dear
+TWO_CASES = {"cases": [{"factors": {}}, {"factors": {"developmentCost": 1.2}}]}
+NOT_CONFIGURED = "ECONOMICS_NOT_CONFIGURED"
+NO_ASSUMPTIONS = "Planning economics is not configured."
+#: questions that name no amount: answered, whatever the capture holds
+NO_AMOUNT: dict[str, dict[str, Any]] = {
+    "days": {"x": DAY, "y": LIFE},
+    "days-turned": {"x": LIFE, "y": DAY},
+    "days-by-a-day": {"x": DAY, "y": LIFE, "maxFirstProductionDay": 400},
+    "a-rate": {"x": DAY, "y": IRR},
+    "a-rate-by-day-0": {"x": IRR, "y": LIFE, "maxFirstProductionDay": 0},
+}
+#: questions that name one, and the names a refusal gives — objectives first
+AMOUNTS: list[tuple[dict[str, Any], list[str]]] = [
+    ({"x": DAY, "y": NPV}, [NPV]),
+    ({"x": NPV, "y": DAY}, [NPV]),
+    ({"x": CASH, "y": LIFE}, [CASH]),
+    ({"x": NPV, "y": CASH}, [NPV, CASH]),
+    ({"x": CASH, "y": NPV}, [CASH, NPV]),
+    ({"x": IRR, "y": NPV}, [NPV]),
+    ({"x": DAY, "y": LIFE, "minPlanningNpv": "0"}, ["minPlanningNpv"]),
+    ({"x": DAY, "y": LIFE, "minPlanningNpv": "-0"}, ["minPlanningNpv"]),
+    ({"x": DAY, "y": LIFE, "minPlanningNpv": "-25.5"}, ["minPlanningNpv"]),
+    (
+        {"x": DAY, "y": IRR, "minPlanningNpv": "1e9", "maxFirstProductionDay": "400"},
+        ["minPlanningNpv"],
+    ),
+    ({"x": DAY, "y": NPV, "minPlanningNpv": "0"}, [NPV, "minPlanningNpv"]),
+]
+
+
+def _numbers(question: dict[str, Any]) -> dict[str, Any]:
+    """A question with its bounds as the numbers they are written as."""
+    bounds = ("minPlanningNpv", "maxFirstProductionDay")
+    return {k: float(v) if k in bounds else v for k, v in question.items()}
+
+
+def _bare_snapshot() -> EvaluationSnapshot:
+    """The in-memory mine, captured WITHOUT assumptions."""
+    return _snapshot(_bare(_inputs()))
+
+
+class _BareWorkshop(Workshop):
+    """The two candidates designed on inputs without assumptions: each has
+    the schedule it has in ``OUTCOMES``, and its outcome is what the real
+    evaluation makes of a mine without assumptions — no amount, no rate."""
+
+    def design(self, run_id: str, case: CandidateCaseDefinition, **how: Any) -> CandidateEvaluation:
+        made = super().design(run_id, case, **how)
+        _npv, days, first = OUTCOMES[case.candidate_id]
+        outcome = evaluate_case(_bare_snapshot(), WhatIfFactors()).model_copy(
+            update={"mine_duration_days": days, "end_day": days, "first_production_day": first}
+        )
+        return dataclasses.replace(made, outcome=outcome)
+
+
+def _bare_design_store(root: Path) -> tuple[ExperimentStack, str, str, str]:
+    """A design run stored by the real store and runner on a capture whose
+    assumptions were NOT there: four files kept, ``economics.json`` absent,
+    no currency."""
+    store = ExperimentStore(root / "experiments")
+    files: list[dict[str, Any]] = []
+    for n, (kind, name) in enumerate(_DESIGN_FILES, start=1):
+        data = f"kept bytes of {name}".encode()
+        there = kind != "ECONOMICS"
+        files.append(
+            {
+                "name": name,
+                "kind": kind,
+                "present": there,
+                "revision": f"{n:016x}" if there else None,
+                "mtimeNs": 1_700_000_000_000_000_000 + n if there else None,
+                "size": len(data) if there else None,
+                "sha256": store.put_blob(data)[0] if there else None,
+            }
+        )
+    capture = _capture(
+        files=files, totalBytes=sum(f["size"] or 0 for f in files), currencyCode=None
+    )
+    store.publish_snapshot(capture)
+    base = _design_experiment(_defined(["SPIRAL-A", "SPIRAL-C"], "SPIRAL-A"))
+    experiment = base.model_copy(
+        update={
+            "snapshot_digest": snapshot_digest(capture),
+            "units": base.units.model_copy(update={"currency": None}),
+            "limits": base.limits.model_copy(update={"input_bytes": capture.total_bytes}),
+        }
+    )
+    assert experiment_problems(experiment, capture) == []
+    store.publish_experiment(experiment)
+    run = run_record(experiment, "ba" * 8)
+    execution = RunExecution(run, store, owner="test")
+    store.create_run(run, execution.progress())
+    assert execution.execute(lambda: _BareWorkshop()).status == "SUCCEEDED"  # type: ignore[arg-type, return-value]
+    stack = ExperimentStack(ScenarioStore(root / "scenarios"), root / "experiments")
+    stack.service.start()
+    return stack, experiment.experiment_id, run.run_id, capture.snapshot_id
+
+
+@dataclass
+class Bare:
+    """An ended run of one kind, registered on a capture without assumptions."""
+
+    kind: str
+    stack: ExperimentStack
+    eid: str
+    rid: str
+    snapshot_id: str
+
+
+@pytest.fixture(params=KINDS)
+def bare(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Bare]:
+    if request.param == "WHAT_IF":
+        made = _grid_store(
+            tmp_path,
+            {"bare": (TWO_CASES, "b0" * 8, "b1" * 8, "SUCCEEDED")},
+            currency=None,
+            restore=_bare_snapshot,
+        )
+        eid, rid = made.runs["bare"]
+        built = Bare(
+            "WHAT_IF", made.stack, eid, rid, made.stack.store.read_run(eid, rid).snapshot_id
+        )
+    else:
+        built = Bare("LAYOUT_CANDIDATE", *_bare_design_store(tmp_path))
+    yield built
+    built.stack.close()
+
+
+@contextlib.contextmanager
+def _asked_only(stack: ExperimentStack) -> Iterator[None]:
+    """While the block runs no case is evaluated, no candidate designed and
+    no file of the store appears or changes."""
+    before = stack.files()
+    with (
+        _counted(runner_module, "evaluate_case") as evaluated,
+        _counted(DesignWorkshop, "design") as designed,
+    ):
+        yield
+        assert evaluated == [] and designed == []
+    assert stack.files() == before
+
+
+def _shown(stack: ExperimentStack, eid: str, rid: str) -> dict[str, Any]:
+    shown = stack.run(eid, rid)
+    assert shown.status_code == 200, shown.text
+    run: dict[str, Any] = shown.json()
+    return run
+
+
+def test_71_02_a_run_without_assumptions_stores_no_amount_and_the_reason(bare: Bare) -> None:
+    """What the review started from, for both kinds: the run ended whole and
+    each outcome is AVAILABLE — the schedule, no amount, a rate that is not
+    configured, and the reason as the evaluation gave it."""
+    run = _shown(bare.stack, bare.eid, bare.rid)
+    assert run["status"] == "SUCCEEDED" and len(run["cases"]) == 2
+    assert run.get("kind", "WHAT_IF") == bare.kind
+    for case in run["cases"]:
+        outcome = case["outcome"]
+        assert (outcome["status"], outcome["reason"]) == ("AVAILABLE", NO_ASSUMPTIONS)
+        assert outcome[NPV] is None and outcome[CASH] is None
+        assert outcome["planningIrr"]["status"] == "NOT_CONFIGURED"
+        assert type(outcome[DAY]) is float and type(outcome[LIFE]) is float
+    experiment = bare.stack.experiment(bare.eid).json()
+    assert experiment["units"]["currency"] is None
+    assert experiment["snapshot"]["currencyCode"] is None
+
+
+@pytest.mark.parametrize("name", sorted(NO_AMOUNT))
+def test_71_02_a_question_that_names_no_amount_is_answered_without_a_currency(
+    bare: Bare, name: str
+) -> None:
+    question = NO_AMOUNT[name]
+    run = _shown(bare.stack, bare.eid, bare.rid)
+    with _asked_only(bare.stack):
+        document = _answer(bare.stack, bare.eid, bare.rid, **question)
+    assert _said(document) == _expected(run, question)
+    _consistent(document, run)
+    # no amount, no unit of one and no bound on one is in the answer
+    assert document["source"]["currencyCode"] is None
+    assert document["constraints"]["minPlanningNpv"] is None
+    for row in document["rows"]:
+        assert row["values"][NPV] is None and row["values"][CASH] is None
+        assert row["negativePlanningNpv"] is None
+    assert document["planningNpv"]["known"] == 0 and not document["planningNpv"]["allNegative"]
+    units = {m["key"]: m["unit"] for m in document["metrics"] if m["supported"]}
+    assert units == {DAY: "d", LIFE: "d", NPV: None, CASH: None, IRR: "FRACTION_PER_YEAR"}
+    assert {document["x"]["unit"], document["y"]["unit"]} <= {"d", "FRACTION_PER_YEAR"}
+    day = document["constraints"]["maxFirstProductionDay"]
+    assert (day is None) == ("maxFirstProductionDay" not in question)
+    if day is not None:
+        assert (day["value"], day["unit"]) == (question["maxFirstProductionDay"], "d")
+    if IRR in (question["x"], question["y"]):
+        # a rate is no amount: it is answered, row by row, as it was stored
+        assert document["state"] == "INSUFFICIENT"
+        for row in document["rows"]:
+            assert row["eligibility"] == "UNAVAILABLE"
+            assert [(r["code"], r["metric"], r["status"], r["reason"]) for r in row["reasons"]] == [
+                ("METRIC_UNAVAILABLE", IRR, "NOT_CONFIGURED", None)
+            ]
+    elif day is None:
+        assert document["state"] == "READY" and document["coverage"]["eligible"] == 2
+
+
+def test_71_02_a_question_that_names_an_amount_is_refused_with_the_cause(bare: Bare) -> None:
+    """Answered as cases that merely lack a value (``NO_VALUE``) under a
+    bound without a unit, the cause — no assumptions were captured — was not
+    said. The question is refused, with the cause and what in it is an
+    amount; ONLY the question."""
+    run = _shown(bare.stack, bare.eid, bare.rid)
+    with _asked_only(bare.stack):
+        for question, names in AMOUNTS:
+            answer = _ask(bare.stack, bare.eid, bare.rid, **question)
+            detail = _refused(answer, 409, UNAVAILABLE)
+            assert detail["reasonCode"] == NOT_CONFIGURED, question
+            assert detail["amounts"] == names, question
+            assert detail["snapshotId"] == bare.snapshot_id
+            assert "holds no economic assumptions" in detail["message"]
+            assert f"names {', '.join(names)}." in detail["message"]
+        # the run, its two exports and a question without an amount answer as before
+        assert _shown(bare.stack, bare.eid, bare.rid) == run
+        for fmt in ("json", "csv"):
+            exported = bare.stack.client.get(
+                f"/api/v1/experiments/{bare.eid}/runs/{bare.rid}/export", params={"format": fmt}
+            )
+            assert exported.status_code == 200, exported.text[:300]
+        assert _answer(bare.stack, bare.eid, bare.rid, x=DAY, y=LIFE)["state"] == "READY"
+
+
+def test_71_02_with_a_currency_every_one_of_those_questions_is_answered(grid: Grid) -> None:
+    """The control: on a capture WITH assumptions an amount has its unit —
+    and 0 and a bound below zero are bounds, never the absence of one."""
+    run = _shown(grid.stack, *grid.costs)
+    for question, names in AMOUNTS:
+        document = _answer(grid.stack, *grid.costs, **question)
+        assert _said(document) == _expected(run, _numbers(question)), question
+        _consistent(document, run)
+        assert document["source"]["currencyCode"] == "USD"
+        for axis in (document["x"], document["y"]):
+            assert axis["unit"] == ("USD" if axis["key"] in (NPV, CASH) else axis["unit"])
+            assert axis["unit"] is not None
+        bound = document["constraints"]["minPlanningNpv"]
+        assert (bound is None) == ("minPlanningNpv" not in names)
+        if bound is not None:
+            assert bound == {
+                "metric": NPV,
+                "bound": "AT_LEAST",
+                "value": float(question["minPlanningNpv"]) + 0.0,
+                "unit": "USD",
+            }
+    # every stored NPV of this run is above 0: a bound of 0 leaves every case in
+    zero = _answer(grid.stack, *grid.costs, x=DAY, y=LIFE, minPlanningNpv="0")
+    assert zero["coverage"]["outside"] == 0 and zero["coverage"]["eligible"] == 9
+    for question in NO_AMOUNT.values():
+        document = _answer(grid.stack, *grid.costs, **question)
+        assert _said(document) == _expected(run, question)
+        assert document["source"]["currencyCode"] == "USD"
+
+
+def test_71_02_amounts_under_a_capture_that_names_no_currency_are_not_compared(
+    tmp_path: Path,
+) -> None:
+    """Not a state the product makes: results that hold amounts, registered
+    on a capture that names no currency. Nothing establishes what currency
+    those amounts are in, so NO question is answered — one about days
+    neither, for every answer states each case's amounts."""
+    odd = _grid_store(
+        tmp_path, {"odd": (ECONOMIC_GRID, "0d" * 8, "1d" * 8, "SUCCEEDED")}, currency=None
+    )
+    try:
+        eid, rid = odd.runs["odd"]
+        run = _shown(odd.stack, eid, rid)
+        assert all(type(case["outcome"][NPV]) is float for case in run["cases"])
+        with _asked_only(odd.stack):
+            for question in (*NO_AMOUNT.values(), *(q for q, _names in AMOUNTS)):
+                detail = _refused(_ask(odd.stack, eid, rid, **question), 409, UNAVAILABLE)
+                assert detail["reasonCode"] == "CURRENCY_NOT_ESTABLISHED", question
+                assert (
+                    "names no currency while results of the run hold amounts" in (detail["message"])
+                )
+                assert "amounts" not in detail
+            assert _shown(odd.stack, eid, rid) == run
+    finally:
+        odd.stack.close()
 
 
 # --------------------------------------------------------------------------- #

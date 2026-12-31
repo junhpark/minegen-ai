@@ -2271,9 +2271,11 @@ TERMINAL_RUNS = ("SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED")
 MINUS_SIGN = "\u2212"
 
 
-def _planned_mine(stack: dict[str, Any], name: str) -> str:
+def _planned_mine(stack: dict[str, Any], name: str, *, economics: bool = True) -> str:
     """A small Longhole mine with everything an experiment reads: world,
-    layout, levels, network, production, timeline and planning economics."""
+    layout, levels, network, production, timeline and planning economics
+    (``economics=False``: every one of them but the assumptions — a mine
+    whose planning economics were never configured)."""
     from tests import analysis_support as fx
     from tests.conftest import small_scenario
 
@@ -2289,6 +2291,8 @@ def _planned_mine(stack: dict[str, Any], name: str) -> str:
     for step in ("design/production", "network/generate", "design/timeline"):
         status, out = _api_call(stack, "POST", f"/scenarios/{sid}/{step}")
         assert status == 200 and out["status"] == "SUCCESS", (step, out)
+    if not economics:
+        return sid
     status, _ = _api_call(
         stack, "PUT", f"/scenarios/{sid}/analysis/economics-config", fx.config_doc()
     )
@@ -3458,9 +3462,12 @@ def _marks_of(answer: dict[str, Any]) -> list[tuple[str, str]]:
     return [(row["caseId"], mark(row)) for row in answer["rows"]]
 
 
-def _assert_objectives_show(page: Any, answer: dict[str, Any], run_id: str) -> None:
+def _assert_objectives_show(
+    page: Any, answer: dict[str, Any], run_id: str, not_judged: str = "Not judged"
+) -> None:
     """The page shows THIS answer: its run, its counts and the state of every
-    row — nothing of another question or another run."""
+    row — nothing of another question or another run. ``not_judged`` is what
+    the page writes where nothing is judged, in the language it is in."""
     page.wait_for_selector(f'{OBJECTIVES}[data-run="{run_id}"] {OBJECTIVES_COUNTS}')
     coverage = answer["coverage"]
     wanted = {
@@ -3469,7 +3476,7 @@ def _assert_objectives_show(page: Any, answer: dict[str, Any], run_id: str) -> N
         "outside": str(coverage["outside"]),
         "eligible": str(coverage["eligible"]),
         "nonDominated": (
-            "Not judged" if coverage["nonDominated"] is None else str(coverage["nonDominated"])
+            not_judged if coverage["nonDominated"] is None else str(coverage["nonDominated"])
         ),
     }
     page.wait_for_function(
@@ -4217,3 +4224,355 @@ def test_e09_objectives_in_the_production_bundle_korean_narrow_a_hundred_cases_a
         assert again not in (None, rid) and len(asked) == 1 and f"/runs/{again}/" in asked[0]
         assert errors == [], errors
         assert guard.problems() == []
+
+
+#: a mine whose planning economics were never configured (a Korean name)
+BARE_MINE = "경제성 가정이 없는 광산"
+DAY_LIFE = "x=firstProductionDay&y=mineDurationDays"
+
+
+def test_review_71_a_bound_as_it_is_typed_and_a_mine_without_assumptions_in_a_browser(
+    chromium: Any,
+    stack: dict[str, Any],
+    production: dict[str, Any],
+    experiment_mine: dict[str, Any],
+    tmp_path: Path,
+) -> None:
+    """The two findings of the independent review of PR #71, in a real
+    browser on the production bundle (Korean, as it ships) over the real API.
+
+    71-01 — a bound is judged AS IT IS TYPED. ``-1e-400`` was given the one
+    spelling of the number a double makes of it and asked as the condition
+    ``0`` (the server refuses the text itself), and ``1e-400`` passed for an
+    applied ``0``: the earlier answer could be saved under it. Now such a
+    text is a problem where it is typed, for both bounds: neither the button
+    nor Enter asks anything, the answer below is said to be the one applied
+    before and is not saved — also when ``0`` is what was applied. ``0``
+    however it is written, and a bound below zero, are bounds: the request
+    and the saved file say so.
+
+    71-02 — a mine WITHOUT economic assumptions, captured and run through
+    the real API. A question that names an amount (the default one; a
+    planning-NPV bound) is refused with the cause and the way on, in Korean
+    and in English, never answered as cases that lack a value; two schedule
+    objectives and a bound in days are answered, and say why no amount is
+    offered. The run, its results and its exports are as they were, and
+    nothing of either mine or of the store changes."""
+    data_dir: Path = stack["data_dir"]
+    sid, name = experiment_mine["sid"], experiment_mine["name"]
+
+    def ended(of: str, body: dict[str, Any]) -> tuple[str, str]:
+        revision = _api_call(stack, "GET", f"/scenarios/{of}/analysis")[1]["sources"][
+            "scenarioRevision"
+        ]
+        status, experiment = _api_call(
+            stack,
+            "POST",
+            f"/scenarios/{of}/experiments",
+            {"kind": "WHAT_IF", "expectedScenarioRevision": revision, **body},
+        )
+        assert status == 201, experiment
+        made = str(experiment["experimentId"])
+        status, run = _api_call(stack, "POST", f"/experiments/{made}/runs", {})
+        assert status == 202, run
+        assert _wait_api_run(stack, made, run["runId"])["status"] == "SUCCEEDED"
+        return made, str(run["runId"])
+
+    rates = [{"label": "BASE", "factors": {}}] + [
+        {"factors": {"developmentRate": rate}} for rate in (0.8, 1.2)
+    ]
+    eid, rid = ended(sid, {"name": "Bounds as they are typed", "cases": rates})
+    base = json.loads(_objectives_bytes(stack, eid, rid, DAY_NPV))
+    days = sorted(row["values"]["firstProductionDay"] for row in base["rows"])
+    assert len(set(days)) == 3 and base["source"]["currencyCode"] == "USD"
+    by_day = repr(days[1])  # the middle one: one case is later
+
+    # the mine of 71-02: everything an experiment reads, and no assumptions
+    bare_sid = _planned_mine(stack, BARE_MINE, economics=False)
+    bare_dir = data_dir / "scenarios" / bare_sid
+    assert not (bare_dir / "economics.json").exists()
+    bare_eid, bare_rid = ended(
+        bare_sid,
+        {
+            "name": "가정 없는 광산의 실험",
+            "cases": [
+                {"label": "BASE", "factors": {}},
+                {"factors": {"developmentCost": 1.2}},
+                {"factors": {"developmentRate": 1.2}},
+            ],
+        },
+    )
+    bare_url = f"/experiments/{bare_eid}/runs/{bare_rid}"
+    status, bare_run = _api_call(stack, "GET", bare_url)
+    assert status == 200 and bare_run["status"] == "SUCCEEDED"
+    for case in bare_run["cases"]:
+        assert case["outcome"]["status"] == "AVAILABLE"
+        assert case["outcome"]["reason"] == "Planning economics is not configured."
+        assert case["outcome"]["planningNpv"] is None
+    schedule = json.loads(_objectives_bytes(stack, bare_eid, bare_rid, DAY_LIFE))
+    assert schedule["source"]["currencyCode"] is None and schedule["state"] == "READY"
+    assert schedule["coverage"]["eligible"] == 3 and schedule["coverage"]["nonDominated"] == 1
+    for query, amounts in (
+        (DAY_NPV, ["planningNpv"]),
+        ("x=undiscountedNetCashflow&y=mineDurationDays", ["undiscountedNetCashflow"]),
+        (f"{DAY_LIFE}&minPlanningNpv=0", ["minPlanningNpv"]),
+    ):
+        status, refusal = _api_call(stack, "GET", f"{bare_url}/objectives?{query}")
+        assert status == 409, (query, refusal)
+        detail = refusal["detail"]
+        assert detail["code"] == "EXPERIMENT_OBJECTIVES_UNAVAILABLE", detail
+        assert (detail["reasonCode"], detail["amounts"]) == ("ECONOMICS_NOT_CONFIGURED", amounts)
+
+    mines_before = {of: _tree(data_dir / "scenarios" / of) for of in (sid, bare_sid)}
+    store_before = _tree(data_dir / "experiments")
+    ko = "판정 보류"
+
+    with _session(chromium, production, locale=None) as (page, errors, guard):
+        asked: list[str] = []
+        page.on(
+            "request",
+            lambda r: asked.append(r.url.split("/api/v1")[1]) if "/objectives?" in r.url else None,
+        )
+        # (wide enough for the history to stand beside the open experiment)
+        page.set_viewport_size({"width": 1900, "height": 1100})
+        page.goto(production["web"])
+        page.wait_for_selector('[data-testid="flow-graph"]', timeout=60_000)
+        assert page.locator("html").get_attribute("lang") == "ko"
+
+        def open_mine(named: str, of: str) -> None:
+            """Open a saved mine inside the running application. The scene of
+            THAT mine has answered and the Analysis workspace of the mine
+            before it is gone before anything else is done — the flow graph
+            of the earlier mine says DONE as well."""
+            page.click("header button[aria-haspopup]")
+            page.click('[role="menu"] [role="menuitem"]:has-text("열기")')
+            with page.expect_response(
+                lambda r: f"/scenarios/{of}/scene" in r.url and r.status == 200,
+                timeout=JOB_TIMEOUT_MS,
+            ):
+                page.locator('[role="menu"] ul [role="menuitem"]', has_text=named).first.click()
+            page.wait_for_selector('[data-testid="analysis-center"]', state="detached")
+            _wait_glyph(page, "SCHEDULE", "DONE")
+
+        def open_objectives(experiment_id: str) -> None:
+            _open_experiments(page)
+            page.click(
+                f'[data-testid="experiment-history-item"][data-experiment="{experiment_id}"]'
+            )
+            assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+            page.click('[data-testid="experiment-view-objectives"]')
+
+        save = page.locator('[data-testid="objectives-save"]')
+        apply = page.locator('[data-testid="objectives-apply"]')
+        day = page.locator('[data-testid="objectives-maxFirstProductionDay"]')
+        npv = page.locator('[data-testid="objectives-minPlanningNpv"]')
+        problem = page.locator('[data-testid="objectives-bound-problem"]')
+        dirty = page.locator('[data-testid="objectives-dirty"]')
+        reset = page.locator('[data-testid="objectives-reset-conditions"]')
+
+        def answered(experiment_id: str, run_id: str, query: str) -> dict[str, Any]:
+            """The question the page asked LAST is this one, and the page
+            shows what the server answers it with."""
+            url = f"/experiments/{experiment_id}/runs/{run_id}/objectives?{query}"
+            answer: dict[str, Any] = json.loads(
+                _objectives_bytes(stack, experiment_id, run_id, query)
+            )
+            _assert_objectives_show(page, answer, run_id, not_judged=ko)
+            assert asked[-1] == url, (asked[-1], url)
+            return answer
+
+        def a_problem_where_it_is_typed(field: Any, typed: str, shown: dict[str, Any]) -> None:
+            """``typed`` is no bound: said beside the field, nothing is asked
+            by the button or by Enter, and ``shown`` — the answer applied
+            before — stays, is called the earlier one and is not saved."""
+            before = len(asked)
+            field.fill(typed)
+            problem.wait_for()
+            said = problem.inner_text()
+            assert f'"{typed}"' in said and "너무 작아 여기서는 0과 구분되지 않습니다" in said, said
+            assert field.get_attribute("aria-invalid") == "true"
+            assert apply.is_disabled() and save.is_disabled(), typed
+            field.press("Enter")
+            page.wait_for_timeout(SETTLE_MS)
+            assert asked[before:] == [], (typed, asked[before:])
+            assert "아래는 이전에 적용한 질문의 응답이며" in dirty.inner_text()
+            _assert_objectives_show(page, shown, rid, not_judged=ko)
+            assert apply.is_disabled() and save.is_disabled(), typed
+
+        def saved_bytes() -> bytes:
+            with page.expect_download() as download:
+                save.click()
+            path = tmp_path / download.value.suggested_filename
+            download.value.save_as(path)
+            return path.read_bytes()
+
+        # ===== 71-01: a bound is judged as it is typed ============================= #
+        open_mine(name, sid)
+        open_objectives(eid)
+        answered(eid, rid, DAY_NPV)
+        day.fill(by_day)
+        apply.click()
+        bounded = answered(eid, rid, f"{DAY_NPV}&maxFirstProductionDay={by_day}")
+        assert (bounded["coverage"]["outside"], bounded["coverage"]["eligible"]) == (1, 2)
+        # (the review's steps: day 400 applied, then -1e-400, then 1e-400)
+        for typed in ("-1e-400", "1e-400", "-2e-324"):
+            a_problem_where_it_is_typed(day, typed, bounded)
+        # 0 is a bound — and with 0 APPLIED a text that is not 0 is not "the same question"
+        day.fill("0")
+        apply.click()
+        zero = answered(eid, rid, f"{DAY_NPV}&maxFirstProductionDay=0")
+        assert zero["coverage"]["outside"] == 3 and zero["state"] == "INSUFFICIENT"
+        assert save.is_enabled()
+        for typed in ("1e-400", "-1e-400"):
+            a_problem_where_it_is_typed(day, typed, zero)
+        # … while 0 written another way IS that question: nothing to apply, nothing
+        # asked, and what is saved is the server's answer to the bound 0
+        before = len(asked)
+        day.fill("-0.0e-400")
+        problem.wait_for(state="detached")
+        dirty.wait_for(state="detached")
+        assert apply.is_disabled() and save.is_enabled()
+        file_zero = saved_bytes()
+        assert file_zero == _objectives_bytes(stack, eid, rid, f"{DAY_NPV}&maxFirstProductionDay=0")
+        assert json.loads(file_zero)["constraints"] == {
+            "minPlanningNpv": None,
+            "maxFirstProductionDay": {
+                "metric": "firstProductionDay",
+                "bound": "AT_MOST",
+                "value": 0.0,
+                "unit": "d",
+            },
+        }
+        assert asked[before:] == []
+        # the planning-NPV bound: the same rule, and a bound below zero is a bound
+        reset.click()
+        _assert_objectives_show(page, base, rid, not_judged=ko)
+        for typed in ("1e-400", "-1e-400"):
+            a_problem_where_it_is_typed(npv, typed, base)
+        npv.fill("-0")
+        apply.click()
+        answered(eid, rid, f"{DAY_NPV}&minPlanningNpv=0")
+        npv.fill("-25.5")
+        apply.click()
+        below = answered(eid, rid, f"{DAY_NPV}&minPlanningNpv=-25.5")
+        file_below = saved_bytes()
+        assert file_below == _objectives_bytes(stack, eid, rid, f"{DAY_NPV}&minPlanningNpv=-25.5")
+        assert json.loads(file_below)["constraints"]["minPlanningNpv"] == {
+            "metric": "planningNpv",
+            "bound": "AT_LEAST",
+            "value": -25.5,
+            "unit": "USD",
+        }
+        assert below["constraints"] == json.loads(file_below)["constraints"]
+        # every question of the page named the run, and none a number it does not hold
+        own = f"/experiments/{eid}/runs/{rid}/objectives?"
+        assert all(url.startswith(own) for url in asked), asked
+        assert not [url for url in asked if "e-400" in url or "e-324" in url], asked
+        assert {url[len(own) :] for url in asked} == {
+            DAY_NPV,
+            f"{DAY_NPV}&maxFirstProductionDay={by_day}",
+            f"{DAY_NPV}&maxFirstProductionDay=0",
+            f"{DAY_NPV}&minPlanningNpv=0",
+            f"{DAY_NPV}&minPlanningNpv=-25.5",
+        }
+
+        # ===== 71-02: a mine without economic assumptions ========================== #
+        asked.clear()
+        open_mine(BARE_MINE, bare_sid)
+        open_objectives(bare_eid)
+        refused = page.locator('[data-testid="objectives-problem"]')
+        refused.wait_for()
+        assert asked == [f"{bare_url}/objectives?{DAY_NPV}"]  # the default question
+        assert page.locator(OBJECTIVES).get_attribute("data-state") == "REFUSED"
+        said = refused.inner_text()
+        for korean in (
+            "이 실행의 고정 입력에는 계획 경제성 가정이 없어 금액이 저장되지 않았고 "
+            "통화도 없습니다.",
+            "계획 NPV와 할인 전 순현금흐름은 비교할 수 없고 계획 NPV 하한도 지정할 수 없습니다.",
+            "지표를 최초 생산과 광산 수명으로 고르고 계획 NPV 하한을 비운 뒤 적용하십시오.",
+            "실행 조회와 내보내기는 그대로 가능합니다.",
+            "EXPERIMENT_OBJECTIVES_UNAVAILABLE / ECONOMICS_NOT_CONFIGURED",
+        ):
+            assert korean in said, korean
+        whole = page.locator(OBJECTIVES).inner_text()
+        assert "NO_VALUE" not in whole and "값 없음" not in whole
+        assert page.locator('[data-testid="objectives-table"]').count() == 0
+        assert page.locator(OBJECTIVES_COUNTS).count() == 0 and save.is_disabled()
+        assert page.locator('[data-testid="objectives-currency"]').inner_text() == "—"
+        # the person chooses two schedule objectives: a question, and it is answered
+        page.select_option('[data-testid="objectives-y"]', "mineDurationDays")
+        assert dirty.inner_text().strip() == "지표나 조건을 바꿨지만 아직 적용하지 않았습니다."
+        apply.click()
+        _assert_objectives_show(page, schedule, bare_rid, not_judged=ko)
+        assert asked[-1] == f"{bare_url}/objectives?{DAY_LIFE}"
+        assert refused.count() == 0 and save.is_enabled()
+        note = page.locator('[data-testid="objectives-no-economics"]').inner_text()
+        assert "이 실행의 고정 입력에는 계획 경제성 가정이 없습니다." in note
+        assert "계획 IRR은 미설정입니다." in note
+        assert page.locator('[data-testid="objectives-currency"]').inner_text() == "—"
+        # what is saved is the server's answer: no currency, no bound, no amount
+        file_schedule = saved_bytes()
+        assert file_schedule == _objectives_bytes(stack, bare_eid, bare_rid, DAY_LIFE)
+        kept = json.loads(file_schedule)
+        assert kept["source"]["currencyCode"] is None
+        assert kept["constraints"] == {"minPlanningNpv": None, "maxFirstProductionDay": None}
+        assert all(row["values"]["planningNpv"] is None for row in kept["rows"])
+        # a planning-NPV bound is an amount too: refused with the cause — and released
+        npv.fill("0")
+        apply.click()
+        refused.wait_for()
+        assert asked[-1] == f"{bare_url}/objectives?{DAY_LIFE}&minPlanningNpv=0"
+        assert "계획 NPV 하한도 지정할 수 없습니다" in refused.inner_text()
+        assert page.locator(OBJECTIVES_COUNTS).count() == 0 and save.is_disabled()
+        reset.click()
+        _assert_objectives_show(page, schedule, bare_rid, not_judged=ko)
+        assert npv.input_value() == "" and refused.count() == 0
+        # a bound in days is no amount: answered
+        day.fill("0")
+        apply.click()
+        by_zero = answered(bare_eid, bare_rid, f"{DAY_LIFE}&maxFirstProductionDay=0")
+        assert by_zero["coverage"]["outside"] == 3
+        reset.click()
+        _assert_objectives_show(page, schedule, bare_rid, not_judged=ko)
+        # the results of the run are what they were, and it is exported as before
+        page.click('[data-testid="experiment-view-results"]')
+        page.wait_for_selector('[data-testid="experiment-row"]')
+        assert len(_experiment_rows(page)) == 3
+        for fmt in ("json", "csv"):
+            with urllib.request.urlopen(
+                f"{stack['api']}/api/v1{bare_url}/export?format={fmt}", timeout=60
+            ) as exported:
+                assert exported.status == 200, fmt
+        assert _api_call(stack, "GET", bare_url) == (200, bare_run)
+
+        # -- in English: the same cause, and the way on --------------------------- #
+        page.click('[data-testid="locale-switch"] [data-locale="en"]')
+        assert page.locator("html").get_attribute("lang") == "en"
+        page.wait_for_selector(f'[data-testid="experiment-detail"][data-experiment="{bare_eid}"]')
+        assert _wait_run(page, *TERMINAL_RUNS) == "SUCCEEDED"
+        page.click('[data-testid="experiment-view-objectives"]')
+        refused.wait_for()
+        english = refused.inner_text()
+        for words in (
+            "The kept inputs of this run hold no planning economics assumptions, so the run "
+            "stores no amount and has no currency",
+            "Choose first production and mine duration as the objectives, leave the "
+            "planning-NPV bound empty and apply.",
+            "The run can still be read and exported.",
+        ):
+            assert words in english, words
+        page.select_option('[data-testid="objectives-y"]', "mineDurationDays")
+        apply.click()
+        _assert_objectives_show(page, schedule, bare_rid)
+        assert (
+            "The kept inputs of this run hold no planning economics assumptions: no amount is "
+            "stored and there is no currency."
+            in page.locator('[data-testid="objectives-no-economics"]').inner_text()
+        )
+        # every question was a GET of this run
+        assert all(url.startswith(f"{bare_url}/objectives?") for url in asked), asked
+        assert errors == [], errors
+        assert guard.problems() == []
+    for of, before_tree in mines_before.items():
+        assert _tree(data_dir / "scenarios" / of) == before_tree, f"asking changed mine {of}"
+    assert _tree(data_dir / "experiments") == store_before, "asking changed the experiment store"

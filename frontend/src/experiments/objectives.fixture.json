@@ -10283,5 +10283,608 @@
    "varyingFactors": null,
    "warnings": []
   }
+ },
+ "noAssumptions": {
+  "schedule": {
+   "format": "experiment-objectives-v1",
+   "source": {
+    "experimentId": "b0b0b0b0b0b0b0b0",
+    "experimentName": null,
+    "runId": "b1b1b1b1b1b1b1b1",
+    "parentRunId": null,
+    "scenarioId": "mine",
+    "snapshotId": "5555555555555555",
+    "contentId": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "kind": "WHAT_IF",
+    "baselineCaseId": "case_0c6608cf40a01c99",
+    "runStatus": "SUCCEEDED",
+    "runReasonCode": null,
+    "runReason": null,
+    "contracts": {
+     "storeFormat": "experiment-store-v1",
+     "evaluationContract": "evaluation-v1",
+     "engineSha": null
+    },
+    "currencyCode": null,
+    "design": null
+   },
+   "metrics": [
+    {
+     "key": "firstProductionDay",
+     "supported": true,
+     "outcomeField": "outcome.firstProductionDay",
+     "direction": "MIN",
+     "unitKind": "DAYS",
+     "unit": "d",
+     "reasonCode": null
+    },
+    {
+     "key": "planningNpv",
+     "supported": true,
+     "outcomeField": "outcome.planningNpv",
+     "direction": "MAX",
+     "unitKind": "CURRENCY",
+     "unit": null,
+     "reasonCode": null
+    },
+    {
+     "key": "undiscountedNetCashflow",
+     "supported": true,
+     "outcomeField": "outcome.undiscountedNetCashflow",
+     "direction": "MAX",
+     "unitKind": "CURRENCY",
+     "unit": null,
+     "reasonCode": null
+    },
+    {
+     "key": "planningIrr",
+     "supported": true,
+     "outcomeField": "outcome.planningIrr.annualRate",
+     "direction": "MAX",
+     "unitKind": "FRACTION_PER_YEAR",
+     "unit": "FRACTION_PER_YEAR",
+     "reasonCode": null
+    },
+    {
+     "key": "mineDurationDays",
+     "supported": true,
+     "outcomeField": "outcome.mineDurationDays",
+     "direction": "MIN",
+     "unitKind": "DAYS",
+     "unit": "d",
+     "reasonCode": null
+    },
+    {
+     "key": "minedTonnes",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "grade",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "recovery",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "dilution",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "unitProductionCost",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "ventilation",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "energy",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "carbon",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "safety",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "groundStability",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "equipmentUtilisation",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    }
+   ],
+   "x": {
+    "key": "firstProductionDay",
+    "outcomeField": "outcome.firstProductionDay",
+    "direction": "MIN",
+    "unitKind": "DAYS",
+    "unit": "d",
+    "constant": true
+   },
+   "y": {
+    "key": "mineDurationDays",
+    "outcomeField": "outcome.mineDurationDays",
+    "direction": "MIN",
+    "unitKind": "DAYS",
+    "unit": "d",
+    "constant": true
+   },
+   "constraints": {
+    "minPlanningNpv": null,
+    "maxFirstProductionDay": null
+   },
+   "state": "READY",
+   "coverage": {
+    "total": 2,
+    "unavailable": 0,
+    "outside": 0,
+    "eligible": 2,
+    "nonDominated": 2,
+    "dominated": 0,
+    "partialRun": false,
+    "complete": true
+   },
+   "planningNpv": {
+    "eligible": 2,
+    "known": 0,
+    "negative": 0,
+    "allNegative": false
+   },
+   "frontCaseIds": [
+    "case_0c6608cf40a01c99",
+    "case_2fcc8808b93e495a"
+   ],
+   "rows": [
+    {
+     "caseId": "case_0c6608cf40a01c99",
+     "ordinal": 1,
+     "label": null,
+     "baseline": true,
+     "candidate": null,
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.0,
+      "developmentRate": 1.0,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 1.0,
+      "processingCost": 1.0
+     },
+     "execution": "COMPLETED",
+     "outcomeStatus": "AVAILABLE",
+     "values": {
+      "firstProductionDay": 50.0,
+      "planningNpv": null,
+      "undiscountedNetCashflow": null,
+      "planningIrr": null,
+      "mineDurationDays": 120.0
+     },
+     "endDay": 120.0,
+     "eligibility": "ELIGIBLE",
+     "reasons": [],
+     "dominance": "NON_DOMINATED",
+     "dominatedByCaseIds": [],
+     "negativePlanningNpv": null
+    },
+    {
+     "caseId": "case_2fcc8808b93e495a",
+     "ordinal": 2,
+     "label": null,
+     "baseline": false,
+     "candidate": null,
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.2,
+      "developmentRate": 1.0,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 1.0,
+      "processingCost": 1.0
+     },
+     "execution": "COMPLETED",
+     "outcomeStatus": "AVAILABLE",
+     "values": {
+      "firstProductionDay": 50.0,
+      "planningNpv": null,
+      "undiscountedNetCashflow": null,
+      "planningIrr": null,
+      "mineDurationDays": 120.0
+     },
+     "endDay": 120.0,
+     "eligibility": "ELIGIBLE",
+     "reasons": [],
+     "dominance": "NON_DOMINATED",
+     "dominatedByCaseIds": [],
+     "negativePlanningNpv": null
+    }
+   ],
+   "varyingFactors": [
+    {
+     "key": "developmentCost",
+     "minimum": 1.0,
+     "maximum": 1.2,
+     "values": [
+      1.0,
+      1.2
+     ]
+    }
+   ],
+   "warnings": []
+  },
+  "rate": {
+   "format": "experiment-objectives-v1",
+   "source": {
+    "experimentId": "b0b0b0b0b0b0b0b0",
+    "experimentName": null,
+    "runId": "b1b1b1b1b1b1b1b1",
+    "parentRunId": null,
+    "scenarioId": "mine",
+    "snapshotId": "5555555555555555",
+    "contentId": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "kind": "WHAT_IF",
+    "baselineCaseId": "case_0c6608cf40a01c99",
+    "runStatus": "SUCCEEDED",
+    "runReasonCode": null,
+    "runReason": null,
+    "contracts": {
+     "storeFormat": "experiment-store-v1",
+     "evaluationContract": "evaluation-v1",
+     "engineSha": null
+    },
+    "currencyCode": null,
+    "design": null
+   },
+   "metrics": [
+    {
+     "key": "firstProductionDay",
+     "supported": true,
+     "outcomeField": "outcome.firstProductionDay",
+     "direction": "MIN",
+     "unitKind": "DAYS",
+     "unit": "d",
+     "reasonCode": null
+    },
+    {
+     "key": "planningNpv",
+     "supported": true,
+     "outcomeField": "outcome.planningNpv",
+     "direction": "MAX",
+     "unitKind": "CURRENCY",
+     "unit": null,
+     "reasonCode": null
+    },
+    {
+     "key": "undiscountedNetCashflow",
+     "supported": true,
+     "outcomeField": "outcome.undiscountedNetCashflow",
+     "direction": "MAX",
+     "unitKind": "CURRENCY",
+     "unit": null,
+     "reasonCode": null
+    },
+    {
+     "key": "planningIrr",
+     "supported": true,
+     "outcomeField": "outcome.planningIrr.annualRate",
+     "direction": "MAX",
+     "unitKind": "FRACTION_PER_YEAR",
+     "unit": "FRACTION_PER_YEAR",
+     "reasonCode": null
+    },
+    {
+     "key": "mineDurationDays",
+     "supported": true,
+     "outcomeField": "outcome.mineDurationDays",
+     "direction": "MIN",
+     "unitKind": "DAYS",
+     "unit": "d",
+     "reasonCode": null
+    },
+    {
+     "key": "minedTonnes",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "grade",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "recovery",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "dilution",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "unitProductionCost",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "ventilation",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "energy",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "carbon",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "safety",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "groundStability",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    },
+    {
+     "key": "equipmentUtilisation",
+     "supported": false,
+     "outcomeField": null,
+     "direction": null,
+     "unitKind": null,
+     "unit": null,
+     "reasonCode": "NO_COMPARABLE_RESULT_IN_RUN"
+    }
+   ],
+   "x": {
+    "key": "firstProductionDay",
+    "outcomeField": "outcome.firstProductionDay",
+    "direction": "MIN",
+    "unitKind": "DAYS",
+    "unit": "d",
+    "constant": null
+   },
+   "y": {
+    "key": "planningIrr",
+    "outcomeField": "outcome.planningIrr.annualRate",
+    "direction": "MAX",
+    "unitKind": "FRACTION_PER_YEAR",
+    "unit": "FRACTION_PER_YEAR",
+    "constant": null
+   },
+   "constraints": {
+    "minPlanningNpv": null,
+    "maxFirstProductionDay": null
+   },
+   "state": "INSUFFICIENT",
+   "coverage": {
+    "total": 2,
+    "unavailable": 2,
+    "outside": 0,
+    "eligible": 0,
+    "nonDominated": null,
+    "dominated": null,
+    "partialRun": false,
+    "complete": false
+   },
+   "planningNpv": {
+    "eligible": 0,
+    "known": 0,
+    "negative": 0,
+    "allNegative": false
+   },
+   "frontCaseIds": [],
+   "rows": [
+    {
+     "caseId": "case_0c6608cf40a01c99",
+     "ordinal": 1,
+     "label": null,
+     "baseline": true,
+     "candidate": null,
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.0,
+      "developmentRate": 1.0,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 1.0,
+      "processingCost": 1.0
+     },
+     "execution": "COMPLETED",
+     "outcomeStatus": "AVAILABLE",
+     "values": {
+      "firstProductionDay": 50.0,
+      "planningNpv": null,
+      "undiscountedNetCashflow": null,
+      "planningIrr": null,
+      "mineDurationDays": 120.0
+     },
+     "endDay": 120.0,
+     "eligibility": "UNAVAILABLE",
+     "reasons": [
+      {
+       "code": "METRIC_UNAVAILABLE",
+       "metric": "planningIrr",
+       "constraint": null,
+       "status": "NOT_CONFIGURED",
+       "reason": null,
+       "stage": null,
+       "limit": null,
+       "actual": null
+      }
+     ],
+     "dominance": null,
+     "dominatedByCaseIds": [],
+     "negativePlanningNpv": null
+    },
+    {
+     "caseId": "case_2fcc8808b93e495a",
+     "ordinal": 2,
+     "label": null,
+     "baseline": false,
+     "candidate": null,
+     "factors": {
+      "backfillCost": 1.0,
+      "developmentCost": 1.2,
+      "developmentRate": 1.0,
+      "discountRate": 1.0,
+      "grossRevenuePerMinedTonne": 1.0,
+      "initialCapital": 1.0,
+      "miningCost": 1.0,
+      "miningRate": 1.0,
+      "processingCost": 1.0
+     },
+     "execution": "COMPLETED",
+     "outcomeStatus": "AVAILABLE",
+     "values": {
+      "firstProductionDay": 50.0,
+      "planningNpv": null,
+      "undiscountedNetCashflow": null,
+      "planningIrr": null,
+      "mineDurationDays": 120.0
+     },
+     "endDay": 120.0,
+     "eligibility": "UNAVAILABLE",
+     "reasons": [
+      {
+       "code": "METRIC_UNAVAILABLE",
+       "metric": "planningIrr",
+       "constraint": null,
+       "status": "NOT_CONFIGURED",
+       "reason": null,
+       "stage": null,
+       "limit": null,
+       "actual": null
+      }
+     ],
+     "dominance": null,
+     "dominatedByCaseIds": [],
+     "negativePlanningNpv": null
+    }
+   ],
+   "varyingFactors": [
+    {
+     "key": "developmentCost",
+     "minimum": 1.0,
+     "maximum": 1.2,
+     "values": [
+      1.0,
+      1.2
+     ]
+    }
+   ],
+   "warnings": []
+  }
  }
 }

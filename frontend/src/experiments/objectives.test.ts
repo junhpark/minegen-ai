@@ -31,6 +31,7 @@ import {
   objectivesRefusalText,
   objectivesWhileRun,
   pairOf,
+  NO_ECONOMICS_REFUSAL,
   parseBound,
   questionOf,
   rowTitle,
@@ -123,6 +124,60 @@ describe('the question: what is typed, and what is sent', () => {
       problem: { text: 'A number of days cannot be negative.' },
     })
     expect(parseBound('-1', 'AMOUNT').value).toBe('-1')
+  })
+
+  it('a bound written as a number that is not 0 is never the condition 0', () => {
+    // Independent review 71-01: a double holds each of these as 0. Given the
+    // one spelling of a number first, `-1e-400` was sent as the condition 0
+    // (the server refuses the text itself with 422) and `1e-400` was "the
+    // same question" as an applied 0. The text is judged AS IT IS TYPED.
+    const tiny = [
+      '1e-400',
+      '-1e-400',
+      '-2e-324',
+      '2e-324',
+      '0.1e-323',
+      '1E-9999',
+      '-0.0001e-320',
+      ' 1e-400 ',
+      '9.99e-400',
+    ]
+    for (const kind of ['DAYS', 'AMOUNT'] as const)
+      for (const typed of tiny)
+        expect(parseBound(typed, kind), `${kind} ${typed}`).toEqual({
+          value: null,
+          problem: {
+            text: '"{value}" is written as a number that is not 0, and is too small to be told from 0 here. Write 0, or a number that is not this small.',
+            vars: { value: typed.trim() },
+          },
+        })
+    // 0 however it is written is the condition 0 …
+    for (const kind of ['DAYS', 'AMOUNT'] as const)
+      for (const typed of ['0', '-0', '0.0', '-0.0e-400', '0e0', '0E+5', '0.000e-999', '-0e400'])
+        expect(parseBound(typed, kind), `${kind} ${typed}`).toEqual({ value: '0', problem: null })
+    // … and a number a double does hold is itself, however small
+    expect(parseBound('5e-324', 'AMOUNT').value).toBe('5e-324')
+    expect(parseBound('-5e-324', 'AMOUNT').value).toBe('-5e-324')
+    expect(parseBound('1e-320', 'DAYS').value).toBe('1e-320')
+    expect(parseBound('0.01', 'DAYS').value).toBe('0.01')
+    expect(parseBound('-25.5', 'AMOUNT').value).toBe('-25.5')
+    // the form: no question — and NOT the applied one, also when 0 is applied
+    for (const [bound, text] of [
+      ['maxFirstProductionDay', 'maxDayText'],
+      ['minPlanningNpv', 'minNpvText'],
+    ] as const) {
+      const applied: ObjectivesQuestion = { ...DEFAULT_QUESTION, [bound]: '0' }
+      expect(isDirty(formOf(applied), applied)).toBe(false)
+      for (const typed of ['1e-400', '-1e-400', '-2e-324']) {
+        const form = { ...formOf(applied), [text]: typed }
+        const made = questionOf(form)
+        expect(made.question, `${bound} ${typed}`).toBeNull()
+        expect(made.problems[bound]?.vars, `${bound} ${typed}`).toEqual({ value: typed })
+        expect(isDirty(form, applied), `${bound} ${typed}`).toBe(true)
+      }
+      // written as 0 it IS the applied question
+      expect(isDirty({ ...formOf(applied), [text]: '-0.0e-400' }, applied)).toBe(false)
+    }
   })
 
   it('the form is a question only when both bounds read and the objectives differ', () => {
@@ -476,6 +531,21 @@ describe('the browser decides nothing about which case is better', () => {
     ).toMatch(/currency of its amounts is not known/)
     expect(objectivesRefusalText('EXPERIMENT_OBJECTIVES_UNAVAILABLE', null)).toMatch(
       /can still be read and exported/,
+    )
+    // (independent review 71-02) a run kept on inputs without economic
+    // assumptions: the cause, what cannot be asked — and what can
+    const bare = objectivesRefusalText(
+      'EXPERIMENT_OBJECTIVES_UNAVAILABLE',
+      'ECONOMICS_NOT_CONFIGURED',
+    )
+    expect(bare).toBe(NO_ECONOMICS_REFUSAL)
+    expect(bare).toMatch(/hold no planning economics assumptions/)
+    expect(bare).toMatch(/stores no amount and has no currency/)
+    expect(bare).toMatch(/Choose first production and mine duration as the objectives/)
+    expect(bare).toMatch(/leave the planning-NPV bound empty/)
+    expect(bare).toMatch(/can still be read and exported/)
+    expect(bare).not.toBe(
+      objectivesRefusalText('EXPERIMENT_OBJECTIVES_UNAVAILABLE', 'CURRENCY_NOT_ESTABLISHED'),
     )
     expect(objectivesRefusalText('EXPERIMENT_RUN_NOT_FINISHED', null)).toMatch(/has not ended/)
     expect(objectivesRefusalText('EXPERIMENT_RECORD_DAMAGED', null)).toMatch(/no analysis file/)

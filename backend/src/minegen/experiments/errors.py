@@ -150,8 +150,13 @@ class ExperimentObjectivesUnavailableError(ExperimentError):
     an evaluation contract this build does not read: what its numbers mean is
     not what this build's numbers mean, so they are not held against one
     another. ``CURRENCY_NOT_ESTABLISHED`` — the record of the capture the run
-    names cannot be read as that capture: the currency of its amounts is not
-    known, and an answer states amounts.
+    names cannot be read as that capture (or it names no currency while the
+    run holds amounts): the currency of its amounts is not known, and an
+    answer states amounts — refused whatever the question.
+    ``ECONOMICS_NOT_CONFIGURED`` — the capture reads and holds no economic
+    assumptions, so the run stores no amount and has no currency, and THIS
+    question names an amount (``amounts``: an objective in the currency, or
+    the planning-NPV bound): a question that names none is answered.
 
     ONLY the comparison is refused. The run, its history and its export
     answer as they did; nothing is repaired, guessed or evaluated."""

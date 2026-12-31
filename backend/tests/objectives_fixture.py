@@ -21,7 +21,10 @@ compared, which is outside and which is dominated is what
   of nine cases, its baseline among the cases never run;
 * ``design`` — two candidates, and the condition that leaves one;
 * ``damaged`` — the stored result of the baseline does not read as published;
-* ``hundred`` — a hundred cases, several of them at the same place.
+* ``hundred`` — a hundred cases, several of them at the same place;
+* ``noAssumptions`` — the two cases of a run registered on a capture WITHOUT
+  economic assumptions (independent review 71-02), evaluated by the real
+  evaluation: asked for two schedule objectives, and for a rate.
 """
 
 from __future__ import annotations
@@ -39,7 +42,9 @@ from tests.test_experiment_objectives_api import (
     IRR,
     LIFE,
     NPV,
+    TWO_CASES,
     _answer,
+    _bare_snapshot,
     _design_store,
     _grid_store,
     _rewrite,
@@ -154,6 +159,19 @@ def frontend_fixture() -> dict[str, Any]:
             }
         finally:
             design.stack.close()
+        bare = _grid_store(
+            Path(tmp) / "bare",
+            {"bare": (TWO_CASES, "b0" * 8, "b1" * 8, "SUCCEEDED")},
+            currency=None,
+            restore=_bare_snapshot,
+        )
+        try:
+            fixture["noAssumptions"] = {
+                "schedule": _answer(bare.stack, *bare.runs["bare"], x=DAY, y=LIFE),
+                "rate": _answer(bare.stack, *bare.runs["bare"], x=DAY, y=IRR),
+            }
+        finally:
+            bare.stack.close()
     return fixture
 
 

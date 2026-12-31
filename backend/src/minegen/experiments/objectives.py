@@ -76,6 +76,7 @@ __all__ = [
     "decide",
     "dominates",
     "objectives_view",
+    "stores_an_amount",
 ]
 
 OBJECTIVES_FORMAT: Final = "experiment-objectives-v1"
@@ -187,6 +188,17 @@ class ObjectivesQuery:
         if self.max_first_production_day is not None and "firstProductionDay" not in needed:
             needed.append("firstProductionDay")
         return tuple(needed)
+
+    def amounts(self) -> tuple[str, ...]:
+        """What in the question is an AMOUNT, by the name it has in a
+        request: an objective whose unit is the currency of the capture and
+        the planning-NPV bound when it is set — objectives first. Empty: the
+        question names no amount and is answered without a currency. (A rate
+        of return is a fraction per year, not an amount.)"""
+        named: list[str] = [key for key in (self.x, self.y) if key in CURRENCY_METRICS]
+        if self.min_planning_npv is not None:
+            named.append(MIN_PLANNING_NPV)
+        return tuple(named)
 
 
 # --------------------------------------------------------------------------- #
@@ -603,6 +615,16 @@ def cases_of(view: RunView) -> list[ObjectiveCase]:
     return cases
 
 
+def stores_an_amount(cases: Sequence[ObjectiveCase]) -> bool:
+    """Whether a case of the run holds a number of a metric whose unit is
+    the currency of its capture. A run registered on a capture without
+    economic assumptions stores none; one that does, on a capture that names
+    no currency, has amounts whose currency nothing establishes."""
+    return any(
+        _number(case.values.get(key)) is not None for case in cases for key in CURRENCY_METRICS
+    )
+
+
 def _unit(kind: UnitKind, currency: str | None) -> str | None:
     if kind == "DAYS":
         return "d"
@@ -655,11 +677,18 @@ def objectives_view(
     is the copy the run was registered with), ``view`` what its stored
     records answer, ``currency`` the currency of the capture the run was
     registered on (``None``: no assumptions were captured). The caller has
-    established that the records are the run's own, that the run has ended
-    and that its contracts are ones this build reads."""
+    established that the records are the run's own, that the run has ended,
+    that its contracts are ones this build reads — and, when there is no
+    currency, that the run stores no amount and the question names none
+    (``ObjectivesQuery.amounts``, ``stores_an_amount``): an answer never
+    states an amount, or a bound on one, without its currency."""
     if view.status not in TERMINAL_STATUSES:
         raise ValueError("the objectives of a run are compared once it has ended")
     cases = cases_of(view)
+    if currency is None and (query.amounts() or stores_an_amount(cases)):
+        raise ValueError(
+            "an amount, or a bound on one, is not answered without the currency of the capture"
+        )
     decision = decide(cases, query)
     design = isinstance(run.definition, DesignDefinition)
     by_id = {case.case_id: case for case in cases}

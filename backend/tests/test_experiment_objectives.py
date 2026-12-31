@@ -44,6 +44,7 @@ from minegen.experiments.objectives import (
     decide,
     dominates,
     objectives_view,
+    stores_an_amount,
 )
 from minegen.experiments.records import CaseError, CaseResult, RunRecord, RunView
 from minegen.experiments.runner import RunExecution, build_final
@@ -841,10 +842,96 @@ def test_a_run_without_assumptions_has_no_value_of_money_and_still_answers_days(
     assert all(row.negative_planning_npv is None for row in view.rows)
     money = [m for m in view.metrics if m.unit_kind == "CURRENCY"]
     assert len(money) == 2 and all(m.unit is None for m in money)
-    # asked about money, every case lacks the number — and says so
-    asked = objectives_view(run, shown, currency=None, query=EARLY_VALUE)
-    assert asked.state == "INSUFFICIENT" and asked.coverage.unavailable == 9
-    assert asked.rows[0].reasons[0].reason == "NO_VALUE"
+    assert view.x.unit == view.y.unit == "d" and view.constraints.min_planning_npv is None
+    # a bound in days and a rate are no amounts: answered — the rate row by
+    # row, as it was stored
+    by_day = objectives_view(
+        run, shown, currency=None, query=ObjectivesQuery(DAY, "mineDurationDays", None, 400)
+    )
+    assert by_day.constraints.max_first_production_day is not None
+    assert by_day.constraints.max_first_production_day.unit == "d"
+    by_rate = objectives_view(run, shown, currency=None, query=ObjectivesQuery(DAY, "planningIrr"))
+    assert by_rate.state == "INSUFFICIENT" and by_rate.coverage.unavailable == 9
+    assert by_rate.rows[0].reasons[0].status == "NOT_DEFINED"
+
+
+AMOUNT_QUESTIONS = [
+    (ObjectivesQuery(DAY, NPV), (NPV,)),
+    (ObjectivesQuery(NPV, DAY), (NPV,)),
+    (ObjectivesQuery("undiscountedNetCashflow", "mineDurationDays"), ("undiscountedNetCashflow",)),
+    (ObjectivesQuery(NPV, "undiscountedNetCashflow"), (NPV, "undiscountedNetCashflow")),
+    (ObjectivesQuery("undiscountedNetCashflow", NPV), ("undiscountedNetCashflow", NPV)),
+    (ObjectivesQuery("planningIrr", NPV), (NPV,)),
+    (ObjectivesQuery(DAY, "mineDurationDays", 0.0), ("minPlanningNpv",)),
+    (ObjectivesQuery(DAY, "mineDurationDays", -0.0), ("minPlanningNpv",)),
+    (ObjectivesQuery(DAY, "planningIrr", -25.5, 400), ("minPlanningNpv",)),
+    (ObjectivesQuery(DAY, NPV, 0), (NPV, "minPlanningNpv")),
+]
+NO_AMOUNT_QUESTIONS = [
+    ObjectivesQuery(DAY, "mineDurationDays"),
+    ObjectivesQuery("mineDurationDays", DAY),
+    ObjectivesQuery(DAY, "mineDurationDays", None, 0),
+    ObjectivesQuery(DAY, "planningIrr"),
+    ObjectivesQuery("planningIrr", "mineDurationDays", None, 400),
+]
+
+
+def test_71_02_what_in_a_question_is_an_amount() -> None:
+    """Independent review 71-02: the unit of an amount is the currency of the
+    capture. A question names an amount by an objective in that currency or
+    by the planning-NPV bound (``0`` is a bound); days and a rate are none."""
+    for query, names in AMOUNT_QUESTIONS:
+        assert query.amounts() == names, query
+    for query in NO_AMOUNT_QUESTIONS:
+        assert query.amounts() == (), query
+
+
+def test_71_02_without_a_currency_no_amount_and_no_bound_on_one_is_answered() -> None:
+    """The stored reason of such a run is that its economics are not
+    configured. Answering its money question as nine cases that merely lack
+    a value — under a bound without a unit — hid that: it is not an answer."""
+    run, shown = _what_if([(day, None) for day, _npv in C1_LIKE])
+    assert not stores_an_amount(cases_of(shown))
+    for query, _names in AMOUNT_QUESTIONS:
+        with pytest.raises(ValueError, match="not answered without the currency"):
+            objectives_view(run, shown, currency=None, query=query)
+    for query in NO_AMOUNT_QUESTIONS:
+        view = objectives_view(run, shown, currency=None, query=query)
+        assert view.source.currency_code is None and view.constraints.min_planning_npv is None
+        assert all(
+            row.values[NPV] is None and row.values["undiscountedNetCashflow"] is None
+            for row in view.rows
+        )
+    # WITH the currency every one of them is a question — 0 and a bound below
+    # zero included — and each amount has its unit
+    priced, priced_shown = _what_if()
+    for query, _names in AMOUNT_QUESTIONS:
+        view = objectives_view(priced, priced_shown, currency="USD", query=query)
+        for axis in (view.x, view.y):
+            assert axis.unit == ("USD" if axis.key in CURRENCY_METRICS else axis.unit)
+            assert axis.unit is not None
+        bound = view.constraints.min_planning_npv
+        assert (bound is None) == (query.min_planning_npv is None)
+        if bound is not None:
+            assert (bound.value, bound.unit) == (query.min_planning_npv, "USD")
+
+
+def test_71_02_amounts_whose_currency_nothing_establishes_are_not_stated() -> None:
+    """Results that hold amounts while the capture names no currency: not a
+    state the product makes, and not one an answer papers over — a question
+    about days states every case's amounts too."""
+    run, shown = _what_if()
+    assert stores_an_amount(cases_of(shown))
+    for query in (*NO_AMOUNT_QUESTIONS, *(q for q, _names in AMOUNT_QUESTIONS)):
+        with pytest.raises(ValueError, match="not answered without the currency"):
+            objectives_view(run, shown, currency=None, query=query)
+    # one amount in one case is enough; what is stored and is no number is none
+    only_cash = [_case("a", 1, 10, None, values={"undiscountedNetCashflow": 5.0})]
+    assert stores_an_amount(only_cash)
+    for stored in (None, "5", True, float("nan"), float("inf"), 10**400):
+        assert not stores_an_amount([_case("a", 1, 10, stored)]), stored
+    assert stores_an_amount([_case("a", 1, 10, 0)]) and stores_an_amount([_case("a", 1, 10, -3.5)])
+    assert not stores_an_amount([])
 
 
 def test_a_run_that_has_not_ended_is_not_answered() -> None:

@@ -472,8 +472,12 @@ def get_run_objectives(
     record of the run is not the record it was registered as; 409
     ``EXPERIMENT_OBJECTIVES_UNAVAILABLE`` (``reasonCode``:
     ``CONTRACT_UNSUPPORTED`` / ``CURRENCY_NOT_ESTABLISHED``) when the run can
-    be read and its objectives cannot be compared here — the run itself and
-    its export answer as before."""
+    be read and its objectives cannot be compared here, and (``reasonCode``:
+    ``ECONOMICS_NOT_CONFIGURED``, with the names in ``amounts``) when the
+    run was registered on inputs without economic assumptions and THIS
+    question names an amount — an objective in the currency or the
+    planning-NPV bound; the same run answers a question that names none.
+    The run itself and its export answer as before."""
     problems = _query_problems(request)
     if not problems and x == y:
         problems.append(

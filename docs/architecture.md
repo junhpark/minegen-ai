@@ -3022,7 +3022,7 @@ flowchart TD
     Q["GET /experiments/{id}/runs/{runId}/objectives?x&y&minPlanningNpv&maxFirstProductionDay"] --> V["the route: two different supported keys, bounds written as one finite number, no other parameter"]
     V --> S["ExperimentService.objectives"]
     S --> R["_shown — the ONE verified reading of a run (record, inputs, lineage, final record, published results)"]
-    R --> T{"ended? contract read here? capture readable?"}
+    R --> T{"ended? contract read here? capture readable? an amount asked for has its currency?"}
     T -- no --> X["409 RUN_NOT_FINISHED / OBJECTIVES_UNAVAILABLE (reasonCode)"]
     T -- yes --> D["experiments/objectives.py — pure: rows → UNAVAILABLE · OUTSIDE · ELIGIBLE → dominance on the stored numbers"]
     D --> A["ObjectivesView (experiment-objectives-v1)"]
@@ -3055,6 +3055,22 @@ refuses the comparison alone and says which of the two it is
 (`reasonCode`); the reading of the run is untouched. Neither is decided from
 a warning text: each is a check of the records themselves.
 
+**Why an amount is answered with its unit or not at all.** The unit of the
+planning NPV, the cashflow and the NPV bound is the currency of the capture.
+A mine captured WITHOUT economic assumptions has none, and its runs store no
+amount. Answering "first production against planning NPV" of such a run as
+"no case has a value" — and accepting an NPV bound that has no unit — says
+something true of every row and hides the one fact that explains it. So the
+service asks the question what in it is an amount
+(`ObjectivesQuery.amounts`): a question that names one is refused with
+`ECONOMICS_NOT_CONFIGURED` and the names, a question that names none (two
+schedule objectives, a bound in days, a rate that is `NOT_CONFIGURED` row by
+row) is answered with no currency, and the view then says why no amount is
+offered. This is the third reason code of the same refusal, and the only one
+that depends on the QUESTION: the two others hold for the run whatever is
+asked. The pure module holds the same line — it raises rather than build an
+answer that states an amount, or a bound on one, without a currency.
+
 **Why no weights, score or recommendation.** Dominance needs no judgement
 about how much a day is worth in money. A weighted sum, a rank inside the
 non-dominated set or "the best case" all need exactly that judgement, which
@@ -3069,7 +3085,10 @@ is shown only while it answers the question on the screen (a late answer for
 another run or another condition is never drawn), is not kept after the view
 is left, and is not asked for again on focus or by a timer. Conditions are
 typed, then applied; while what is typed differs from what was applied the
-result says so and the file cannot be saved. A dominated row opens a pair —
+result says so and the file cannot be saved. What is typed is judged as it
+is TYPED, before a number is given its one spelling for the request: a text
+written as not 0 that a double holds as 0 (`1e-400`) is a problem beside the
+field, as the server's 422 is for the same text — never the bound `0`. A dominated row opens a pair —
 the row and ONE of the rows the server named — with both stored values of
 both objectives and whether they are the same number.
 

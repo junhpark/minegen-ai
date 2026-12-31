@@ -30,6 +30,7 @@ import {
   DIRECTION_LABEL,
   dominatorsOf,
   isDirty,
+  NO_ECONOMICS_NOTE,
   listedObjectiveRows,
   MARK_LABEL,
   markOf,
@@ -328,6 +329,11 @@ function AnswerNotices({ view }: { view: ObjectivesView }) {
           {[source.runReasonCode, source.runReason]
             .filter((text) => text !== null && text !== '')
             .join(' — ')}
+        </Notice>
+      ) : null}
+      {source.currencyCode === null ? (
+        <Notice tone="info" testId="objectives-no-economics">
+          {tr(NO_ECONOMICS_NOTE)}
         </Notice>
       ) : null}
       {view.state === 'INSUFFICIENT' ? (
@@ -1128,12 +1134,17 @@ export function ObjectivesBody(p: ObjectivesProps) {
       {dirty ? (
         <Notice tone="info" testId="objectives-dirty">
           {tr(
-            'The question was changed and is not applied yet. What is shown below is the answer to the question applied before; it cannot be saved until this one is applied.',
+            view === null
+              ? 'The question was changed and is not applied yet.'
+              : 'The question was changed and is not applied yet. What is shown below is the answer to the question applied before; it cannot be saved until this one is applied.',
           )}
         </Notice>
       ) : null}
       {p.problem !== null ? (
-        <Notice tone="danger" testId="objectives-problem">
+        <Notice
+          tone={p.problem.reasonCode === 'ECONOMICS_NOT_CONFIGURED' ? 'warn' : 'danger'}
+          testId="objectives-problem"
+        >
           {tr(objectivesRefusalText(p.problem.code, p.problem.reasonCode))}{' '}
           <span className="readout break-words">
             {[p.problem.code, p.problem.reasonCode].filter((text) => text !== null).join(' / ')}:{' '}

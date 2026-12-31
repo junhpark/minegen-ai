@@ -24,6 +24,8 @@ import {
   formOf,
   INITIAL_OBJECTIVES,
   MARK_LABEL,
+  NO_ECONOMICS_NOTE,
+  NO_ECONOMICS_REFUSAL,
   OBJECTIVE_LABEL,
   objectivesRefusalText,
   UNSUPPORTED_LABEL,
@@ -40,6 +42,7 @@ interface Fixture {
   damaged: Answers
   cancelled: Answers
   design: Answers
+  noAssumptions: Answers
 }
 const fixture = JSON.parse(
   readFileSync(join(__dirname, 'objectives.fixture.json'), 'utf8'),
@@ -673,6 +676,114 @@ describe('the question on screen is the question that was asked — or it is sai
     expect(attribute(tags(html, 'objectives-minPlanningNpv')[0]!, 'aria-invalid')).toBe('true')
   })
 
+  it('a bound too small to be told from 0 is a problem — never the condition 0', () => {
+    // Independent review 71-01. The answer below is the one applied BEFORE:
+    // said, not saved, and nothing can be applied — also when the applied
+    // bound is 0, where `1e-400` used to pass for the same question.
+    const tiny =
+      '"{value}" is written as a number that is not 0, and is too small to be told from 0 here. Write 0, or a number that is not this small.'
+    // (markup: a quotation mark is written &quot;)
+    const said = (typed: string): string => tiny.replace('{value}', typed).replaceAll('"', '&quot;')
+    const byDay = fixture.c1Like.by400 as ObjectivesView
+    for (const typed of ['-1e-400', '1e-400', '-2e-324']) {
+      const html = body(
+        byDay,
+        {},
+        { form: { ...formOf(stateFor(byDay).applied), maxDayText: typed } },
+      )
+      expect(tags(html, 'objectives-bound-problem').length, typed).toBe(1)
+      expect(textOf(html, 'objectives-bound-problem'), typed).toBe(said(typed))
+      expect(attribute(tags(html, 'objectives-maxFirstProductionDay')[0]!, 'aria-invalid')).toBe(
+        'true',
+      )
+      expect(isDisabled(tags(html, 'objectives-apply')[0]), typed).toBe(true)
+      expect(isDisabled(tags(html, 'objectives-save')[0]), typed).toBe(true)
+      expect(attribute(tags(html, 'objectives')[0]!, 'data-dirty')).toBe('true')
+      expect(textOf(html, 'objectives-dirty')).toMatch(/answer to the question applied before/)
+      // what is shown is still the answer to day 400
+      expect(textOf(html, 'objectives-question')).toContain('400')
+    }
+    const atZero = fixture.c1Like.nonNegative as ObjectivesView
+    expect(stateFor(atZero).applied.minPlanningNpv).toBe('0')
+    expect(isDisabled(tags(body(atZero), 'objectives-save')[0])).toBe(false)
+    for (const typed of ['1e-400', '-1e-400']) {
+      const html = body(
+        atZero,
+        {},
+        { form: { ...formOf(stateFor(atZero).applied), minNpvText: typed } },
+      )
+      expect(textOf(html, 'objectives-bound-problem'), typed).toBe(said(typed))
+      expect(isDisabled(tags(html, 'objectives-apply')[0]), typed).toBe(true)
+      expect(isDisabled(tags(html, 'objectives-save')[0]), typed).toBe(true)
+      expect(attribute(tags(html, 'objectives')[0]!, 'data-dirty'), typed).toBe('true')
+    }
+    // 0 written another way is the applied question: nothing to apply, and it is saved
+    const same = body(
+      atZero,
+      {},
+      { form: { ...formOf(stateFor(atZero).applied), minNpvText: '-0.0e-400' } },
+    )
+    expect(tags(same, 'objectives-bound-problem')).toEqual([])
+    expect(isDisabled(tags(same, 'objectives-save')[0])).toBe(false)
+    expect(attribute(tags(same, 'objectives')[0]!, 'data-dirty')).toBe('false')
+  })
+
+  it('a run kept without economic assumptions: the cause is said, and what can be asked', () => {
+    // Independent review 71-02. An ANSWER of such a run (two schedule
+    // objectives) says why no amount is offered …
+    const schedule = fixture.noAssumptions.schedule as ObjectivesView
+    expect(schedule.source.currencyCode).toBeNull()
+    const answered = body(schedule, { currency: null })
+    expect(textOf(answered, 'objectives-no-economics')).toBe(NO_ECONOMICS_NOTE)
+    expect(textOf(answered, 'objectives-currency')).toBe('—')
+    expect(attribute(tags(answered, 'objectives')[0]!, 'data-state')).toBe('READY')
+    expect(countCards(answered)).toMatchObject({ total: '2', eligible: '2' })
+    expect(isDisabled(tags(answered, 'objectives-save')[0])).toBe(false)
+    // … its rate is answered row by row, as it was stored …
+    const rate = body(fixture.noAssumptions.rate as ObjectivesView, { currency: null })
+    expect(textOf(rate, 'objectives-no-economics')).toBe(NO_ECONOMICS_NOTE)
+    expect(attribute(tags(rate, 'objectives')[0]!, 'data-state')).toBe('INSUFFICIENT')
+    expect(rate).toContain('Planning IRR: Not configured')
+    // … and an answer WITH a currency says no such thing
+    expect(tags(body(c1), 'objectives-no-economics')).toEqual([])
+    // A question that names an amount is refused: the cause and the way on,
+    // not "no value". The form above stays usable.
+    const refusal = {
+      code: 'EXPERIMENT_OBJECTIVES_UNAVAILABLE',
+      reasonCode: 'ECONOMICS_NOT_CONFIGURED',
+      message: 'this question is not answered for run r1',
+    }
+    const refused = body(null, { currency: null, problem: refusal })
+    expect(attribute(tags(refused, 'objectives')[0]!, 'data-state')).toBe('REFUSED')
+    const said = textOf(refused, 'objectives-problem')
+    expect(said).toContain(NO_ECONOMICS_REFUSAL)
+    expect(said).toContain('EXPERIMENT_OBJECTIVES_UNAVAILABLE / ECONOMICS_NOT_CONFIGURED')
+    expect(tags(refused, 'objectives-problem')[0]).toContain('border-warn')
+    expect(tags(refused, 'objectives-table')).toEqual([])
+    expect(isDisabled(tags(refused, 'objectives-save')[0])).toBe(true)
+    expect(isDisabled(tags(refused, 'objectives-x')[0])).toBe(false)
+    expect(isDisabled(tags(refused, 'objectives-y')[0])).toBe(false)
+    expect(isDisabled(tags(refused, 'objectives-minPlanningNpv')[0])).toBe(false)
+    expect(isDisabled(tags(refused, 'objectives-apply')[0])).toBe(true) // nothing changed yet
+    // the person chooses two schedule objectives: that is a question, and it can be applied
+    const chosen = body(
+      null,
+      { currency: null, problem: refusal },
+      { form: { ...formOf(INITIAL_OBJECTIVES.applied), y: 'mineDurationDays' } },
+    )
+    expect(isDisabled(tags(chosen, 'objectives-apply')[0])).toBe(false)
+    // (no answer is below: the sentence about "the answer applied before" is not said)
+    expect(textOf(chosen, 'objectives-dirty')).toBe(
+      'The question was changed and is not applied yet.',
+    )
+    // any other refusal keeps its own tone and text
+    const unread = body(null, {
+      problem: { ...refusal, reasonCode: 'CURRENCY_NOT_ESTABLISHED' },
+    })
+    expect(tags(unread, 'objectives-problem')[0]).toContain('border-danger')
+    expect(textOf(unread, 'objectives-problem')).not.toContain(NO_ECONOMICS_REFUSAL)
+  })
+
   it('the objectives are offered with the direction the SERVER gave — none before it answered', () => {
     const answered = body(c1)
     const options = answered.slice(answered.indexOf('data-testid="objectives-x"'))
@@ -856,9 +967,14 @@ describe('Korean', () => {
       'Eligible',
       'selected',
       'and',
+      NO_ECONOMICS_NOTE,
+      NO_ECONOMICS_REFUSAL,
+      'The question was changed and is not applied yet.',
+      '"{value}" is written as a number that is not 0, and is too small to be told from 0 here. Write 0, or a number that is not this small.',
       ...[
         ['EXPERIMENT_OBJECTIVES_UNAVAILABLE', 'CONTRACT_UNSUPPORTED'],
         ['EXPERIMENT_OBJECTIVES_UNAVAILABLE', 'CURRENCY_NOT_ESTABLISHED'],
+        ['EXPERIMENT_OBJECTIVES_UNAVAILABLE', 'ECONOMICS_NOT_CONFIGURED'],
         ['EXPERIMENT_OBJECTIVES_UNAVAILABLE', null],
         ['EXPERIMENT_RUN_NOT_FINISHED', null],
         ['EXPERIMENT_RECORD_DAMAGED', null],

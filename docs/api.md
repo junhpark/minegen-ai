@@ -1115,7 +1115,22 @@ applied as the double nearest to what was written, and the answer states the
 value that was applied (`constraints`); a bound that is not 0 as written and
 is 0 as a double (`1e-400`, `-2e-324`) is refused — it would be applied as
 another bound than was written, and a negative number of days would pass as
-day 0.
+day 0. The workspace judges what is typed by the same rule BEFORE it gives a
+number its one spelling (`400.0` and `4e2` are asked as `400`, `-0` as `0`):
+such a text is a problem beside the field, nothing is asked for it, and it is
+never the applied bound `0`.
+
+**An amount has a unit, or it is not answered.** The unit of `planningNpv`,
+`undiscountedNetCashflow` and the `minPlanningNpv` bound is the currency of
+the capture the run was registered on (`source.currencyCode`). A capture of
+a mine WITHOUT economic assumptions names none (`null`) and its runs store no
+amount (`outcome.planningNpv: null`, `planningIrr.status: NOT_CONFIGURED`,
+`outcome.reason: "Planning economics is not configured."`). Of such a run a
+question that names no amount — two schedule objectives, a bound in days, a
+rate of return (answered row by row, `NOT_CONFIGURED` as it was stored) — is
+answered with `source.currencyCode: null`; a question that names one is
+refused with `ECONOMICS_NOT_CONFIGURED` (below), never answered as cases that
+lack a value under a bound without a unit.
 
 **The dictionary** (`metrics[]`, the same in every answer):
 
@@ -1181,14 +1196,19 @@ design that is not in the run.
 | a run that has not ended (`QUEUED`, `RUNNING`, a stop that was accepted and has not yet ended it) | 409 `EXPERIMENT_RUN_NOT_FINISHED` — what it would say could still change |
 | a run record that is not the record it was registered as (the refusals of a run above) | 409 `EXPERIMENT_RECORD_DAMAGED` with `problems[]`, as for every reading of it |
 | a run whose record names (`contracts.storeFormat`, `contracts.evaluationContract`) a store format or an evaluation contract this build does not read | 409 `EXPERIMENT_OBJECTIVES_UNAVAILABLE`, `reasonCode: CONTRACT_UNSUPPORTED`. (A record whose OWN `formatVersion` is another is not read at all: 409 `EXPERIMENT_RECORD_DAMAGED`, as for every reading of it) |
-| the record of the capture the run names cannot be read as that capture (it is gone, or it is not the capture the run was registered on) — the currency of its amounts is not established | 409 `EXPERIMENT_OBJECTIVES_UNAVAILABLE`, `reasonCode: CURRENCY_NOT_ESTABLISHED`, for EVERY question — also one about days alone: each answer states the planning NPV and the cashflow of every case and says which are negative |
+| the record of the capture the run names cannot be read as that capture (it is gone, or it is not the capture the run was registered on) — the currency of its amounts is not established. The same when the capture reads, names no currency, and results of the run hold amounts all the same (not a state the product makes) | 409 `EXPERIMENT_OBJECTIVES_UNAVAILABLE`, `reasonCode: CURRENCY_NOT_ESTABLISHED`, for EVERY question — also one about days alone: each answer states the planning NPV and the cashflow of every case and says which are negative |
+| the capture reads and holds no economic assumptions (no currency, no amount stored), and THIS question names an amount: `x` or `y` is `planningNpv` or `undiscountedNetCashflow`, or `minPlanningNpv` is set (`0` included) | 409 `EXPERIMENT_OBJECTIVES_UNAVAILABLE`, `reasonCode: ECONOMICS_NOT_CONFIGURED`, with `snapshotId` and `amounts[]` — the names in the question that are amounts, objectives first (`["planningNpv", "minPlanningNpv"]`). The same run answers a question that names none |
 | a case whose stored result does not read as published — its bytes are not the bytes the final record names, or a value is not written as what it is (a text or a boolean where a number is stored: `"697172.98"`, `true`) | 200; the row is `execution: DAMAGED`, `UNAVAILABLE`, without a number — the other rows are compared. Nothing is converted: the run view and both exports say the same of that case |
 | a link in the place of a record or of a directory of the store | 500 `EXPERIMENT_STORAGE_FAILED`, as for every reading of that run: the store follows no link |
 
 `EXPERIMENT_OBJECTIVES_UNAVAILABLE` refuses the comparison ONLY: the run, its
 history and its export answer as before. Recovery is the same everywhere:
 nothing is repaired or guessed here — open the run, read its export, or run
-the experiment again as a new run.
+the experiment again as a new run. After `ECONOMICS_NOT_CONFIGURED` the same
+run is asked without an amount (schedule objectives, no `minPlanningNpv`); to
+compare amounts, configure the planning economics of the mine and define a
+NEW experiment on it — a capture is never given assumptions afterwards, and
+no currency or amount is assumed for one that has none.
 
 **The saved analysis.** "Save the analysis as JSON" in the workspace writes the bytes
 of the answer that is on the screen — this response, unchanged; no second

@@ -116,7 +116,13 @@ from minegen.experiments.integrity import (
     run_request_digest,
     snapshot_digest,
 )
-from minegen.experiments.objectives import ObjectivesQuery, ObjectivesView, objectives_view
+from minegen.experiments.objectives import (
+    ObjectivesQuery,
+    ObjectivesView,
+    cases_of,
+    objectives_view,
+    stores_an_amount,
+)
 from minegen.experiments.ports import CandidateWorkshop, PublishedFile
 from minegen.experiments.records import (
     STORE_FORMAT,
@@ -1758,10 +1764,22 @@ class ExperimentService:
         the record it was registered as (409 ``EXPERIMENT_RECORD_DAMAGED``,
         like every read of it); and — the comparison ONLY, the run stays
         readable and exportable — a run of a contract this build does not
-        read, or one whose currency is not established (409
-        ``EXPERIMENT_OBJECTIVES_UNAVAILABLE`` with ``reasonCode``). What is
-        decided is never read out of a warning: each of these is a check of
-        the records themselves."""
+        read, one whose currency is not established, and a question that
+        names an AMOUNT of a run whose capture holds no economic assumptions
+        (409 ``EXPERIMENT_OBJECTIVES_UNAVAILABLE`` with ``reasonCode``). What
+        is decided is never read out of a warning: each of these is a check
+        of the records themselves.
+
+        The unit of an amount is the currency of the capture, and an answer
+        never states an amount — or a bound on one — without it. A capture
+        that reads and names no currency was taken of a mine without
+        economic assumptions: its runs store no amount. A question of such a
+        run that names none (two schedule objectives, a bound in days, a
+        rate of return — which answers ``NOT_CONFIGURED`` row by row, as it
+        was stored) is answered; one that names an amount is refused with
+        ``ECONOMICS_NOT_CONFIGURED`` and the names (``amounts``), never
+        answered as cases that merely lack a value under a bound that has no
+        unit."""
         run, view = self._shown(experiment_id, run_id)
         if view.status not in TERMINAL_STATUSES:
             raise ExperimentRunNotFinishedError(
@@ -1786,6 +1804,29 @@ class ExperimentService:
                 reasonCode="CURRENCY_NOT_ESTABLISHED",
                 snapshotId=run.snapshot_id,
             )
+        if capture.currency_code is None:
+            if stores_an_amount(cases_of(view)):
+                raise ExperimentObjectivesUnavailableError(
+                    f"the objectives of run {run_id} are not compared here: capture "
+                    f"{run.snapshot_id}, which the run was registered on, names no currency "
+                    "while results of the run hold amounts, so the currency of those amounts "
+                    "is not established. The run is shown and exported as it was stored",
+                    reasonCode="CURRENCY_NOT_ESTABLISHED",
+                    snapshotId=run.snapshot_id,
+                )
+            amounts = query.amounts()
+            if amounts:
+                raise ExperimentObjectivesUnavailableError(
+                    f"this question is not answered for run {run_id}: capture "
+                    f"{run.snapshot_id}, which the run was registered on, holds no economic "
+                    "assumptions, so the run stores no amount and has no currency — and the "
+                    f"question names {', '.join(amounts)}. A question without an amount (two "
+                    "schedule objectives, a bound in days) is answered; the run is shown and "
+                    "exported as it was stored",
+                    reasonCode="ECONOMICS_NOT_CONFIGURED",
+                    snapshotId=run.snapshot_id,
+                    amounts=list(amounts),
+                )
         return objectives_view(run, view, currency=capture.currency_code, query=query)
 
     def wait(self, experiment_id: str, run_id: str, timeout: float = 120.0) -> RunView:

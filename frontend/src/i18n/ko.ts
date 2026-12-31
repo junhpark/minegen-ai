@@ -16,6 +16,8 @@ export const KO: Record<string, string> = {
   '"{value}" is not a number': '"{value}"은(는) 숫자가 아닙니다',
   '"{value}" is not a number. Write digits only, with a point for decimals.':
     '"{value}"은(는) 숫자가 아닙니다. 숫자만 쓰고 소수점은 마침표로 쓰십시오.',
+  '"{value}" is written as a number that is not 0, and is too small to be told from 0 here. Write 0, or a number that is not this small.':
+    '"{value}"은(는) 0이 아닌 수로 적혀 있지만 너무 작아 여기서는 0과 구분되지 않습니다. 0을 쓰거나 이렇게 작지 않은 수를 쓰십시오.',
   '#{a} {titleA} beside #{b} {titleB}, which dominates it':
     '#{a} {titleA} 와(과) 이를 지배하는 #{b} {titleB}',
   '#{n} is better': '#{n}이(가) 더 좋음',
@@ -1269,6 +1271,10 @@ export const KO: Record<string, string> = {
   'The kept inputs could not be checked.': '고정 입력을 확인하지 못했습니다.',
   'The kept inputs of this experiment are damaged. Its results stay readable; it cannot be run again.':
     '이 실험의 고정 입력이 손상되었습니다. 결과는 계속 읽을 수 있지만 다시 실행할 수는 없습니다.',
+  'The kept inputs of this run hold no planning economics assumptions, so the run stores no amount and has no currency: planning NPV and undiscounted net cashflow cannot be compared, and no planning-NPV bound can be set. Choose first production and mine duration as the objectives, leave the planning-NPV bound empty and apply. The run can still be read and exported.':
+    '이 실행의 고정 입력에는 계획 경제성 가정이 없어 금액이 저장되지 않았고 통화도 없습니다. 계획 NPV와 할인 전 순현금흐름은 비교할 수 없고 계획 NPV 하한도 지정할 수 없습니다. 지표를 최초 생산과 광산 수명으로 고르고 계획 NPV 하한을 비운 뒤 적용하십시오. 실행 조회와 내보내기는 그대로 가능합니다.',
+  'The kept inputs of this run hold no planning economics assumptions: no amount is stored and there is no currency. Planning NPV, undiscounted net cashflow and a planning-NPV bound are not compared for this run, and its planning IRR is not configured.':
+    '이 실행의 고정 입력에는 계획 경제성 가정이 없습니다. 금액이 저장되지 않았고 통화가 없어, 이 실행에서는 계획 NPV · 할인 전 순현금흐름 · 계획 NPV 하한을 비교하지 않으며 계획 IRR은 미설정입니다.',
   'The last request was not answered; what is shown is the last answer.':
     '마지막 요청에 응답이 없었습니다. 표시된 내용은 마지막 응답입니다.',
   'The layout candidates are being read.': '배치 후보를 읽는 중입니다.',
@@ -1309,6 +1315,8 @@ export const KO: Record<string, string> = {
   'The preparation time above is the only preparation of a cycle; the per-cut stope preparation of the schedule is not used in this mode.':
     '위 준비 일수만 주기마다 한 번 적용합니다. 일정의 컷별 채광 준비 일수는 이 방식에서 쓰지 않습니다.',
   'The question is being asked again.': '서버에 다시 확인하는 중입니다.',
+  'The question was changed and is not applied yet.':
+    '지표나 조건을 바꿨지만 아직 적용하지 않았습니다.',
   'The question was changed and is not applied yet. What is shown below is the answer to the question applied before; it cannot be saved until this one is applied.':
     '지표나 조건을 바꿨지만 아직 적용하지 않았습니다. 아래는 이전에 적용한 질문의 응답이며, 적용하기 전에는 저장할 수 없습니다.',
   'The ramp excavation volume: a closed tube swept along the validated ramp centerline with a gravity-aligned floor, so the profile never banks. Nominal volume is the profile area times the 3-D centerline length; the closed-mesh signed volume is computed separately as a quality check.':

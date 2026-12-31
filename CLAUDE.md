@@ -4438,12 +4438,30 @@ code, the code and the rule win and the map is corrected.
          records themselves, never read out of a warning text. A result that
          does not read as published is a DAMAGED row without a number; a run
          record that is not what was registered is refused as everywhere.
+         AN AMOUNT HAS A UNIT, OR IT IS NOT ANSWERED: the unit of the planning
+         NPV, the cashflow and the NPV bound is the currency of the capture.
+         A capture without economic assumptions names none and its runs store
+         no amount; of such a run a question that NAMES an amount — an
+         objective in the currency, or `minPlanningNpv` (`0` included) — is
+         refused with `ECONOMICS_NOT_CONFIGURED` and the names (`amounts`),
+         never answered as cases that lack a value under a bound without a
+         unit, and a question that names none (schedule objectives, a bound
+         in days, a rate — `NOT_CONFIGURED` row by row, as stored) is
+         answered with no currency. Amounts under a capture that names no
+         currency are `CURRENCY_NOT_ESTABLISHED` for every question. No
+         currency and no amount is ever assumed, and the pure module holds
+         the same line (`objectives_view` raises rather than state one).
      (g) THE QUESTION IS WRITTEN STRICTLY. Two different supported keys; a
          bound is one finite JSON number (no blank, `+`, separator, `inf`,
          `nan`; days never negative; not a number that is not 0 as written
          and 0 as a double — `-1e-400` is no day 0); a parameter the question
          does not have or one given twice is 422. What was applied is what
-         was typed, and the answer states it.
+         was typed, and the answer states it. The workspace holds the same
+         line BEFORE it gives a number its one spelling: a text written as
+         not 0 that a double holds as 0 is a problem beside the field —
+         nothing is asked for it by a button or by Enter, it is never the
+         applied bound `0`, and the answer below it is called the earlier
+         one and is not saved.
      (h) THE BROWSER DECIDES NOTHING. Eligibility, dominance and the reasons
          are the server's; the view draws them (a structural test reads the
          source for any use of a direction beyond its label). The view is

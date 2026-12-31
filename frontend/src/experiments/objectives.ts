@@ -123,9 +123,20 @@ export interface BoundProblem {
 /** a bound as the server takes one: a JSON number, nothing else */
 const JSON_NUMBER = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/
 
+/** a digit that is not 0 before the exponent: the number is not 0 as it is
+ * WRITTEN, whatever a double makes of it (`-0.0e-400` is 0; `1e-400` is not) */
+function writtenAsNotZero(typed: string): boolean {
+  return /[1-9]/.test(typed.split(/[eE]/)[0] ?? '')
+}
+
 /** The text of a bound → what is sent. Blank is NO condition (never 0); `0`
  * is a condition. A text that is not one finite number is a problem said
- * here — the server would refuse it too — and nothing is sent in its place. */
+ * here — the server would refuse it too — and nothing is sent in its place.
+ *
+ * The text is judged AS IT IS TYPED, before it is given one spelling: a
+ * number written as not 0 that a double holds as 0 (`1e-400`, `-2e-324`) is
+ * a problem, never the condition `0` — the server refuses that text too
+ * (422), and the one spelling of it would be another question. */
 export function parseBound(
   text: string,
   kind: 'AMOUNT' | 'DAYS',
@@ -138,6 +149,15 @@ export function parseBound(
       value: null,
       problem: {
         text: '"{value}" is not a number. Write digits only, with a point for decimals.',
+        vars: { value: typed },
+      },
+    }
+  }
+  if (value === 0 && writtenAsNotZero(typed)) {
+    return {
+      value: null,
+      problem: {
+        text: '"{value}" is written as a number that is not 0, and is too small to be told from 0 here. Write 0, or a number that is not this small.',
         vars: { value: typed },
       },
     }
@@ -443,6 +463,18 @@ export function objectivesWhileRun(state: ObjectivesState, ended: boolean | null
   return ended === false && state.open ? { ...state, open: false, pairCaseId: null } : state
 }
 
+/** The server refused THIS question because it names an amount and the run
+ * was kept on inputs without economic assumptions (`ECONOMICS_NOT_CONFIGURED`):
+ * the cause, and what the person can ask instead — the same run answers a
+ * question that names no amount. */
+export const NO_ECONOMICS_REFUSAL =
+  'The kept inputs of this run hold no planning economics assumptions, so the run stores no amount and has no currency: planning NPV and undiscounted net cashflow cannot be compared, and no planning-NPV bound can be set. Choose first production and mine duration as the objectives, leave the planning-NPV bound empty and apply. The run can still be read and exported.'
+
+/** Said with an ANSWER whose source names no currency (the server: no
+ * assumptions were captured) — why the amounts are not offered here. */
+export const NO_ECONOMICS_NOTE =
+  'The kept inputs of this run hold no planning economics assumptions: no amount is stored and there is no currency. Planning NPV, undiscounted net cashflow and a planning-NPV bound are not compared for this run, and its planning IRR is not configured.'
+
 /** What it means that THIS question got no answer (the server's code and
  * reason decide; the text explains and guesses nothing). `NO_ANSWER` is the
  * one case in which the server said nothing at all; every other code is
@@ -453,7 +485,9 @@ export function objectivesRefusalText(code: string, reasonCode: string | null): 
       ? 'This run was recorded under a contract this version does not read, so its objectives are not compared here. The run can still be read and exported.'
       : reasonCode === 'CURRENCY_NOT_ESTABLISHED'
         ? 'The record of the kept inputs this run names cannot be read, so the currency of its amounts is not known and its objectives are not compared here. The run can still be read and exported.'
-        : 'The objectives of this run are not compared here. The run can still be read and exported.'
+        : reasonCode === 'ECONOMICS_NOT_CONFIGURED'
+          ? NO_ECONOMICS_REFUSAL
+          : 'The objectives of this run are not compared here. The run can still be read and exported.'
   }
   if (code === 'EXPERIMENT_RUN_NOT_FINISHED') {
     return 'The run has not ended. Its objectives are compared once it has.'
