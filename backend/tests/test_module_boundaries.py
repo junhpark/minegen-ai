@@ -2562,6 +2562,7 @@ def test_a05_the_real_experiments_package_knows_the_public_entry_and_core_only(
         "experiments/errors.py",
         "experiments/export.py",
         "experiments/integrity.py",
+        "experiments/objectives.py",
         "experiments/ports.py",
         "experiments/records.py",
         "experiments/runner.py",

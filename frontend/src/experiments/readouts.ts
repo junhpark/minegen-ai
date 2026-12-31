@@ -6,7 +6,9 @@
  */
 import { tr } from '@/i18n/t'
 import type { PlanningIrr } from '@/types/analysis'
+import type { ObjectiveAxis } from '@/types/experiments'
 import type { Metric } from './model'
+import { DIRECTION_LABEL, OBJECTIVE_LABEL } from './objectives'
 
 const MISSING = '—'
 
@@ -84,10 +86,24 @@ export function bytesText(value: number | null | undefined): string {
   return value >= 1024 * 1024 ? `${fmt2(value / (1024 * 1024))} MB` : `${fmt2(value / 1024)} kB`
 }
 
-/** an axis tick, with as many decimals as its step needs to tell two ticks
- * apart (never more than six) */
+/** How many decimals a tick step is WRITTEN with (never more than six): 2.5
+ * needs one and 0.25 two, whatever the size of the step. */
+function stepDecimals(step: number): number {
+  if (!(step > 0)) return 0
+  for (let decimals = 0; decimals < 6; decimals += 1) {
+    const scaled = step * 10 ** decimals
+    const whole = Math.round(scaled)
+    if (whole !== 0 && Math.abs(scaled - whole) <= 1e-9 * whole) return decimals
+  }
+  return 6
+}
+
+/** An axis tick, with the decimals its step is written with: the label IS
+ * the value the tick stands at. (Counted from the size of the step alone, a
+ * step of 2.5 got no decimal — evenly spaced lines at 157.5 | 160 | 162.5
+ * were labelled 158 | 160 | 163.) */
 export function tickText(value: number, step: number): string {
-  const decimals = !(step > 0) || step >= 1 ? 0 : Math.min(6, Math.ceil(-Math.log10(step)))
+  const decimals = stepDecimals(step)
   return new Intl.NumberFormat('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
@@ -97,4 +113,17 @@ export function tickText(value: number, step: number): string {
 /** the unit a plot or a card shows a metric in */
 export function metricUnit(metric: Metric, currency: string | null): string {
   return metric === 'planningNpv' ? `${tr('million')} ${currency ?? ''}`.trim() : tr('days')
+}
+
+/** the unit an objective's axis is drawn in: days as they are, an amount in
+ * millions of the capture's currency, a rate in percent */
+export function axisUnit(axis: ObjectiveAxis): string {
+  if (axis.unitKind === 'DAYS') return tr('days')
+  if (axis.unitKind === 'FRACTION_PER_YEAR') return '%'
+  return `${tr('million')} ${axis.unit ?? ''}`.trim()
+}
+
+/** an axis title: the objective, its unit and which way is better */
+export function axisTitle(axis: ObjectiveAxis): string {
+  return `${tr(OBJECTIVE_LABEL[axis.key])} (${axisUnit(axis)}) · ${tr(DIRECTION_LABEL[axis.direction])}`
 }

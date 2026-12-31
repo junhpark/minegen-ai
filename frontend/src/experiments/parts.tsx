@@ -84,8 +84,11 @@ export function Button(p: {
       data-testid={p.testId}
       data-emphasis={kind}
       aria-pressed={p.pressed}
-      className={`plate rounded-md px-2.5 py-1 text-[12px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${BUTTON[kind]} ${
-        p.pressed === true ? 'border-lamp text-lamp' : ''
+      // a pressed toggle is drawn AS pressed: its own border and text, never the
+      // plain ones beside them (two colours for one property leave it to the
+      // order of the stylesheet which of them is seen)
+      className={`plate rounded-md px-2.5 py-1 text-[12px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+        p.pressed === true && kind === 'plain' ? 'border border-lamp text-lamp' : BUTTON[kind]
       }`}
     >
       {p.children}

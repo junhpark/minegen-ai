@@ -95,6 +95,8 @@ function detail(patch: Partial<DetailProps> = {}): string {
     rereadProblem: null,
     compare: { ...INITIAL_COMPARE, selectedCaseId: whatIf.run.cases[0]?.caseId ?? null },
     onCompare: noop,
+    objectives: null,
+    onObjectivesOpen: noop,
     layout: 'WIDE',
     ...patch,
   }

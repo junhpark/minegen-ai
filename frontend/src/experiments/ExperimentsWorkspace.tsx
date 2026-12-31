@@ -50,6 +50,16 @@ import {
   type RegisteredRun,
 } from './model'
 import { NewExperimentBody } from './NewExperiment'
+import {
+  answersQuestion,
+  INITIAL_OBJECTIVES,
+  objectivesFilename,
+  objectivesKey,
+  objectivesWhileRun,
+  questionOf,
+  type ObjectivesState,
+} from './objectives'
+import type { ObjectivesProblem, ObjectivesProps } from './ObjectivesView'
 import { useExperimentSession } from './session'
 import { Button, Drawer, Notice } from './parts'
 
@@ -120,6 +130,7 @@ export function ExperimentsWorkspace() {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historySearch, setHistorySearch] = useState('')
   const [compare, setCompare] = useState<CompareState>(INITIAL_COMPARE)
+  const [objectives, setObjectives] = useState<ObjectivesState>(INITIAL_OBJECTIVES)
   const [problem, setProblem] = useState<ActionProblem | null>(null)
   const [wizardProblem, setWizardProblem] = useState<ActionProblem | null>(null)
   const [draft, dispatch] = useReducer(draftReducer, INITIAL_DRAFT)
@@ -202,6 +213,65 @@ export function ExperimentsWorkspace() {
   const runStatus = runData?.status ?? null
   const runEnded = runStatus !== null && isTerminal(runStatus)
 
+  // -- two objectives over the open run (Phase 24E) ---------------------------- //
+  // Asked for only while the person has that view open, and only of a run that
+  // has ended. The key is the whole question — the experiment, the run, the
+  // axes in their order, each condition and its value — so an answer is read
+  // under what it answers and under nothing else: another run, another axis or
+  // another bound is another key, and its answer (however late it arrives) is
+  // never shown here. Nothing is kept once the question is left (`gcTime: 0`),
+  // and an ended run is not asked about again and again.
+  const question = objectives.applied
+  const objectivesAsked = active && objectives.open && openId !== null && runId !== null && runEnded
+  const objectivesQuery = useQuery({
+    queryKey: objectivesKey(openId, runId, question),
+    queryFn: () => api.getExperimentRunObjectives(openId ?? '', runId ?? '', question),
+    enabled: objectivesAsked,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    refetchInterval: false,
+  })
+  // What is shown as the answer: the last answer to THIS question — and only
+  // while the last asking did not fail (an earlier answer is not the current
+  // one once the server has refused or not answered), and only when the
+  // answer itself says it is of this run and this question.
+  const objectivesAnswer =
+    objectivesAsked &&
+    objectivesQuery.data !== undefined &&
+    !objectivesQuery.isError &&
+    answersQuestion(objectivesQuery.data.view, openId, runId, question)
+      ? objectivesQuery.data
+      : null
+  const objectivesProblem: ObjectivesProblem | null =
+    !objectivesAsked || !objectivesQuery.isError || objectivesQuery.isFetching
+      ? null
+      : objectivesQuery.error instanceof ApiError
+        ? {
+            code: objectivesQuery.error.code,
+            message: objectivesQuery.error.message,
+            reasonCode:
+              typeof objectivesQuery.error.detail?.reasonCode === 'string'
+                ? objectivesQuery.error.detail.reasonCode
+                : null,
+          }
+        : {
+            code: 'NO_ANSWER',
+            message:
+              objectivesQuery.error instanceof Error
+                ? objectivesQuery.error.message
+                : String(objectivesQuery.error),
+            reasonCode: null,
+          }
+
+  // The comparison of objectives is open because someone opened it, on a run
+  // that has ended. A run that is still going closes it — so that when that
+  // run ends nothing opens, and nothing is asked, by itself.
+  useEffect(() => {
+    setObjectives((state) => objectivesWhileRun(state, runData === null ? null : runEnded))
+  }, [runData, runEnded, objectives.open])
+
   // a run that has ENDED changed what the experiment and the list say about it
   const endedRef = useRef<string | null>(null)
   useEffect(() => {
@@ -245,6 +315,16 @@ export function ExperimentsWorkspace() {
         ...INITIAL_COMPARE,
         detail: state.detail,
         selectedCaseId: firstCase,
+      }))
+      // another run is another comparison of objectives too: the question
+      // stays, what was selected and listed in the other run does not
+      setObjectives((state) => ({
+        ...state,
+        selectedCaseId: null,
+        pairCaseId: null,
+        filter: 'ALL',
+        sort: 'ORDER',
+        search: '',
       }))
     } else if (!choseRef.current && compare.selectedCaseId !== firstCase) {
       setCompare((state) => ({ ...state, selectedCaseId: firstCase }))
@@ -324,6 +404,9 @@ export function ExperimentsWorkspace() {
       setCreating(false)
       dispatch({ type: 'RESET' })
       setProblem(null)
+      // another experiment: nothing of the comparison of objectives that was
+      // open — its view, its axes, its conditions — is carried into this one
+      setObjectives(INITIAL_OBJECTIVES)
       openExperiment(payload.experimentId)
     },
     onError: (error, v) => {
@@ -361,6 +444,10 @@ export function ExperimentsWorkspace() {
       void qc.invalidateQueries({ queryKey: ['experiments', 'list'] })
       if (openRef.current !== v.experimentId) return
       setProblem(null)
+      // a run that was just registered has no comparison of objectives: the
+      // view that was open on another run is closed NOW — a run that is over
+      // before it is first read must not find it open either
+      setObjectives((state) => objectivesWhileRun(state, false))
       // no second run is offered until the experiment itself lists this one
       setRegistered({ experimentId: v.experimentId, runId: payload.runId })
       setChosenRunId(payload.runId)
@@ -401,8 +488,47 @@ export function ExperimentsWorkspace() {
     setCreating(false)
     setHistoryOpen(false)
     setProblem(null)
+    if (experimentId !== openId) setObjectives(INITIAL_OBJECTIVES)
     openExperiment(experimentId)
   }
+  const objectivesProps: ObjectivesProps | null =
+    !objectives.open || openId === null || runId === null
+      ? null
+      : {
+          experimentId: openId,
+          runId,
+          mineName: experiment.data?.snapshot.scenario.name ?? null,
+          currency: experiment.data?.units.currency ?? null,
+          answer: objectivesAnswer?.view ?? null,
+          pending: objectivesAsked && objectivesQuery.isFetching && objectivesAnswer === null,
+          refreshing: objectivesQuery.isFetching && objectivesAnswer !== null,
+          problem: objectivesProblem,
+          state: objectives,
+          onChange: (patch) => setObjectives((state) => ({ ...state, ...patch })),
+          // the form becomes the question that is asked — when it is one
+          onApply: () =>
+            setObjectives((state) => {
+              const made = questionOf(state.form).question
+              return made === null ? state : { ...state, applied: made, pairCaseId: null }
+            }),
+          // the two conditions are released; the axes stay as they are
+          onResetConditions: () =>
+            setObjectives((state) => ({
+              ...state,
+              form: { ...state.form, minNpvText: '', maxDayText: '' },
+              applied: { ...state.applied, minPlanningNpv: null, maxFirstProductionDay: null },
+              pairCaseId: null,
+            })),
+          // the file is the server's own answer to the applied question, byte for byte
+          onSave: () => {
+            if (objectivesAnswer === null) return
+            saveFile(
+              new Blob([objectivesAnswer.text], { type: 'application/json' }),
+              objectivesFilename(openId, runId, question),
+            )
+          },
+          onAsk: () => void objectivesQuery.refetch(),
+        }
   const newBlocked =
     mineId === null
       ? 'Open a mine to define an experiment on it.'
@@ -490,6 +616,8 @@ export function ExperimentsWorkspace() {
         if (patch.selectedCaseId !== undefined) choseRef.current = true
         setCompare((state) => ({ ...state, ...patch }))
       }}
+      objectives={objectivesProps}
+      onObjectivesOpen={(shown) => setObjectives((state) => ({ ...state, open: shown }))}
       layout={layout}
     />
   ) : experiment.isError ? (
@@ -541,11 +669,21 @@ export function ExperimentsWorkspace() {
         </div>
       )}
       <StatusLine
-        checkedAt={Math.max(history.dataUpdatedAt, experiment.dataUpdatedAt, run.dataUpdatedAt)}
-        unanswered={[history, experiment, run].some(
+        checkedAt={Math.max(
+          history.dataUpdatedAt,
+          experiment.dataUpdatedAt,
+          run.dataUpdatedAt,
+          objectivesAsked ? objectivesQuery.dataUpdatedAt : 0,
+        )}
+        unanswered={[history, experiment, run, ...(objectivesAsked ? [objectivesQuery] : [])].some(
           (query) => query.isError && !(query.error instanceof ApiError),
         )}
-        refreshing={history.isFetching || experiment.isFetching || run.isFetching}
+        refreshing={
+          history.isFetching ||
+          experiment.isFetching ||
+          run.isFetching ||
+          (objectivesAsked && objectivesQuery.isFetching)
+        }
         onRefresh={() => void qc.invalidateQueries({ queryKey: ['experiments'] })}
       />
     </section>

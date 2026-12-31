@@ -13,6 +13,8 @@ geology.
     GET  /experiments/{experiment_id}/runs/{run_id}        state, progress, results
     POST /experiments/{experiment_id}/runs/{run_id}/cancel cooperative cancel
     GET  /experiments/{experiment_id}/runs/{run_id}/export a run that has ended, as a file
+    GET  /experiments/{experiment_id}/runs/{run_id}/objectives   two objectives over a
+                                                           run that has ended (rule 239)
 
 Only the first two routes name a scenario: an experiment is read, run again and
 cancelled from what the experiment store keeps, whether the scenario it was
@@ -26,9 +28,20 @@ another request is 409 ``EXPERIMENT_REQUEST_KEY_CONFLICT``.
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+import re
+from typing import Annotated, Any, Final, Literal
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Response, status
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from fastapi.exceptions import RequestValidationError
 from pydantic import TypeAdapter, ValidationError
 
@@ -38,6 +51,7 @@ from minegen.core.models import ErrorDetail
 from minegen.experiments.definitions import ExperimentRequest
 from minegen.experiments.design import DESIGN_KIND, DesignExperimentRequest
 from minegen.experiments.errors import ExperimentError
+from minegen.experiments.objectives import MetricKey, ObjectivesQuery, ObjectivesView
 from minegen.experiments.records import (
     DesignCandidatesView,
     DesignRunView,
@@ -329,3 +343,162 @@ def export_run(
         media_type=exported.media_type,
         headers={"Content-Disposition": f'attachment; filename="{exported.filename}"'},
     )
+
+
+#: the parameters of the objectives question — every one of them, and no other
+_OBJECTIVE_PARAMETERS: Final = ("x", "y", "minPlanningNpv", "maxFirstProductionDay")
+#: a bound as it is written: a JSON number (no sign but a minus, no blank, no
+#: separator) — what was applied is what was typed
+_JSON_NUMBER: Final = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
+
+
+def _vanishes(text: str) -> bool:
+    """Written as a number that is not zero, and zero once it is a double
+    (``1e-400``, ``-2e-324``). Such a bound would be applied as 0 — and a
+    negative number of days would pass as day 0 — which is not what was
+    written."""
+    mantissa = re.split("[eE]", text, maxsplit=1)[0]
+    return float(text) == 0.0 and any(digit in "123456789" for digit in mantissa)
+
+
+def _query_problems(request: Request) -> list[dict[str, Any]]:
+    """What the declared parameters cannot say of a query string: a
+    parameter the question does not have (a list of cases, a weight, a
+    target), a parameter given twice, a bound that is not written as one
+    number, and a bound that is not 0 as written and is 0 as a number."""
+    given = request.query_params.multi_items()
+    names = [name for name, _value in given]
+    problems: list[dict[str, Any]] = []
+    for name in dict.fromkeys(names):
+        if name not in _OBJECTIVE_PARAMETERS:
+            problems.append(
+                {
+                    "type": "extra_forbidden",
+                    "loc": ("query", name),
+                    "msg": "not a parameter of this question: it takes "
+                    + ", ".join(_OBJECTIVE_PARAMETERS)
+                    + " and nothing else",
+                }
+            )
+        elif names.count(name) > 1:
+            problems.append(
+                {
+                    "type": "value_error",
+                    "loc": ("query", name),
+                    "msg": "given more than once: one value is one question",
+                }
+            )
+    for name, value in given:
+        bound = name in _OBJECTIVE_PARAMETERS[2:] and names.count(name) == 1
+        if bound and _JSON_NUMBER.fullmatch(value) is None:
+            problems.append(
+                {
+                    "type": "value_error",
+                    "loc": ("query", name),
+                    "msg": "a bound is one finite number written as a JSON number "
+                    "(leave the parameter out for no condition)",
+                }
+            )
+        elif bound and _vanishes(value):
+            problems.append(
+                {
+                    "type": "value_error",
+                    "loc": ("query", name),
+                    "msg": "this bound is not 0 as it is written and is 0 as a number: "
+                    "it is too small to be applied as written (0 is a bound of its own)",
+                }
+            )
+    return problems
+
+
+@router.get("/{experiment_id}/runs/{run_id}/objectives")
+def get_run_objectives(
+    experiment_id: str,
+    run_id: str,
+    request: Request,
+    svc: Service,
+    x: Annotated[
+        MetricKey,
+        Query(description="The objective on the X axis: a key of the response's ``metrics``."),
+    ],
+    y: Annotated[MetricKey, Query(description="The objective on the Y axis; another one than x.")],
+    min_planning_npv: Annotated[
+        float | None,
+        Query(
+            alias="minPlanningNpv",
+            allow_inf_nan=False,
+            description=(
+                "Optional condition: a planning NPV of AT LEAST this amount, in the currency "
+                "of the capture; the bound is included. A negative amount is a bound."
+            ),
+        ),
+    ] = None,
+    max_first_production_day: Annotated[
+        float | None,
+        Query(
+            alias="maxFirstProductionDay",
+            ge=0,
+            allow_inf_nan=False,
+            description=(
+                "Optional condition: first production on day AT MOST this, in days; the "
+                "bound is included."
+            ),
+        ),
+    ] = None,
+) -> ObjectivesView:
+    """Two objectives over ONE run of THIS experiment that has ENDED
+    (rule 239), from its stored records alone: which cases can be compared
+    (``ELIGIBLE``), which have no number this question needs
+    (``UNAVAILABLE``, with the stored state and reason), which are outside a
+    condition that was set (``OUTSIDE``, with the bound and the value), and —
+    when at least two can be compared (``state: READY``) — which are not
+    dominated. A dominates B when it is at least as good in both objectives
+    and strictly better in one, on the stored numbers as they are: no
+    rounding, no tolerance, no weight, no score, no rank. With fewer than
+    two comparable cases the state is ``INSUFFICIENT`` and nothing is judged.
+
+    A non-dominated case is not a recommendation, an optimum or a statement
+    about safety. Nothing is evaluated, no mine is read and nothing is
+    written. Both conditions are optional (a parameter left out is no
+    condition; ``0`` is a condition) and are applied whichever objectives
+    are chosen; set together, both must hold.
+
+    422 for a key that is not an objective, twice the same objective, a
+    parameter this question does not have or one given twice, a bound that
+    is empty, not a finite number, too small to be told from 0 as a number
+    (``1e-400``), or a negative number of days. 404 for a
+    run this experiment does not have. 409 ``EXPERIMENT_RUN_NOT_FINISHED``
+    while the run has not ended; 409 ``EXPERIMENT_RECORD_DAMAGED`` when the
+    record of the run is not the record it was registered as; 409
+    ``EXPERIMENT_OBJECTIVES_UNAVAILABLE`` (``reasonCode``:
+    ``CONTRACT_UNSUPPORTED`` / ``CURRENCY_NOT_ESTABLISHED``) when the run can
+    be read and its objectives cannot be compared here, and (``reasonCode``:
+    ``ECONOMICS_NOT_CONFIGURED``, with the names in ``amounts``) when the
+    run was registered on inputs without economic assumptions and THIS
+    question names an amount — an objective in the currency or the
+    planning-NPV bound; the same run answers a question that names none.
+    The run itself and its export answer as before."""
+    problems = _query_problems(request)
+    if not problems and x == y:
+        problems.append(
+            {
+                "type": "value_error",
+                "loc": ("query", "y"),
+                "msg": "the two objectives are the same one: a comparison takes two",
+            }
+        )
+    if problems:
+        raise RequestValidationError(problems)
+    query = ObjectivesQuery(
+        x=x,
+        y=y,
+        # (a bound written ``-0`` is the bound 0)
+        min_planning_npv=None if min_planning_npv is None else min_planning_npv + 0.0,
+        max_first_production_day=(
+            None if max_first_production_day is None else max_first_production_day + 0.0
+        ),
+    )
+    try:
+        return svc.objectives(experiment_id, run_id, query)
+    except Exception as exc:
+        raise _fail(exc) from exc

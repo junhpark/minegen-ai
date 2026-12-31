@@ -15,6 +15,7 @@ __all__ = [
     "ExperimentInputsDamagedError",
     "ExperimentLimitExceededError",
     "ExperimentNotFoundError",
+    "ExperimentObjectivesUnavailableError",
     "ExperimentQueueFullError",
     "ExperimentRecordDamagedError",
     "ExperimentRequestKeyConflictError",
@@ -138,6 +139,29 @@ class ExperimentContractUnsupportedError(ExperimentError):
     under another."""
 
     code = "EXPERIMENT_CONTRACT_UNSUPPORTED"
+    http_status = 409
+
+
+class ExperimentObjectivesUnavailableError(ExperimentError):
+    """The objectives of a run are not compared here although the run can be
+    read (Phase 24E, rule 239): ``reasonCode`` says why.
+
+    ``CONTRACT_UNSUPPORTED`` — the run was recorded under a store format or
+    an evaluation contract this build does not read: what its numbers mean is
+    not what this build's numbers mean, so they are not held against one
+    another. ``CURRENCY_NOT_ESTABLISHED`` — the record of the capture the run
+    names cannot be read as that capture (or it names no currency while the
+    run holds amounts): the currency of its amounts is not known, and an
+    answer states amounts — refused whatever the question.
+    ``ECONOMICS_NOT_CONFIGURED`` — the capture reads and holds no economic
+    assumptions, so the run stores no amount and has no currency, and THIS
+    question names an amount (``amounts``: an objective in the currency, or
+    the planning-NPV bound): a question that names none is answered.
+
+    ONLY the comparison is refused. The run, its history and its export
+    answer as they did; nothing is repaired, guessed or evaluated."""
+
+    code = "EXPERIMENT_OBJECTIVES_UNAVAILABLE"
     http_status = 409
 
 

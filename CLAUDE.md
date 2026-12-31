@@ -4383,3 +4383,107 @@ code, the code and the rule win and the map is corrected.
          experiment, which is asked again while such a run is going; and a
          re-read the server refuses is SAID beside the last answer — never
          left looking current, never asked for again and again.
+239. Objectives of an ended run (Phase 24E; `docs/architecture.md`
+     "Objectives of an ended run", `docs/api.md` "Objectives of an ended
+     run").
+     (a) ONE RUN, TWO OBJECTIVES, FROM WHAT IS STORED. The question is asked
+         of ONE run that has ENDED, through the one verified reading every
+         shown or exported run goes through (`ExperimentService._shown`).
+         Nothing is evaluated, no mine is read and nothing is written because
+         it is asked: no new record, format, setting, job, worker, package or
+         browser storage. A run that has not ended is refused (409
+         `EXPERIMENT_RUN_NOT_FINISHED`), never answered in part.
+     (b) THE DICTIONARY IS FIVE STORED QUANTITIES. `firstProductionDay` MIN,
+         `planningNpv` MAX, `undiscountedNetCashflow` MAX, `planningIrr` MAX
+         (a number only while its status is `DEFINED`), `mineDurationDays`
+         MIN. Tonnes, grade, recovery, dilution, unit cost, ventilation,
+         energy, carbon, safety, ground stability and equipment use are
+         LISTED as unsupported with the reason; none is estimated from
+         another number, and a new objective needs a stored comparable value
+         first.
+     (c) A ROW IS DECIDED IN ONE ORDER: UNAVAILABLE (not completed, no
+         available outcome, or a number this question needs is not a real
+         finite number — an objective, or the quantity of a condition that is
+         set) → OUTSIDE (a reader's condition fails; every one it fails is
+         said with bound and value) → ELIGIBLE. `total = unavailable +
+         outside + eligible`. A missing number is never 0 and nothing is
+         converted into one — on the way from the disk as well: a stored
+         case result is read as it is WRITTEN (strict JSON), so a text or a
+         boolean where a number is stored (`"697172.98"`, `true`) is a
+         DAMAGED row in the comparison, the run view and both exports, never
+         a number. The two conditions (`minPlanningNpv` at least,
+         `maxFirstProductionDay` at most, both included, `0` is a condition)
+         are a reader's, never a statement that a design is impossible.
+     (d) DOMINANCE IS ON THE STORED NUMBERS, OR NOT AT ALL. Among the
+         ELIGIBLE rows A dominates B when it is at least as good in both
+         objectives and strictly better in one — no rounding, tolerance,
+         normalisation, difference against the baseline, weight, score or
+         rank. Equal rows are both kept; a dominated row names EVERY
+         dominator in the order of the run. Fewer than two eligible rows is
+         `INSUFFICIENT`: nothing is judged and one row alone is never the
+         better one. A tolerance belongs to REPRODUCING a number in a
+         verification tool, never to a judgement.
+     (e) NO RECOMMENDATION. No weighted sum, composite score, rank inside the
+         non-dominated set, "best", "optimal", "recommended" or "safe" — in
+         the answer, in a parameter or on the screen. A run whose compared
+         cases all have a negative planning NPV says so beside the result.
+         Weights and preferences are a later decision that needs comparable
+         recovery, economic assumptions and outside constraints first.
+     (f) A REFUSAL OF THE COMPARISON ALONE. A run of a store format or
+         evaluation contract this build does not read, or whose capture
+         record — and with it the currency of its amounts — cannot be read,
+         is 409 `EXPERIMENT_OBJECTIVES_UNAVAILABLE` with `reasonCode`
+         (`CONTRACT_UNSUPPORTED` / `CURRENCY_NOT_ESTABLISHED`): the run, its
+         history and its export answer as before. Each is a check of the
+         records themselves, never read out of a warning text. A result that
+         does not read as published is a DAMAGED row without a number; a run
+         record that is not what was registered is refused as everywhere.
+         AN AMOUNT HAS A UNIT, OR IT IS NOT ANSWERED: the unit of the planning
+         NPV, the cashflow and the NPV bound is the currency of the capture.
+         A capture without economic assumptions names none and its runs store
+         no amount; of such a run a question that NAMES an amount — an
+         objective in the currency, or `minPlanningNpv` (`0` included) — is
+         refused with `ECONOMICS_NOT_CONFIGURED` and the names (`amounts`),
+         never answered as cases that lack a value under a bound without a
+         unit, and a question that names none (schedule objectives, a bound
+         in days, a rate — `NOT_CONFIGURED` row by row, as stored) is
+         answered with no currency. Amounts under a capture that names no
+         currency are `CURRENCY_NOT_ESTABLISHED` for every question. No
+         currency and no amount is ever assumed, and the pure module holds
+         the same line (`objectives_view` raises rather than state one).
+     (g) THE QUESTION IS WRITTEN STRICTLY. Two different supported keys; a
+         bound is one finite JSON number (no blank, `+`, separator, `inf`,
+         `nan`; days never negative; not a number that is not 0 as written
+         and 0 as a double — `-1e-400` is no day 0); a parameter the question
+         does not have or one given twice is 422. What was applied is what
+         was typed, and the answer states it. The workspace holds the same
+         line BEFORE it gives a number its one spelling: a text written as
+         not 0 that a double holds as 0 is a problem beside the field —
+         nothing is asked for it by a button or by Enter, it is never the
+         applied bound `0`, and the answer below it is called the earlier
+         one and is not saved.
+     (h) THE BROWSER DECIDES NOTHING. Eligibility, dominance and the reasons
+         are the server's; the view draws them (a structural test reads the
+         source for any use of a direction beyond its label). The view is
+         opened by the reader, on a run that has ended: another experiment
+         starts without it, a run that is registered or still going closes
+         it, and nothing opens it — or asks — when that run ends. One key
+         holds experiment, run, objectives and conditions; an answer is shown
+         only while it answers the question on the screen, is not kept after
+         the view is left and is not asked for again by focus or a timer. Sorting, filtering and searching change
+         the LIST: the comparison, its counts and every dominator stay those
+         of the whole run. A state is a shape and a word as well as a colour;
+         the baseline is a frame, a selection a ring drawn in a layer that is
+         no button (the points keep the order of the run, so the Tab order
+         does not move with the selection); an axis tick is labelled with the
+         value it stands at; the keyboard goes into a pair when the person
+         opens one and back to something that is still on the page. The
+         saved analysis is the server's answer, byte for byte, and is not
+         saved while the form differs from what was applied.
+     (i) THE REFERENCE IS OUTSIDE THE PROGRAM. The 54 fixed answers (nine
+         runs × six questions) are held by
+         `scripts/phase24_objectives_reference.py` against a decision written
+         separately from the application's, and the tool must fail on what it
+         is for (its self-test plants each kind of error on copies). The
+         reference file is never written by the repository and never
+         committed; no expected value is ever adjusted to an answer.

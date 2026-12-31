@@ -27,6 +27,10 @@ What this package owns — and it is all it owns:
   wrong out;
 * ``export``: a run that has ended as ONE document, and that document as
   rows — from the stored records, nothing evaluated and nothing re-derived;
+* ``objectives`` (Phase 24E, rule 239): two objectives over ONE ended run —
+  which of its cases can be compared, which are outside a condition a reader
+  set and which are not dominated. From the stored numbers as they are: no
+  weight, no score, no rank, no recommendation;
 * ``ports``: what it needs from outside to do that — somewhere to keep
   records (``RunStore``) and, for a design run, somebody who designs a
   candidate again (``CandidateWorkshop``) — as interfaces. It implements
@@ -36,7 +40,8 @@ What it never does: it opens no file and knows no directory, reaches no
 service and no store, sends no request, and calculates nothing of a mine —
 every number of a case comes from ``minegen.analysis.evaluation`` (BE-05: the
 names in that module's ``__all__`` and nothing else of the engines), and the
-only arithmetic here is the plain difference of two such numbers.
+only arithmetic here is the plain difference of two such numbers (and
+``objectives`` only COMPARES them: nothing is added, scaled or rounded).
 
 The service layer captures the inputs, keeps and restores them, and hands
 this package a snapshot — or a workshop — and a store

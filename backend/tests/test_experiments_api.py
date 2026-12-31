@@ -535,6 +535,114 @@ def test_a03_no_world_and_no_assumptions_are_captured_as_they_are(
     mine.close()
 
 
+def test_review_71_02_a_real_capture_without_assumptions_answers_no_question_about_an_amount(
+    evaluation_mines: Mines, tmp_path: Path
+) -> None:
+    """Independent review of PR #71 (71-02), on real captures of ONE mine:
+    first with its assumptions (the control), then with ``economics.json``
+    gone — the two cases of the review, run by the real service each time.
+
+    Without assumptions the run stores no amount and has no currency. Asked
+    for an amount — an objective in the currency, or the planning-NPV bound —
+    it answered 200 with cases that merely lack a value (``NO_VALUE``) under
+    a bound without a unit, and the stored reason was lost. Now THAT question
+    is refused with the cause; a question that names no amount is answered;
+    the run and its exports are as they were; and with assumptions every one
+    of the questions is answered in the currency, 0 and a bound below zero
+    being bounds. Asking evaluates nothing and leaves the mine as it is."""
+    mine = copy_of(evaluation_mines["longhole"], tmp_path / "copy")
+    stack = ExperimentStack(mine.store, tmp_path / "experiments")
+    cases = [{"label": "BASE", "factors": {}}, {"factors": {"developmentCost": 1.2}}]
+    priced = stack.created(mine.sid, name="with assumptions", cases=cases)
+    assert priced["units"]["currency"] == "USD"
+    priced_run = stack.finished(priced["experimentId"])
+    (mine.root / "economics.json").unlink()
+    bare = stack.created(mine.sid, name="without assumptions", cases=cases)
+    assert bare["units"]["currency"] is None and bare["snapshot"]["currencyCode"] is None
+    bare_run = stack.finished(bare["experimentId"])
+    assert priced_run["status"] == bare_run["status"] == "SUCCEEDED"
+    for case in bare_run["cases"]:
+        assert case["outcome"]["status"] == "AVAILABLE"
+        assert case["outcome"]["reason"] == "Planning economics is not configured."
+        assert case["outcome"]["planningNpv"] is None
+        assert case["outcome"]["undiscountedNetCashflow"] is None
+
+    def ask(run: dict[str, Any], **question: Any) -> Any:
+        url = f"/api/v1/experiments/{run['experimentId']}/runs/{run['runId']}/objectives"
+        return stack.client.get(url, params=question)
+
+    day, life, npv = "firstProductionDay", "mineDurationDays", "planningNpv"
+    cash, rate = "undiscountedNetCashflow", "planningIrr"
+    amounts: list[tuple[dict[str, Any], list[str]]] = [
+        ({"x": day, "y": npv}, [npv]),
+        ({"x": cash, "y": life}, [cash]),
+        ({"x": npv, "y": cash}, [npv, cash]),
+        ({"x": day, "y": life, "minPlanningNpv": "0"}, ["minPlanningNpv"]),
+        ({"x": day, "y": life, "minPlanningNpv": "-25.5"}, ["minPlanningNpv"]),
+        ({"x": day, "y": rate, "minPlanningNpv": "0"}, ["minPlanningNpv"]),
+    ]
+    before = state(mine)
+    files = stack.files()
+    with _counted(runner_module, "evaluate_case") as evaluations:
+        # -- without assumptions ------------------------------------------------- #
+        for question, names in amounts:
+            refused = ask(bare_run, **question)
+            assert refused.status_code == 409, (question, refused.text[:300])
+            detail = refused.json()["detail"]
+            assert detail["code"] == "EXPERIMENT_OBJECTIVES_UNAVAILABLE", detail
+            assert detail["reasonCode"] == "ECONOMICS_NOT_CONFIGURED", detail
+            assert detail["amounts"] == names and detail["snapshotId"] == bare_run["snapshotId"]
+            assert "holds no economic assumptions" in detail["message"]
+            assert not {"rows", "state", "coverage", "constraints"} & set(detail)
+        schedule = ask(bare_run, x=day, y=life)
+        assert schedule.status_code == 200, schedule.text[:300]
+        answer = schedule.json()
+        assert answer["state"] == "READY" and answer["coverage"]["eligible"] == 2
+        assert answer["source"]["currencyCode"] is None
+        assert answer["constraints"] == {"minPlanningNpv": None, "maxFirstProductionDay": None}
+        assert all(row["values"][npv] is None for row in answer["rows"])
+        by_day = ask(bare_run, x=day, y=life, maxFirstProductionDay="0").json()
+        assert by_day["constraints"]["maxFirstProductionDay"]["unit"] == "d"
+        assert by_day["coverage"]["outside"] == 2
+        # a rate is no amount: answered, row by row, as it was stored
+        by_rate = ask(bare_run, x=day, y=rate).json()
+        assert by_rate["state"] == "INSUFFICIENT"
+        for row in by_rate["rows"]:
+            assert [(r["metric"], r["status"], r["reason"]) for r in row["reasons"]] == [
+                (rate, "NOT_CONFIGURED", None)
+            ]
+        # the run and its two exports are as they were
+        again = stack.run(bare_run["experimentId"], bare_run["runId"])
+        assert again.status_code == 200 and again.json() == bare_run
+        for fmt in ("json", "csv"):
+            exported = stack.client.get(
+                f"/api/v1/experiments/{bare_run['experimentId']}/runs/{bare_run['runId']}/export",
+                params={"format": fmt},
+            )
+            assert exported.status_code == 200, (fmt, exported.text[:300])
+        # -- the control: the same mine, captured WITH its assumptions ------------- #
+        for question, names in amounts:
+            answered = ask(priced_run, **question)
+            assert answered.status_code == 200, (question, answered.text[:300])
+            document = answered.json()
+            assert document["source"]["currencyCode"] == "USD"
+            bound = document["constraints"]["minPlanningNpv"]
+            assert (bound is None) == ("minPlanningNpv" not in names)
+            if bound is not None:
+                assert bound["unit"] == "USD"
+                assert bound["value"] == float(question["minPlanningNpv"])
+            for axis in (document["x"], document["y"]):
+                if axis["key"] in (npv, cash):
+                    assert axis["unit"] == "USD"
+        priced_schedule = ask(priced_run, x=day, y=life).json()
+        assert priced_schedule["state"] == "READY"
+        assert priced_schedule["source"]["currencyCode"] == "USD"
+    assert evaluations == [], "asking evaluated a case"
+    assert state(mine) == before and stack.files() == files
+    stack.close()
+    mine.close()
+
+
 # --------------------------------------------------------------------------- #
 # A04 — kept inputs that are not what was kept
 # --------------------------------------------------------------------------- #

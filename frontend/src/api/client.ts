@@ -74,6 +74,9 @@ import type {
   ExperimentPage,
   ExperimentRequest,
   ExperimentView,
+  ObjectivesAnswer,
+  ObjectivesQuestion,
+  ObjectivesView,
   RunView,
 } from '@/types/experiments'
 
@@ -143,6 +146,17 @@ async function requestStatus<T>(
   })
   if (!res.ok) throw await apiErrorOf(res)
   return { status: res.status, payload: (await res.json()) as T }
+}
+
+/** A JSON answer WITH the text it was sent as: a caller that hands the answer
+ * on as a file hands on the server's bytes, never a re-serialization. */
+async function requestWithText<T>(path: string): Promise<{ payload: T; text: string }> {
+  const res = await fetch(`${API_BASE_URL}${API_PREFIX}${path}`, {
+    headers: { 'content-type': 'application/json' },
+  })
+  if (!res.ok) throw await apiErrorOf(res)
+  const text = await res.text()
+  return { payload: JSON.parse(text) as T, text }
 }
 
 /** A downloaded file: the raw bytes plus the server-declared filename. */
@@ -485,6 +499,25 @@ export const api = {
       {},
       `experiment-${experimentId}-run-${runId}.${format}`,
     ),
+  /** Phase 24E (rule 239): two objectives over ONE ended run, decided by the
+   * backend from the stored records — which cases are compared and which are
+   * dominated. A read: nothing is evaluated or written. Both axes are always
+   * sent; a bound is sent only when it is set. */
+  getExperimentRunObjectives: async (
+    experimentId: string,
+    runId: string,
+    question: ObjectivesQuestion,
+  ): Promise<ObjectivesAnswer> => {
+    const params = new URLSearchParams({ x: question.x, y: question.y })
+    if (question.minPlanningNpv !== null) params.set('minPlanningNpv', question.minPlanningNpv)
+    if (question.maxFirstProductionDay !== null) {
+      params.set('maxFirstProductionDay', question.maxFirstProductionDay)
+    }
+    const { payload, text } = await requestWithText<ObjectivesView>(
+      `/experiments/${experimentId}/runs/${runId}/objectives?${params.toString()}`,
+    )
+    return { view: payload, text }
+  },
   generateNetwork: (id: string) =>
     request<NetworkPayload>(`/scenarios/${id}/network/generate`, { method: 'POST' }),
   getNetwork: (id: string) => request<NetworkPayload>(`/scenarios/${id}/network`),

@@ -3007,3 +3007,92 @@ Limits of this PR, on purpose: exactly two candidates and one baseline; no
 shaft; one candidate at a time; no ranking, recommendation or optimisation of
 candidates (24E is a separate decision); the experiment list answers the
 latest run of an experiment, not how many it has.
+
+## Objectives of an ended run — a comparison read from what is stored (Phase 24E, rule 239)
+
+24C + 24D put the cases of a run side by side. 24E answers one more question
+of the same stored run: taking TWO of its numbers as objectives, which cases
+can be compared at all, which are outside a condition the reader set, and
+which are not dominated by another. It adds one pure module, one read route
+and one view; no record format, no setting, no job, no worker, no package and
+no stored byte is new.
+
+```mermaid
+flowchart TD
+    Q["GET /experiments/{id}/runs/{runId}/objectives?x&y&minPlanningNpv&maxFirstProductionDay"] --> V["the route: two different supported keys, bounds written as one finite number, no other parameter"]
+    V --> S["ExperimentService.objectives"]
+    S --> R["_shown — the ONE verified reading of a run (record, inputs, lineage, final record, published results)"]
+    R --> T{"ended? contract read here? capture readable? an amount asked for has its currency?"}
+    T -- no --> X["409 RUN_NOT_FINISHED / OBJECTIVES_UNAVAILABLE (reasonCode)"]
+    T -- yes --> D["experiments/objectives.py — pure: rows → UNAVAILABLE · OUTSIDE · ELIGIBLE → dominance on the stored numbers"]
+    D --> A["ObjectivesView (experiment-objectives-v1)"]
+    A --> U["frontend/src/experiments: plot · table · pair — a display of the answer"]
+    A --> F["'Save the analysis as JSON' = the bytes of this answer"]
+```
+
+| owner | decides | may not |
+| --- | --- | --- |
+| `experiments/objectives.py` | the dictionary of objectives, what a row is (in the order UNAVAILABLE → OUTSIDE → ELIGIBLE), READY / INSUFFICIENT, dominance, the answer document — pure | open a store, a mine or a clock; round, normalise, weigh, score or rank |
+| `services/experiment_service.py` (`objectives`) | that the run is read as every shown or exported run is, that it has ended, that its contracts are read by this build and that its capture — and so its currency — is established | decide a row; evaluate anything; write anything |
+| `api/experiments.py` (`get_run_objectives`) | what a question may be written as (422 otherwise) | add a parameter the decision does not have |
+| `frontend/src/experiments/objectives.ts`, `objectivesPlot.tsx`, `ObjectivesView.tsx` | how the answer looks: which marks, which words, which row is open | decide eligibility or dominance (a test reads the source for any use of a direction beyond its label), keep an answer for another question, persist anything |
+
+**Why the server decides, and the browser does not.** The comparison is a
+statement about stored numbers at their full precision. A browser that
+recomputed it would compare what it was sent after JSON parsing and what it
+shows after formatting, and two screens could disagree about one run. So the
+answer names, for every row, what it is and who dominates it; the view only
+draws that. The frontend fixture is an answer of the real service
+(`python -m tests.objectives_fixture`), and a backend test holds the file
+equal to what the service answers.
+
+**Why a typed refusal of its own.** A run recorded under another evaluation
+contract can still be shown and exported — it is what it was. Its numbers
+cannot be held against one another HERE, because this build does not know
+what they mean; the same holds when the capture a run names cannot be read,
+and with it the currency of every amount. `EXPERIMENT_OBJECTIVES_UNAVAILABLE`
+refuses the comparison alone and says which of the two it is
+(`reasonCode`); the reading of the run is untouched. Neither is decided from
+a warning text: each is a check of the records themselves.
+
+**Why an amount is answered with its unit or not at all.** The unit of the
+planning NPV, the cashflow and the NPV bound is the currency of the capture.
+A mine captured WITHOUT economic assumptions has none, and its runs store no
+amount. Answering "first production against planning NPV" of such a run as
+"no case has a value" — and accepting an NPV bound that has no unit — says
+something true of every row and hides the one fact that explains it. So the
+service asks the question what in it is an amount
+(`ObjectivesQuery.amounts`): a question that names one is refused with
+`ECONOMICS_NOT_CONFIGURED` and the names, a question that names none (two
+schedule objectives, a bound in days, a rate that is `NOT_CONFIGURED` row by
+row) is answered with no currency, and the view then says why no amount is
+offered. This is the third reason code of the same refusal, and the only one
+that depends on the QUESTION: the two others hold for the run whatever is
+asked. The pure module holds the same line — it raises rather than build an
+answer that states an amount, or a bound on one, without a currency.
+
+**Why no weights, score or recommendation.** Dominance needs no judgement
+about how much a day is worth in money. A weighted sum, a rank inside the
+non-dominated set or "the best case" all need exactly that judgement, which
+the program does not have. The answer therefore stops at the set; the screen
+never says optimum, recommended or safe, and a run in which every compared
+case has a negative planning NPV says so beside the result.
+
+**The view.** It is opened by the reader, from an ended run (Analysis ›
+Experiments › the run › "Objective comparison"), and asks only then. One request key
+holds the experiment, the run, both objectives and both conditions; an answer
+is shown only while it answers the question on the screen (a late answer for
+another run or another condition is never drawn), is not kept after the view
+is left, and is not asked for again on focus or by a timer. Conditions are
+typed, then applied; while what is typed differs from what was applied the
+result says so and the file cannot be saved. What is typed is judged as it
+is TYPED, before a number is given its one spelling for the request: a text
+written as not 0 that a double holds as 0 (`1e-400`) is a problem beside the
+field, as the server's 422 is for the same text — never the bound `0`. A dominated row opens a pair —
+the row and ONE of the rows the server named — with both stored values of
+both objectives and whether they are the same number.
+
+Limits, on purpose: one run at a time (no comparison across runs or
+experiments), two objectives, two conditions, the five stored quantities of
+the dictionary. Rollback is the removal of the entry point in
+`ExperimentDetail.tsx` and of the route; nothing stored refers to either.
