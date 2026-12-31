@@ -129,7 +129,10 @@ context, so it stays a clean FEATURE canary.
 
 Success prints only `PASS name (elapsed)`, counts and the summary line;
 failure prints the failed step, the failed test ids, the first actionable
-traceback and the log path. Everything else lives in `backend/.verification/`
+traceback and the log path. The one gate that is said WHILE it runs is the
+browser e2e (`pytest-e2e`): a line when a test starts, a line when it ends,
+each with the seconds since the gate started — see "The browser e2e job: its
+time limit and what it prints". Everything else lives in `backend/.verification/`
 (git-ignored): `<mode>-<step>.log`, `<mode>-pytest.xml`,
 `verification-summary.json` (`mode`, `gitHead`, `gitDirty`, `elapsedSeconds`,
 `fullAuthority`, `authority`, `sourceIdentity`, `ci`, backend / frontend gate
@@ -500,6 +503,80 @@ itself refuses a run that executed nothing or skipped anything
 (`E2E_NOT_EXECUTED` / `E2E_SKIPPED:<n>`). The whole local `verify.py full`
 runs the gate too (after the frontend gates), so a local FULL and the CI
 aggregate judge the same gate list.
+
+### The browser e2e job: its time limit and what it prints
+
+`full-e2e` is the one job with `timeout-minutes`, because it is the one whose
+gate can wait on a browser for ever; without a limit such a run holds a runner
+for GitHub's default six hours. The limit says nothing about the suite — the
+gate is judged on its tests (`pytest-e2e`, above).
+
+The limit was 60 until the run on `main` after PR #71 (`debe0e4`, workflow run
+52921881648) was cut off there: `FULL e2e` **cancelled**, and `Release
+Authority` withheld (`MISSING pytest-e2e`,
+`COMPONENT_SUMMARY_MISSING:components/full-e2e/verification-summary.json`).
+Nothing shows a test failing — the gate was cut off before it reported — and
+the same tree had passed the gate on the pull request and locally. What the gate took on the runs before it (the step `verify full (e2e
+component)`; the job adds about three minutes of setup):
+
+| revision | event | gate | minutes |
+|---|---|---|---:|
+| `60c47e3` | push `main` | passed | 30.6 |
+| `909a628` | pull request | passed | 38.5 |
+| `2cd0ca8` | pull request | passed | 51.5 |
+| `6780472` | push `main` | passed | 36.0 |
+| `23d5d45` | pull request | passed | 38.9 |
+| `b7d3157` | pull request | passed | 47.3 |
+| `580023c` | push `main` | passed | 51.6 |
+| `69939c1` | pull request | passed | 42.5 |
+| `04f89ac` | pull request | passed | 39.4 |
+| `ffbd9dc` | push `main` (the same tree as `04f89ac`) | passed | 51.5 |
+| `2bcff87` | pull request | passed | 40.3 |
+| `2430025` | pull request | passed | 42.4 |
+| `debe0e4` | push `main` (the same tree as `2430025`) | **cut off** | 57.1 + |
+
+One tree differs by a third between two runners (39.4 and 51.5 minutes), and
+the suite has grown to 23 tests (20 to 31 minutes on the development machine). A
+slow runner now needs more than the 57 minutes a 60-minute job leaves the
+gate. The limit is 90: the slowest measured run and half as much again. It is
+held between 90 and 120 by `test_the_e2e_job_has_a_time_limit_with_room_for_a_slow_runner`
+(`backend/tests/test_verification_workflows.py`); raise it — with a new row in
+this table — when a run that passes comes near it, and split the suite before
+the limit would pass two hours.
+
+The cut-off run printed NOTHING of its gate: a gate's output goes to its log
+file and one line is printed when the gate has ended, so 57 minutes of a
+cancelled gate left an empty job log, and "slow on this runner" could not be
+told from "stopped at one test". (The evidence the job uploaded was one small
+file, 157 bytes zipped; the log of a quiet run holds a dot per finished test
+and names none.) So the e2e gate, and only it, is run at `--verbosity=1` and **echoed**
+(`scripts/verify.py`, `LogEcho`, `Runner.run(echo=True)`): every two seconds
+the runner prints what the gate has written since, flushed at once —
+
+```
+    [    2.0 s] collecting ... collected 23 items
+    [    2.0 s] tests/test_shell_e2e.py::test_baseline_setup_to_export_single_primary_and_reset  (running)
+    [  294.0 s] tests/test_shell_e2e.py::test_baseline_setup_to_export_single_primary_and_reset PASSED [  4%]
+    [  294.0 s] tests/test_shell_e2e.py::test_cut_fill_demo_opens_read_only_then_analysis_and_export  (running)
+    [  324.1 s] tests/test_shell_e2e.py::test_cut_fill_demo_opens_read_only_then_analysis_and_export PASSED [  8%]
+```
+
+(the development machine; the first test also waits for the module's servers
+and the demo it bakes) — a completed line once, a begun line once as
+`(running)`. A job that is cancelled keeps what was printed: the last
+`(running)` line is the test it was in, and the seconds on the lines before it
+are what each test took. What the
+gate is judged on is unchanged (exit code, the junit record, `E2E_NOT_EXECUTED`
+/ `E2E_SKIPPED:<n>`); `--verbosity=1` comes after the `-q` of
+`backend/pyproject.toml` and changes what pytest prints, not what it runs. The
+excerpt printed of a FAILED gate now starts at pytest's own `FAILURES` /
+`ERRORS` heading when the log has one — at verbosity 1 the first line that
+says `FAILED` is a progress line.
+
+| pinned by | what |
+|---|---|
+| `backend/tests/test_verification_echo.py` (FAST, 18 tests) | `LogEcho`: completed lines once with the seconds, a begun line once as `(running)`, a growing line of dots not repeated, colour removed, bytes that are not text, a character cut by a poll, a log that is not there; a line that is said reaches a PIPE while the runner is still alive (flushed — the child runs without `PYTHONUNBUFFERED`, which would hide a missing flush); `Runner.run(echo=True)`: a gate that ends ONLY when it has been said while running (exit code and log as for a quiet gate), an interrupted runner takes the gate with it; the e2e gate is echoed at verbosity 1 and selects nothing, still refuses a run that executed nothing or skipped; no other gate is echoed; verbosity 1 under the project's own `addopts`; the failure excerpt |
+| `backend/tests/test_verification_workflows.py` | the e2e job's limit (a whole number of minutes, 90 to 120, the evidence upload `if: always()`); no other job has a limit of its own |
 
 Artifacts (every upload sets `include-hidden-files: true` and
 `if-no-files-found: error`, because `.verification/` is a dotted directory and

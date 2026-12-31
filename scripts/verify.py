@@ -17,7 +17,12 @@ mypy, npm scripts) — no new test framework:
 
 Output policy: on success only exit code / counts / elapsed are printed; on
 failure only the failed test ids, the first actionable traceback and the log
-path. Raw logs and the machine-readable summary live under
+path. The ONE exception is the browser e2e gate, which is echoed while it
+runs: a line when a test starts and a line when it ends, each with the
+seconds since the gate started (``LogEcho``). That gate is the long one and
+the only one a CI job cuts off at a time limit; without the echo a run that
+was cut off printed nothing, and "slow" could not be told from "stopped at
+one test". Raw logs and the machine-readable summary live under
 backend/.verification/ (git-ignored):
 
     backend/.verification/verification-summary.json
@@ -109,6 +114,12 @@ E2E_TEST_FILE = "tests/test_shell_e2e.py"
 #: pytest flags that narrow the executed set — any of them means the run was
 #: not the unfiltered suite
 PYTEST_SELECTION_FLAGS = ("-m", "-k", "--deselect", "--ignore", "--last-failed", "--lf")
+
+#: seconds between two looks at the log of a gate that is echoed while it runs
+ECHO_POLL_SECONDS = 2.0
+
+#: the heading pytest writes above its failures (and above its collection / setup errors)
+_FAILURE_SECTION = re.compile(r"^=+ (FAILURES|ERRORS) =+$")
 
 
 def _source_state() -> dict[str, Any]:
@@ -435,40 +446,74 @@ class Runner:
     # -- primitives ---------------------------------------------------------- #
 
     def run(
-        self, name: str, cmd: list[str], cwd: Path, env: dict[str, str] | None = None
+        self,
+        name: str,
+        cmd: list[str],
+        cwd: Path,
+        env: dict[str, str] | None = None,
+        echo: bool = False,
     ) -> dict[str, Any]:
+        """Run one gate with its output in its log. ``echo`` also says the log
+        while the gate runs (``LogEcho``) — the exit code, the log and the
+        recorded step are the same either way."""
         log = VERIFICATION / f"{self.mode}-{name}.log"
         t0 = time.perf_counter()
         full_env = {**os.environ, **(env or {})}
         with log.open("w", encoding="utf-8") as fh:
-            proc = subprocess.run(cmd, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, env=full_env)
+            if echo:
+                returncode = self._run_echoed(cmd, cwd, fh, full_env, LogEcho(log, t0))
+            else:
+                returncode = subprocess.run(
+                    cmd, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, env=full_env
+                ).returncode
         step = {
             "name": name,
             "command": " ".join(cmd),
             "cwd": str(cwd.relative_to(ROOT)),
-            "exitCode": proc.returncode,
-            "status": "PASS" if proc.returncode == 0 else "FAIL",
+            "exitCode": returncode,
+            "status": "PASS" if returncode == 0 else "FAIL",
             "elapsedSeconds": round(time.perf_counter() - t0, 1),
             "log": str(log.relative_to(ROOT)),
         }
         self.steps.append(step)
-        if proc.returncode != 0:
+        if returncode != 0:
             self.failed = True
-            print(
-                f"  FAIL  {name} ({step['elapsedSeconds']} s) "
-                f"exit={proc.returncode} → {step['log']}"
-            )
+            print(f"  FAIL  {name} ({step['elapsedSeconds']} s) exit={returncode} → {step['log']}")
             self._show_failure_excerpt(log)
         else:
             print(f"  PASS  {name} ({step['elapsedSeconds']} s)")
         return step
 
+    @staticmethod
+    def _run_echoed(cmd: list[str], cwd: Path, fh: Any, env: dict[str, str], echo: LogEcho) -> int:
+        """The gate as ``subprocess.run`` would run it, its log said every
+        ``ECHO_POLL_SECONDS`` and once more when it has ended. A runner that is
+        interrupted takes the gate with it, as ``subprocess.run`` does."""
+        with subprocess.Popen(cmd, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, env=env) as proc:
+            try:
+                while True:
+                    try:
+                        returncode = proc.wait(timeout=ECHO_POLL_SECONDS)
+                        break
+                    except subprocess.TimeoutExpired:
+                        echo.poll()
+            except BaseException:
+                proc.kill()
+                raise
+        echo.poll()
+        return returncode
+
     def _show_failure_excerpt(self, log: Path, lines: int = 40) -> None:
         text = log.read_text(encoding="utf-8", errors="replace").splitlines()
-        # first actionable region: an error/traceback marker, else the tail
-        idx = next(
-            (i for i, ln in enumerate(text) if re.search(r"error|Error|FAILED|Traceback", ln)), None
-        )
+        # first actionable region: pytest's own FAILURES / ERRORS section when the
+        # log has one (at verbosity 1 a progress line says FAILED long before it),
+        # else an error/traceback marker, else the tail
+        idx = next((i for i, ln in enumerate(text) if _FAILURE_SECTION.match(ln)), None)
+        if idx is None:
+            idx = next(
+                (i for i, ln in enumerate(text) if re.search(r"error|Error|FAILED|Traceback", ln)),
+                None,
+            )
         excerpt = text[idx : idx + lines] if idx is not None else text[-lines:]
         for ln in excerpt:
             print("    " + ln[:200])
@@ -539,17 +584,21 @@ class Runner:
         refuses a run that executed nothing or skipped anything — a green
         exit code over zero executed tests is never a pass."""
         xml = VERIFICATION / f"{self.mode}-pytest-e2e.xml"
+        # --verbosity=1 (it comes after the ``-q`` of pyproject's addopts, so it
+        # is the verbosity): one line per test, begun when the test starts —
+        # what ``echo`` says while the gate runs. The tests, their order and the
+        # junit record are those of the quiet run.
         cmd = [
             _python(),
             "-m",
             "pytest",
-            "-q",
+            "--verbosity=1",
             "-p",
             "no:cacheprovider",
             f"--junitxml={xml}",
             E2E_TEST_FILE,
         ]
-        step = self.run("pytest-e2e", cmd, BACKEND, env={"MINEGEN_E2E_REQUIRED": "1"})
+        step = self.run("pytest-e2e", cmd, BACKEND, env={"MINEGEN_E2E_REQUIRED": "1"}, echo=True)
         step.update(_junit_counts(xml))
         step["markerExpression"] = None
         step["junit"] = str(xml.relative_to(ROOT))
@@ -693,6 +742,47 @@ def _junit_counts(xml: Path) -> dict[str, Any]:
 #: must read as ``Test Files 40 passed`` or the frontend component records no
 #: counts (AC-01H transition run: ``vitest: ? passed in ? files``).
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+class LogEcho:
+    """What a running gate has written to its log, said while it runs.
+
+    Each ``poll`` prints the lines completed since the last one, and a line
+    that is begun and not yet ended once, marked ``(running)`` — pytest at
+    verbosity 1 writes a test's id when the test starts and its outcome, on
+    the same line, when it ends. Every printed line carries the seconds since
+    the gate started and is flushed at once: a job that is cancelled keeps
+    what was printed, and the last ``(running)`` line names the test it was
+    in. The log itself is read, never written; a byte that is not UTF-8 is
+    shown as a replacement character and counted as the bytes it is.
+    """
+
+    def __init__(self, log: Path, started: float) -> None:
+        self.log = log
+        self.started = started
+        self.offset = 0  # bytes of the log that are completed lines already said
+        self.announced: int | None = None  # where the begun line that was said starts
+
+    def _say(self, raw: bytes, suffix: str = "") -> None:
+        text = _ANSI.sub("", raw.decode("utf-8", errors="replace")).strip()
+        if text:
+            elapsed = time.perf_counter() - self.started
+            print(f"    [{elapsed:7.1f} s] {text[:200]}{suffix}", flush=True)
+
+    def poll(self) -> None:
+        try:
+            with self.log.open("rb") as fh:
+                fh.seek(self.offset)
+                data = fh.read()
+        except OSError:
+            return
+        *complete, begun = data.split(b"\n")
+        for line in complete:
+            self._say(line)
+            self.offset += len(line) + 1
+        if begun.strip() and self.announced != self.offset:
+            self.announced = self.offset
+            self._say(begun, "  (running)")
 
 
 def _vitest_counts(log: Path) -> dict[str, Any]:
