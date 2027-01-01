@@ -180,7 +180,7 @@ describe('the run', () => {
   it('a cancelled request is answered by nothing, and an earlier answer stays what it was', () => {
     const before = compared()
     const started = reduce(before, { type: 'START', choice: V2_CHOICE })
-    const cancelled = reduce(started, { type: 'CANCEL' })
+    const cancelled = reduce(started, { type: 'CANCEL', sequence: started.sequence, mine: MINE })
     expect(cancelled.pending).toBeNull()
     expect(cancelled.result).toBe(before.result)
     const late = reduce(cancelled, {
@@ -192,7 +192,69 @@ describe('the run', () => {
     expect(late).toBe(cancelled)
     // and it can be started again
     expect(reduce(cancelled, { type: 'START', choice: V2_CHOICE }).pending).not.toBeNull()
-    expect(reduce(before, { type: 'CANCEL' })).toBe(before)
+    // nothing on its way: nothing to give up
+    expect(reduce(before, { type: 'CANCEL', sequence: before.sequence, mine: MINE })).toBe(before)
+  })
+
+  it('PR #73 R2 — a request is given up by its number: the inputs stay, and it can be asked again', () => {
+    // typed, asked, and the tab is left: the request is given up
+    const typed = reduce(
+      reduce(ready(), { type: 'NUMBER', key: 'preparationDaysPerCycle', text: '5' }),
+      {
+        type: 'NUMBER',
+        key: 'maxCycleStrikeM',
+        text: '60',
+      },
+    )
+    const started = reduce(typed, { type: 'START', choice: V2_CHOICE })
+    expect(started.pending).not.toBeNull()
+    const left = reduce(started, { type: 'CANCEL', sequence: started.sequence, mine: MINE })
+    expect(left.pending).toBeNull()
+    expect(left.error).toBeNull()
+    expect(left.draft).toEqual(typed.draft) // this mine's draft is kept
+    expect(left.result).toBeNull()
+    // back on the tab: asked again at once, under a new number
+    const again = reduce(left, { type: 'START', choice: V2_CHOICE })
+    expect(again.pending?.sequence).toBeGreaterThan(started.sequence)
+    // the clean-up of the FIRST request arrives late (its aborted promise): it
+    // clears nothing of the second, and neither does its answer
+    expect(reduce(again, { type: 'CANCEL', sequence: started.sequence, mine: MINE })).toBe(again)
+    const late = reduce(again, {
+      type: 'RESOLVED',
+      sequence: started.sequence,
+      mine: MINE,
+      payload: comparison({ reason: 'the answer of the request that was given up' }),
+    })
+    expect(late).toBe(again)
+    // the second is answered as itself
+    const answered = reduce(again, {
+      type: 'RESOLVED',
+      sequence: again.sequence,
+      mine: MINE,
+      payload: comparison(),
+    })
+    expect(answered.pending).toBeNull()
+    expect(answered.result?.choice).toEqual(V2_CHOICE)
+  })
+
+  it('PR #73 R2 — a clean-up of another mine, or given twice, changes nothing', () => {
+    const started = reduce(ready(), { type: 'START', choice: V2_CHOICE })
+    const other = { type: 'CANCEL', sequence: started.sequence, mine: 'mine-b:1' } as const
+    expect(reduce(started, other)).toBe(started)
+    const once = reduce(started, { type: 'CANCEL', sequence: started.sequence, mine: MINE })
+    expect(reduce(once, { type: 'CANCEL', sequence: started.sequence, mine: MINE })).toBe(once)
+    // the answer of a request that was given up is not an answer, so nothing
+    // of it can be handed to the method card
+    const late = reduce(once, {
+      type: 'RESOLVED',
+      sequence: started.sequence,
+      mine: MINE,
+      payload: comparison(),
+    })
+    expect(late.result).toBeNull()
+    expect(
+      handoffBlock(late, parseCompareDraft(late.draft, V1_CHOICE), IDENTITY, false),
+    ).not.toBeNull()
   })
 
   it('another schedule on screen discards the answer and the request made for the earlier one', () => {

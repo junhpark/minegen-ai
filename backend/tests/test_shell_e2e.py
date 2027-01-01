@@ -6267,3 +6267,248 @@ def test_i01_i02_a_mesh_job_is_followed_while_4d_plays_and_is_never_doubled_or_m
         assert later["startedAt"] >= earlier["finishedAt"], (earlier, later)
     # the analysis of the mine is what it was before any of it
     assert _api_call(stack, "GET", f"/scenarios/{sid}/analysis")[1] == analysis_before
+
+
+# --------------------------------------------------------------------------- #
+# PR #73 independent review — R1 (the day field) and R2 (a comparison left behind)
+# --------------------------------------------------------------------------- #
+def _day_lines(card: dict[str, Any]) -> list[float]:
+    return [round(chart["line"] - chart["grid"][0], 2) for chart in card["charts"]]
+
+
+def test_review73_r1_the_day_field_writes_a_day_only_when_one_was_typed_and_confirmed(
+    chromium: Any, production: dict[str, Any], stack: dict[str, Any], fill_mine: dict[str, Any]
+) -> None:
+    """PR #73 review R1 — in a real browser, on the production bundle. The day
+    field shows the day with one decimal. Entering it and leaving it WITHOUT
+    typing used to write that rounded text back as the day (the schedule's
+    last day became a day just before it, and the cumulative amounts moved),
+    and Escape used to confirm what had been typed. Now: a day is written
+    only when one was typed — by Enter, or by leaving the field — and once;
+    Escape and an unedited visit write nothing. Held on the day the card is
+    read at, the day line of all four charts and the amounts, not on the
+    text of the field alone."""
+    script = _collector()
+    sid = fill_mine["sid"]
+    playback = _api_call(stack, "GET", f"/scenarios/{sid}/analysis/playback")[1]
+    timeline = _api_call(stack, "GET", f"/scenarios/{sid}/design/timeline")[1]
+    start, end = float(timeline["startDay"]), float(timeline["endDay"])
+    currency = playback["economics"]["currencyCode"]
+
+    with _fresh_page(chromium, production) as (page, errors):
+        _open_saved(page, production["web"], fill_mine["name"], "SCHEDULE", "DONE")
+        page.click(VIEW.format("4D"))
+        page.wait_for_selector(FOURD_AS_OF, timeout=JOB_TIMEOUT_MS)
+        page.wait_for_selector(
+            f"{FOURD_CHART} .recharts-cartesian-grid-vertical line", state="attached"
+        )
+        field = page.locator(DAY_FIELD)
+
+        def shown() -> dict[str, Any]:
+            page.wait_for_timeout(SETTLE_MS)  # a wrong day is given the time to show up
+            card: dict[str, Any] = page.evaluate(FOURD_CARD_JS)
+            assert len(card["charts"]) == 4
+            _assert_day_line(card, start, end, f"day {card['day']}")
+            assert (
+                script.rendering_problems(card["rows"], _ledger_at(playback, card["day"]), currency)
+                == []
+            ), card["day"]
+            return card
+
+        def visit_without_typing() -> None:
+            field.click()  # the text is selected, nothing is typed
+            assert page.evaluate("document.activeElement.dataset.testid") == "timeline-day-input"
+            page.keyboard.press("Tab")
+            assert page.evaluate("document.activeElement.dataset.testid") != "timeline-day-input"
+
+        # -- a day with more decimals than the field shows: written as typed ---------- #
+        typed = _type_day(page, 450.26)
+        assert typed["day"] == 450.26 and field.input_value() == "450.3"
+        before = shown()
+        # … and a visit of the field without typing leaves it what it is
+        visit_without_typing()
+        after = shown()
+        assert after["day"] == 450.26, "an unedited visit of the day field moved the day"
+        assert after["rows"] == before["rows"] and _day_lines(after) == _day_lines(before)
+        assert field.input_value() == "450.3"
+        # -- Escape drops what was typed ------------------------------------------------ #
+        assert _type_day(page, 450.0)["day"] == 450.0
+        kept = shown()
+        field.click()
+        field.fill("650")
+        page.keyboard.press("Escape")
+        assert page.evaluate("document.activeElement.dataset.testid") != "timeline-day-input"
+        dropped = shown()
+        assert dropped["day"] == 450.0, "Escape confirmed the day that was typed"
+        assert dropped["rows"] == kept["rows"] and _day_lines(dropped) == _day_lines(kept)
+        assert field.input_value() == "450.0"
+        # Escape on an unedited field, and text that is no day, write nothing either
+        field.click()
+        page.keyboard.press("Escape")
+        field.click()
+        field.fill("soon")
+        page.keyboard.press("Enter")
+        assert shown()["day"] == 450.0 and field.input_value() == "450.0"
+        # -- Enter confirms, once; leaving the field afterwards adds nothing ----------- #
+        field.click()
+        field.fill("650.75")
+        page.keyboard.press("Enter")
+        page.wait_for_function(DAY_OF_CARD_JS, arg=650.75)
+        assert shown()["day"] == 650.75 and field.input_value() == "650.8"
+        # -- leaving the field confirms a typed day as well ----------------------------- #
+        field.click()
+        field.fill("700.5")
+        page.keyboard.press("Tab")
+        page.wait_for_function(DAY_OF_CARD_JS, arg=700.5)
+        assert shown()["day"] == 700.5
+        # -- the last day: a visit without typing keeps the schedule's own end --------- #
+        # (the slider at its maximum: the end day itself, with all its decimals)
+        page.evaluate(
+            """() => {
+                const el = document.querySelector('[data-testid="timeline-day"]')
+                const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+                set.call(el, el.max)
+                el.dispatchEvent(new Event('input', { bubbles: true }))
+                el.dispatchEvent(new Event('change', { bubbles: true }))
+            }"""
+        )
+        page.wait_for_function(DAY_OF_CARD_JS, arg=end)
+        last = shown()
+        visit_without_typing()
+        still = shown()
+        assert still["day"] == end, (still["day"], end)
+        assert still["rows"] == last["rows"] and _day_lines(still) == _day_lines(last)
+        net = "Net cashflow (undiscounted)"
+        assert still["rows"][net] == still["whole"][net]
+        assert still["rows"][net] == f"{currency} {script.whole(playback['totals']['netCashflow'])}"
+        assert still["charts"][0]["line"] == pytest.approx(still["charts"][0]["grid"][-1], abs=1.0)
+        # the day before the end, typed with its decimals, is that day and not the end
+        almost = _type_day(page, end - 0.04)
+        assert almost["day"] == pytest.approx(end - 0.04, abs=1e-9)
+        visit_without_typing()
+        assert shown()["day"] == pytest.approx(end - 0.04, abs=1e-9)
+        assert errors == [], errors
+
+
+def _open_schedule_tab(page: Any) -> Any:
+    """Analysis › Schedule of the open mine; the fill-cycle comparison section."""
+    page.click('[data-testid="flow-graph"] [data-stage="ANALYSIS"]')
+    page.wait_for_selector('[data-testid="analysis-center"]')
+    tab = page.locator('[data-testid="analysis-center"] [role="tab"][id$="SCHEDULE"]')
+    if tab.get_attribute("aria-selected") != "true":
+        tab.click()
+    section = page.locator(FILL_COMPARE)
+    section.wait_for(timeout=JOB_TIMEOUT_MS)
+    section.scroll_into_view_if_needed()
+    return section
+
+
+def test_review73_r2_a_comparison_left_behind_is_cleared_and_can_be_asked_again(
+    chromium: Any,
+    production: dict[str, Any],
+    stack: dict[str, Any],
+    fill_mine: dict[str, Any],
+    experiment_mine: dict[str, Any],
+) -> None:
+    """PR #73 review R2 — in a real browser. A comparison is being computed
+    (its request HELD) and the reader goes to another Analysis tab: the
+    request is given up. Back on the Schedule tab nothing is "being compared"
+    any more — it used to stay so for good, with the button closed — the
+    numbers that were typed are still there, and the comparison can be asked
+    again at once. The same through Cancel, and through opening another mine
+    while a request is on its way: that mine shows nothing of it, and this
+    one, opened again, starts from nothing. Every request sent is counted;
+    none of them writes."""
+    sid = fill_mine["sid"]
+    before = _tree(fill_mine["dir"])
+    pending = '[data-testid="fill-compare-pending"]'
+    prep = '[data-testid="fill-compare-preparationDaysPerCycle"]'
+    strike = '[data-testid="fill-compare-maxCycleStrikeM"]'
+    post = ("POST", f"/scenarios/{sid}{FILL_COMPARE_PATH}")
+
+    with _fresh_page(chromium, production) as (page, errors):
+        seen = _api_requests(page)
+        held = _HeldRequests(page, "POST", FILL_COMPARE_PATH)
+        _open_saved(page, production["web"], fill_mine["name"], "SCHEDULE", "DONE")
+        section = _open_schedule_tab(page)
+        compare = section.locator('button[data-variant="primary"]')
+
+        def leave_and_come_back() -> None:
+            page.click('[data-testid="analysis-center"] [role="tab"][id$="OVERVIEW"]')
+            page.wait_for_selector(FILL_COMPARE, state="detached")
+            page.click('[data-testid="analysis-center"] [role="tab"][id$="SCHEDULE"]')
+            section.wait_for(timeout=JOB_TIMEOUT_MS)
+            page.wait_for_timeout(SETTLE_MS)  # a state that is wrong is given time to show
+
+        # -- a request on its way, and the tab is left ---------------------------------- #
+        page.fill(prep, "5")
+        page.fill(strike, "60")
+        held.armed = True
+        compare.click()
+        held.wait_parked(page)
+        page.wait_for_selector(pending)
+        assert compare.is_disabled()
+        leave_and_come_back()
+        assert page.locator(pending).count() == 0, "a comparison nobody waits for is still pending"
+        assert (
+            compare.is_enabled() and compare.inner_text().strip().lower() == "compare fill cycles"
+        )
+        assert page.locator(FILL_COMPARE_RESULT).count() == 0
+        assert page.locator('[data-testid="fill-compare-error"]').count() == 0
+        # the numbers that were typed are this mine's draft: kept
+        assert page.input_value(prep) == "5" and page.input_value(strike) == "60"
+        assert [r for r in seen if r == post] == [post]
+        # -- asked again at once: a new request, and its answer ------------------------- #
+        held.release(page)  # the request that was given up has nothing to deliver
+        answer = _compare(page, "5", "60")
+        assert answer.status == 200
+        page.wait_for_selector(f'{FILL_COMPARE_RESULT}[data-outcome="COMPARED"]')
+        assert page.locator(pending).count() == 0
+        assert [r for r in seen if r == post] == [post, post]
+        # the answer stays through a visit of another tab (nothing was on its way)
+        leave_and_come_back()
+        assert page.locator(FILL_COMPARE_RESULT).get_attribute("data-outcome") == "COMPARED"
+        assert page.locator('[data-testid="fill-compare-stale"]').count() == 0
+        # -- Cancel is the same clean-up ------------------------------------------------ #
+        held.armed = True
+        page.fill(prep, "4")
+        compare.click()
+        held.wait_parked(page)
+        page.wait_for_selector(pending)
+        section.locator("button", has_text="Cancel").click()
+        page.wait_for_selector(pending, state="detached")
+        held.release(page)
+        assert compare.is_enabled()
+        assert page.locator(FILL_COMPARE_RESULT).get_attribute("data-outcome") == "COMPARED"
+        assert page.locator('[data-testid="fill-compare-stale"]').count() == 1  # 5 d, not 4 d
+        # -- another mine opened while a request is on its way -------------------------- #
+        held.armed = True
+        compare.click()
+        held.wait_parked(page)
+        page.wait_for_selector(pending)
+        _open_in_app(page, experiment_mine["name"], experiment_mine["sid"], "SCHEDULE", "DONE")
+        page.wait_for_selector('[data-testid="analysis-center"]', state="detached")
+        held.release(page)
+        page.click('[data-testid="flow-graph"] [data-stage="ANALYSIS"]')
+        page.wait_for_selector('[data-testid="analysis-center"]')
+        page.click('[data-testid="analysis-center"] [role="tab"][id$="SCHEDULE"]')
+        page.wait_for_selector('[data-testid="schedule-facts"]', timeout=JOB_TIMEOUT_MS)
+        page.wait_for_timeout(SETTLE_MS)
+        assert page.locator(FILL_COMPARE).count() == 0  # a Longhole mine has no fill cycle
+        assert page.locator(pending).count() == 0
+        # … and this mine, opened again, starts from nothing: no request, no answer, no draft
+        _open_in_app(page, fill_mine["name"], sid, "SCHEDULE", "DONE")
+        section = _open_schedule_tab(page)
+        page.wait_for_timeout(SETTLE_MS)
+        compare = section.locator('button[data-variant="primary"]')
+        assert page.locator(pending).count() == 0
+        assert page.locator(FILL_COMPARE_RESULT).count() == 0
+        assert page.input_value(prep) == "" and page.input_value(strike) == ""
+        assert compare.is_disabled()
+        # it can be compared here again
+        assert _compare(page, "5", "60").status == 200
+        page.wait_for_selector(f'{FILL_COMPARE_RESULT}[data-outcome="COMPARED"]')
+        # five requests were sent — one per click — and nothing else was written
+        assert _writes(seen) == [post] * 5, _writes(seen)
+        assert errors == [], errors
+    assert _tree(fill_mine["dir"]) == before

@@ -19,6 +19,16 @@ import {
 } from '@/stores/fillCycleCompare'
 import { ScheduleFactsView, ScheduleMilestonesView } from './ScheduleFactsView'
 
+/** a comparison request on its way, and what it takes to give it up */
+interface InFlight {
+  controller: AbortController
+  /** the number the store gave the request */
+  sequence: number
+  /** the mine (`scenarioId:epoch`) and its stored fill cycle at the start */
+  mine: string
+  stored: FillCycleChoice | null
+}
+
 const errorText = (err: unknown): string =>
   err instanceof ApiError
     ? `${err.code}: ${err.message}`
@@ -100,7 +110,8 @@ export function ScheduleFactsSection({ enabled }: { enabled: boolean }) {
   const storedRun = useFillCycleCompareStore((s) => s.run)
   const send = useFillCycleCompareStore((s) => s.dispatch)
   const offerToMethodCard = useFillCycleOfferStore((s) => s.offerToMethodCard)
-  const inFlight = useRef<AbortController | null>(null)
+  // the request THIS mount started: what it needs to be given up later
+  const inFlight = useRef<InFlight | null>(null)
 
   const stored: FillCycleChoice | null = useMemo(() => {
     const parameters = scenarioDoc?.mining.methodParameters
@@ -119,8 +130,31 @@ export function ScheduleFactsSection({ enabled }: { enabled: boolean }) {
     if (baseline !== null) send({ type: 'BASELINE', identity: baseline }, mine, stored)
   }, [mine, stored, baseline, send])
   useEffect(sync, [sync])
-  // leaving the tab or the mine: a request still in flight is of no use
-  useEffect(() => () => inFlight.current?.abort(), [mine])
+  // PR #73 review R2 — ONE way a request is given up: its transport is
+  // aborted AND the store is told which request is gone, under the mine and
+  // the number it was started with. Aborting alone left the store waiting
+  // for an answer nobody could deliver: "Comparing…" for good, the button
+  // closed, on the same mine opened again.
+  const giveUp = useCallback(
+    (request: InFlight) => {
+      request.controller.abort()
+      send(
+        { type: 'CANCEL', sequence: request.sequence, mine: request.mine },
+        request.mine,
+        request.stored,
+      )
+    },
+    [send],
+  )
+  // leaving the tab or the mine: a request still on its way is given up
+  useEffect(
+    () => () => {
+      const request = inFlight.current
+      inFlight.current = null
+      if (request) giveUp(request)
+    },
+    [mine, giveUp],
+  )
 
   if (scenarioId === null || !enabled) return null
   const view = (
@@ -144,10 +178,14 @@ export function ScheduleFactsSection({ enabled }: { enabled: boolean }) {
     const started = useFillCycleCompareStore.getState().run?.pending
     if (!started) return
     const { sequence, baseline: asked } = started
-    const controller = new AbortController()
-    inFlight.current = controller
-    api.postFillCycleComparison(scenarioId, choice, controller.signal).then(
+    const request: InFlight = { controller: new AbortController(), sequence, mine, stored }
+    inFlight.current = request
+    const done = () => {
+      if (inFlight.current === request) inFlight.current = null
+    }
+    api.postFillCycleComparison(scenarioId, choice, request.controller.signal).then(
       (payload) => {
+        done()
         send({ type: 'RESOLVED', sequence, mine, payload }, mine, stored)
         if (payload.identity !== asked) {
           // the files moved between the read and the comparison: read again
@@ -155,16 +193,29 @@ export function ScheduleFactsSection({ enabled }: { enabled: boolean }) {
         }
       },
       (err: unknown) => {
-        if (controller.signal.aborted) return // cancelled: already dropped
+        done()
+        if (request.controller.signal.aborted) {
+          // given up — by whoever: the same clean-up, which clears nothing
+          // when it was already done or another request has been started
+          giveUp(request)
+          return
+        }
         send({ type: 'REJECTED', sequence, mine, message: errorText(err) }, mine, stored)
       },
     )
   }
   const cancel = () => {
-    inFlight.current?.abort()
+    const request = inFlight.current
     inFlight.current = null
+    if (request) {
+      giveUp(request)
+      return
+    }
+    // no request of this mount is on its way: what the store still waits for
+    // on THIS mine is given up by its own number
     sync()
-    send({ type: 'CANCEL' }, mine, stored)
+    const waiting = useFillCycleCompareStore.getState().run?.pending
+    if (waiting) send({ type: 'CANCEL', sequence: waiting.sequence, mine }, mine, stored)
   }
   const shown = resultUnder(state, baseline)
   const block = handoffBlock(state, parsed, baseline, demo)

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useScenarioStore } from '@/stores/scenarioStore'
 import { useTimelineStore } from '@/stores/timelineStore'
-import { parseDayText } from '@/timeline/dayAxis'
+import { beginDayEdit, dayOfEdit, typeDayEdit, type DayEdit } from '@/timeline/dayEdit'
 import { advancePlayback, PLAYBACK_SPEEDS } from '@/timeline/playback'
 import { tr } from '@/i18n/t'
 
@@ -152,14 +152,25 @@ export function TimelineControl() {
  * while it is not being edited; Enter or leaving it goes to the typed day
  * (the store keeps it inside the schedule), Escape drops the edit, and text
  * that is not a day changes nothing.
+ *
+ * PR #73 review R1: a day is written only when one was TYPED. The field shows
+ * one decimal, so writing its text back — on a visit without typing — moved
+ * the day (the last day became a day before the end); and the blur that
+ * Escape causes confirmed the text Escape had just dropped. The edit is kept
+ * in a ref, where the event that ends it reads it synchronously, and is over
+ * with the first such event (`timeline/dayEdit.ts`).
  */
 function DayField({ day, onCommit }: { day: number; onCommit: (day: number) => void }) {
+  // what is drawn while the field is edited …
   const [draft, setDraft] = useState<string | null>(null)
-  const commit = () => {
-    if (draft === null) return
-    const typed = parseDayText(draft)
-    if (typed !== null) onCommit(typed)
+  // … and the edit itself, for the event that ends it
+  const edit = useRef<DayEdit | null>(null)
+  const shown = day.toFixed(1)
+  const end = (how: 'CONFIRM' | 'CANCEL') => {
+    const typed = dayOfEdit(edit.current, how)
+    edit.current = null
     setDraft(null)
+    if (typed !== null) onCommit(typed)
   }
   return (
     <input
@@ -170,19 +181,23 @@ function DayField({ day, onCommit }: { day: number; onCommit: (day: number) => v
       title={tr('Type a day and press Enter')}
       data-testid="timeline-day-input"
       className="w-16 rounded-sm border border-rock-700 bg-rock-900 px-1 py-px text-right text-[11px] text-chalk focus:border-lamp focus:outline-none"
-      value={draft ?? day.toFixed(1)}
+      value={draft ?? shown}
       onFocus={(e) => {
-        setDraft(day.toFixed(1))
+        edit.current = beginDayEdit(shown)
+        setDraft(shown)
         e.currentTarget.select()
       }}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
+      onChange={(e) => {
+        edit.current = typeDayEdit(e.target.value)
+        setDraft(e.target.value)
+      }}
+      onBlur={() => end('CONFIRM')}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
-          commit()
+          end('CONFIRM')
           e.currentTarget.blur()
         } else if (e.key === 'Escape') {
-          setDraft(null)
+          end('CANCEL')
           e.currentTarget.blur()
         }
       }}

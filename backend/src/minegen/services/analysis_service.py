@@ -125,6 +125,7 @@ from minegen.services.artifact_reader import (
 )
 from minegen.services.effective_ramp import RAMP_FILES, resolve_effective_ramp
 from minegen.services.scenario_service import ScenarioStore
+from minegen.services.shared_computation import SharedComputations
 from minegen.services.world_service import WorldService
 from minegen.world.synthetic_world import SyntheticWorld
 
@@ -234,6 +235,11 @@ class EvaluationRecordUnsupportedError(Exception):
             f"the kept scenario document is of schemaVersion {found_version}; this build "
             f"evaluates schemaVersion {current_version} and migrates nothing it kept"
         )
+
+
+#: the fill-cycle comparisons being computed in this process — ONE registry
+#: whatever number of service objects the requests were handed (PR #73 R3)
+FILL_CYCLE_COMPARISONS = SharedComputations()
 
 
 class AnalysisService:
@@ -441,11 +447,20 @@ class AnalysisService:
                 )
             return world
 
-        payload = compare_fill_cycles(captured.inputs(), load_world, choice)
-        self._verify_fingerprint(
-            scenario_id, fingerprint, "the fill cycles were compared", SENSITIVITY_ARTIFACTS
-        )
-        return payload
+        def compute() -> FillCycleComparisonPayload:
+            payload = compare_fill_cycles(captured.inputs(), load_world, choice)
+            self._verify_fingerprint(
+                scenario_id, fingerprint, "the fill cycles were compared", SENSITIVITY_ARTIFACTS
+            )
+            return payload
+
+        # PR #73 review R3: the SAME question asked again while it is being
+        # answered — the same store, mine, observed files (economics included)
+        # and alternative — is not computed again: it waits for that answer.
+        # Another alternative, or the same one after a file moved, has another
+        # key and is computed for itself; nothing is kept once it is answered.
+        question = (str(self.store.root), scenario_id, fingerprint, choice.key())
+        return FILL_CYCLE_COMPARISONS.run(question, compute)
 
     # -- evaluation: capture → evaluate → re-observe (A2, rule 236) ----------- #
 

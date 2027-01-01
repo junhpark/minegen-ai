@@ -362,6 +362,17 @@ in `docs/findings/acceptance-abc.md`.
 | I09 | Korean and English at 1280 and 1100 px: the 4D controls and charts in reach, the reasons readable, no other host | `test_shell_e2e.py::test_i09_…` | e2e gate |
 | collector | the twelve days from the timeline alone, the card's number format, usage errors, no expected value in the source | `backend/tests/test_acceptance_abc_collect_script.py` | FAST |
 
+The four findings of the independent review of PR #73, each reproduced by
+its test on the code before the fix (the numbers in brackets are what that
+code gave):
+
+| finding | what is proved | where | tier |
+| --- | --- | --- | --- |
+| R1 | the 4D day field writes a day only when one was typed and confirmed: a visit without typing leaves day 450.26 what it is [450.3] and the last day the schedule's own end, Escape drops what was typed [650 was written], Enter and a normal blur write once — on the day the card is read at, the day line of all four charts and the amounts | `test_shell_e2e.py::test_review73_r1_…`; `frontend/src/timeline/dayEdit.test.ts` | e2e gate, frontend |
+| R2 | a comparison whose tab is left is given up: back on the tab nothing is pending [1 pending, the button closed], the typed numbers are kept and it is asked again at once; Cancel is the same clean-up; another mine opened meanwhile shows nothing of it; a clean-up that arrives late clears nothing of a newer request, and a late answer is not an answer | `test_shell_e2e.py::test_review73_r2_…`; `frontend/src/stores/fillCycleCompare.test.ts` ("PR #73 R2") | e2e gate, frontend |
+| R3 | identical comparisons asked together reach the engine once [3 times] and are answered identically; a failure fails everyone who waited [the others were answered] and occupies nothing; another alternative and other files are computed for themselves, and the computation that was running when a file changed answers 409 | `backend/tests/test_fill_cycle_comparison.py::test_review73_r3_…` (three tests); `backend/tests/test_shared_computation.py` | e2e tier; FAST |
+| R4 | a `PANEL_LIFT_V2` number that is `true`, `false`, `null`, missing, `0`, negative or a text is 422 and the engine is not called [`true` and `"5"` were generated]; `5` / `60` and fractional numbers are taken as they are; `PER_CUT_V1` is unchanged | `backend/tests/test_fill_cycle_comparison.py::test_review73_r4_…`; `backend/tests/test_fill_cycle_choice.py` | e2e tier; FAST |
+
 ### The external check
 
 The reference values and their comparator are NOT in the repository

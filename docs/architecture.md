@@ -3135,7 +3135,9 @@ analysis ledger entries ─┬─▶ analysis/timeseries.py ─▶ buckets (unch
   fraction. The panel follows a job from the submission on, and the scene
   reports separately what it did with the published file.
 * **Walk.** Readiness is a state of ONE entry decided by events. The 4D day
-  is state of the timeline artifact, not of the control that shows it.
+  is state of the timeline artifact, not of the control that shows it — and
+  the control writes a day only when one was typed and confirmed
+  (`timeline/dayEdit.ts`): showing a day is never a way of changing it.
 * **Production support.** Each method plan declares the orebody types it
   generates production for; one module turns that into the verdict every
   consumer reads. The legacy layout refusal (rule 123) is untouched.
@@ -3146,7 +3148,12 @@ analysis ledger entries ─┬─▶ analysis/timeseries.py ─▶ buckets (unch
   store in memory, is keyed by the inputs, the scenario revision and the
   stored schedule it was computed for, and is never read by the 4D view, the
   capacity comparison, experiments or exports. The hand-over to the method
-  card is a store of its own that the comparison does not read back.
+  card is a store of its own that the comparison does not read back. On the
+  server the same question asked while it is being answered is ONE
+  computation (`services/shared_computation.py`: the others wait for its
+  answer or its failure, and nothing is kept when it ends — not a cache, a
+  queue or a job); in the panel a request is given up through one clean-up,
+  by its number and its mine, whoever gives it up.
 * **Playback.** The same ledger entries the buckets are made of, kept at their
   change points. The frontend evaluates the backend's function at a day and
   performs no engineering calculation (rule 17). Its identity is the schedule

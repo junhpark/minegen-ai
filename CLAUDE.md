@@ -4530,7 +4530,13 @@ code, the code and the rule win and the map is corrected.
          it: the control mounting again keeps the day, entering Walk from
          4D stops playback at the snapshot day, and leaving Walk returns to
          it. The day can be typed (the slider's step is a two-thousandth of
-         the schedule).
+         the schedule) — and a day is WRITTEN only when one was typed and
+         confirmed, by Enter or by leaving the field, once. The field shows
+         one decimal: a visit without typing writes nothing (writing the
+         shown text back made the schedule's last day a day before its end
+         and moved the amounts), and neither does Escape. An edit is decided
+         by the event that ends it, synchronously, and is over with the
+         first such event (`timeline/dayEdit.ts`).
      (e) PRODUCTION SUPPORT IS ONE VERDICT, TOLD FIRST. Every mining-method
          plan declares the orebody types it generates production for;
          `mining/methods/support.py` is the one verdict per orebody type ×
@@ -4562,7 +4568,21 @@ code, the code and the rule win and the map is corrected.
          `differences` are `null`. A side that cannot be generated is a
          FAILED side with the generator's reason. Both numbers of
          `PANEL_LIFT_V2` are stated by the caller; none is defaulted (rule
-         232). Nothing is persisted; the 4D view, the capacity comparison
+         232), and each is a finite positive JSON number — nothing is
+         converted into one (`true` is not one day, `"5"` is not five): what
+         is not a number is refused where the request is read, before the
+         engine. The SAME question — store, mine, every observed file
+         revision with the economics, normalized alternative — asked while
+         it is being answered is ONE computation
+         (`services/shared_computation.py`): the others wait for its answer
+         or its failure; nothing is kept when it ends, so a failure is
+         retried by asking again and other files are never given a running
+         answer. In the panel ONE clean-up gives a request up, by its
+         number and its mine — Cancel, leaving the tab or the mine, and the
+         request's own aborted promise: the transport is aborted AND the
+         store is told, a clean-up that arrives late clears nothing of a
+         newer request, and the inputs of the same mine are kept. Nothing
+         is persisted; the 4D view, the capacity comparison
          (rule 234), experiments and exports never read the answer. The
          ONLY way a fill cycle changes is the method card's Apply (reset
          plan, confirmation, scenario PUT, regeneration): the comparison

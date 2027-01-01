@@ -141,7 +141,8 @@ export type FillCycleCompareEvent =
   | { type: 'START'; choice: FillCycleChoice }
   | { type: 'RESOLVED'; sequence: number; mine: string; payload: FillCycleComparisonPayload }
   | { type: 'REJECTED'; sequence: number; mine: string; message: string }
-  | { type: 'CANCEL' }
+  /** give up ONE request — the one with this number, made on this mine */
+  | { type: 'CANCEL'; sequence: number; mine: string }
 
 export const SOURCES_MOVED =
   'The mine changed while the fill cycles were compared. The stored schedule was read again; compare again.'
@@ -229,9 +230,14 @@ export function fillCycleCompareReducer(
       return { ...state, pending: null, result: null, error: event.message }
     }
     case 'CANCEL': {
-      if (state.pending === null) return state
+      // PR #73 review R2 — ONE way a request is given up: the Cancel button,
+      // leaving the tab or the mine while it is on its way, and the request's
+      // own promise noticing it was aborted all send this, with the number of
+      // the request they mean. Only THAT request is cleared: a clean-up that
+      // arrives after another request was started clears nothing.
+      if (awaited(state, event.sequence, event.mine) === null) return state
       // the answer, should it still arrive, belongs to no request any more;
-      // an earlier answer stays what it was
+      // the inputs and an earlier answer stay what they were
       return { ...state, pending: null, sequence: state.sequence + 1, error: null }
     }
   }

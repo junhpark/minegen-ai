@@ -18,6 +18,9 @@ a file works on ``copy_of``. Registered ``e2e`` in ``conftest``.
 from __future__ import annotations
 
 import math
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +34,12 @@ from tests.test_capacity_api import FILL
 COMPARISON = "/analysis/fill-cycle-comparison"
 V1: dict[str, Any] = {"mode": "PER_CUT_V1"}
 V2: dict[str, Any] = dict(FILL)
+#: the same fill cycle, its numbers written as whole numbers
+V2_WHOLE: dict[str, Any] = {
+    "mode": "PANEL_LIFT_V2",
+    "preparationDaysPerCycle": int(FILL["preparationDaysPerCycle"]),
+    "maxCycleStrikeM": int(FILL["maxCycleStrikeM"]),
+}
 #: mine → (the other fill cycle, the mine that was BUILT with it)
 DIRECTIONS = {"cut_fill_v1": (V2, "cut_fill_v2"), "cut_fill_v2": (V1, "cut_fill_v1")}
 
@@ -502,3 +511,216 @@ def test_b1_a_panel_waits_for_the_precedence_rules_and_the_chain_follows_them(
     assert two.critical_path.days_by_task_type["STOPING"] < stoping
     assert one.fill_cycles.concurrency.peak_occupied_panels == 1
     assert two.fill_cycles.concurrency.peak_occupied_panels == 2
+
+
+# --------------------------------------------------------------------------- #
+# PR #73 review R4 — a PANEL_LIFT_V2 number is a JSON number, stated
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("field", ["preparationDaysPerCycle", "maxCycleStrikeM"])
+def test_review73_r4_a_v2_number_that_is_not_a_positive_json_number_is_refused_before_the_engine(
+    evaluation_mines: Mines, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    """A boolean is not a number of days or of metres. ``true`` used to be
+    taken for 1.0 (and a text "5" for 5.0), generated and answered 200."""
+    from minegen.services import analysis_service
+
+    mine = evaluation_mines["cut_fill_v1"]
+    reached: list[Any] = []
+
+    def engine(*args: Any) -> Any:
+        reached.append(args)
+        raise AssertionError("a request that is not a comparison reached the engine")
+
+    monkeypatch.setattr(analysis_service, "compare_fill_cycles", engine)
+    with unchanged(mine):
+        for value in (True, False, None, 0, 0.0, -1, -0.5, "5", "", [5], {"days": 5}):
+            r = _compare(mine, {**V2, field: value})
+            assert (r.status_code, _code(r)) == (422, "VALIDATION_ERROR"), (value, r.text[:200])
+        missing = {key: number for key, number in V2.items() if key != field}
+        r = _compare(mine, missing)
+        assert (r.status_code, _code(r)) == (422, "VALIDATION_ERROR"), r.text[:200]
+    assert reached == [], "a refused request reached the engine"
+
+
+def test_review73_r4_whole_and_fractional_numbers_are_taken_as_they_are_and_v1_is_unchanged(
+    evaluation_mines: Mines,
+) -> None:
+    v1, v2 = evaluation_mines["cut_fill_v1"], evaluation_mines["cut_fill_v2"]
+    with unchanged(v1), unchanged(v2):
+        r = _compare(v1, V2_WHOLE)
+        assert r.status_code == 200, r.text[:300]
+        assert r.json()["alternative"]["fillCycle"] == V2
+        assert r.json() == _compare(v1, V2).json()  # 12 and 12.0 are one alternative
+        fractional = {**V2, "preparationDaysPerCycle": 2.5, "maxCycleStrikeM": 60.25}
+        r = _compare(v1, fractional)
+        assert r.status_code == 200, r.text[:300]
+        assert r.json()["alternative"]["fillCycle"]["preparationDaysPerCycle"] == 2.5
+        assert r.json()["alternative"]["fillCycle"]["maxCycleStrikeM"] == 60.25
+        # PER_CUT_V1 has no number, as before: stated without one, refused with one
+        assert _compare(v2, V1).status_code == 200
+        for body in ({**V1, "preparationDaysPerCycle": 5}, {**V1, "maxCycleStrikeM": True}):
+            r = _compare(v2, body)
+            assert (r.status_code, _code(r)) == (422, "VALIDATION_ERROR"), (body, r.text[:200])
+
+
+# --------------------------------------------------------------------------- #
+# PR #73 review R3 — identical comparisons asked together are computed once
+# --------------------------------------------------------------------------- #
+class _GatedEngine:
+    """Stands in front of the comparison engine of the service: counts the
+    calls that REACH it and holds each of them until ``release`` (the first
+    may be made to fail instead of answering)."""
+
+    def __init__(
+        self, monkeypatch: pytest.MonkeyPatch, *, first_fails: Exception | None = None
+    ) -> None:
+        from minegen.services import analysis_service
+
+        self.calls = 0
+        self.entered = threading.Semaphore(0)
+        self.release = threading.Event()
+        self._lock = threading.Lock()
+        real = analysis_service.compare_fill_cycles
+
+        def gated(inputs: Any, load_world: Any, choice: Any) -> Any:
+            with self._lock:
+                self.calls += 1
+                number = self.calls
+            self.entered.release()
+            assert self.release.wait(300), "the test never released the engine"
+            if number == 1 and first_fails is not None:
+                raise first_fails
+            return real(inputs, load_world, choice)
+
+        monkeypatch.setattr(analysis_service, "compare_fill_cycles", gated)
+
+
+def _waiting() -> int:
+    """Requests waiting for the computation of ANOTHER request (a build that
+    shares no computation has none: it is judged by the engine calls alone)."""
+    from minegen.services import analysis_service
+
+    shared = getattr(analysis_service, "FILL_CYCLE_COMPARISONS", None)
+    return 0 if shared is None else int(shared.waiting())
+
+
+def _until(condition: Any, what: str, seconds: float = 120.0) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, what
+        time.sleep(0.01)
+
+
+def _services(mine: Mine) -> tuple[Any, Any]:
+    """A service pair of its own over the mine's store — what two requests
+    of one process may each be handed."""
+    from minegen.services.analysis_service import AnalysisService
+    from minegen.services.world_service import WorldService
+
+    return AnalysisService(mine.store), WorldService(mine.store)
+
+
+def _choice(body: dict[str, Any]) -> Any:
+    return module.FillCycleChoice.model_validate(body)
+
+
+def test_review73_r3_identical_comparisons_asked_together_reach_the_engine_once(
+    evaluation_mines: Mines, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three requests for the same alternative of the same files — one of
+    them written 12 / 50 instead of 12.0 / 50.0, each through a service object
+    of its own — while the first is still being computed: ONE computation,
+    three identical answers, and nothing left occupied afterwards."""
+    mine = evaluation_mines["cut_fill_v1"]
+    engine = _GatedEngine(monkeypatch)
+    with unchanged(mine), ThreadPoolExecutor(3) as pool:
+        asked = []
+        for body in (V2, V2, V2_WHOLE):
+            service, worlds = _services(mine)
+            asked.append(
+                pool.submit(service.fill_cycle_comparison, mine.sid, _choice(body), worlds)
+            )
+            if len(asked) == 1:
+                assert engine.entered.acquire(timeout=120), "the first never reached the engine"
+        _until(
+            lambda: engine.calls >= 2 or _waiting() == 2,
+            "the second and third request neither reached the engine nor waited",
+        )
+        engine.release.set()
+        answers = [future.result(timeout=300) for future in asked]
+    assert engine.calls == 1, f"the same comparison was computed {engine.calls} times"
+    assert answers[0].status == "SUCCESS" and answers[0].differences is not None
+    assert answers[0] == answers[1] == answers[2]
+    assert _waiting() == 0
+    # … and the next request is a computation of its own (nothing is kept)
+    service, worlds = _services(mine)
+    again = service.fill_cycle_comparison(mine.sid, _choice(V2), worlds)
+    assert engine.calls == 2 and again == answers[0]
+
+
+def test_review73_r3_a_failed_computation_fails_everyone_who_waited_and_is_not_kept(
+    evaluation_mines: Mines, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mine = evaluation_mines["cut_fill_v1"]
+    failure = module.FillCycleComparisonInvalidError("the engine gave up")
+    engine = _GatedEngine(monkeypatch, first_fails=failure)
+    with unchanged(mine), ThreadPoolExecutor(2) as pool:
+        asked = []
+        for _ in range(2):
+            service, worlds = _services(mine)
+            asked.append(pool.submit(service.fill_cycle_comparison, mine.sid, _choice(V2), worlds))
+            if len(asked) == 1:
+                assert engine.entered.acquire(timeout=120)
+        _until(lambda: engine.calls >= 2 or _waiting() == 1, "the second request did nothing")
+        engine.release.set()
+        for future in asked:
+            with pytest.raises(module.FillCycleComparisonInvalidError, match="gave up"):
+                future.result(timeout=300)
+        assert engine.calls == 1
+        assert _waiting() == 0
+        # the failure occupies nothing: asked again, it is computed again
+        service, worlds = _services(mine)
+        retried = service.fill_cycle_comparison(mine.sid, _choice(V2), worlds)
+    assert engine.calls == 2 and retried.status == "SUCCESS"
+
+
+def test_review73_r3_another_alternative_and_other_files_are_never_given_this_answer(
+    evaluation_mines: Mines, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """What is shared is ONE computation of ONE question: another alternative
+    asked meanwhile is computed for itself; so is the same alternative asked
+    after a file of the mine changed — and the computation that was running
+    when it changed is answered as every read of a moving mine is."""
+    from minegen.analysis.economics import EconomicsConfig
+    from minegen.services.artifact_errors import ReadSnapshotChangedError
+    from tests import analysis_support as fx
+
+    mine = copy_of(evaluation_mines["cut_fill_v1"], tmp_path)
+    try:
+        engine = _GatedEngine(monkeypatch)
+        service, worlds = _services(mine)
+        other = {**V2, "preparationDaysPerCycle": 4.0}
+        with ThreadPoolExecutor(3) as pool:
+            first = pool.submit(service.fill_cycle_comparison, mine.sid, _choice(V2), worlds)
+            assert engine.entered.acquire(timeout=120)
+            # another alternative: a computation of its own
+            second = pool.submit(service.fill_cycle_comparison, mine.sid, _choice(other), worlds)
+            assert engine.entered.acquire(timeout=120), "another alternative waited for this one"
+            # the assumptions are saved again while both are computed …
+            config = fx.config_doc()
+            config["fixedOperatingCostPerDay"] += 1.0
+            saved = service.put_economics_config(mine.sid, EconomicsConfig.model_validate(config))
+            # … and the first alternative is asked for again: other files, its own computation
+            third = pool.submit(service.fill_cycle_comparison, mine.sid, _choice(V2), worlds)
+            assert engine.entered.acquire(timeout=120), "other files were given a running answer"
+            assert engine.calls == 3 and _waiting() == 0
+            engine.release.set()
+            for stale in (first, second):
+                with pytest.raises(ReadSnapshotChangedError):
+                    stale.result(timeout=300)
+            fresh = third.result(timeout=300)
+        assert fresh.status == "SUCCESS"
+        assert fresh.sources.economics_revision == saved.revision
+        assert _waiting() == 0
+    finally:
+        mine.close()

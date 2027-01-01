@@ -1274,9 +1274,22 @@ type.
 **Fill-cycle comparison.** The body is the OTHER fill cycle:
 `{"mode": "PER_CUT_V1"}` or `{"mode": "PANEL_LIFT_V2",
 "preparationDaysPerCycle": …, "maxCycleStrikeM": …}` — both numbers are
-required for `PANEL_LIFT_V2` and nothing is defaulted. 422
-`FILL_CYCLE_COMPARISON_INVALID`: the mine is not Cut & Fill, or the body is
-the fill cycle the mine is stored with. The answer:
+required for `PANEL_LIFT_V2` and nothing is defaulted. Each is a finite
+positive JSON NUMBER, whole or fractional (`5` and `5.0` are the same
+request); nothing is converted into one — `true`, `false`, `"5"`, `null`, a
+missing field, `0` and a negative number are 422 `VALIDATION_ERROR`, answered
+where the request is read, before anything is generated. `PER_CUT_V1` has no
+number and is refused with one. 422 `FILL_CYCLE_COMPARISON_INVALID`: the mine
+is not Cut & Fill, or the body is the fill cycle the mine is stored with.
+
+The SAME question asked again while it is being answered — the same mine, the
+same observed files (the planning economics included) and the same
+alternative — is not computed again: the request waits and is handed that
+answer, or that failure (two tabs, or a request sent again after its first
+was given up, used to start the engines twice). Nothing is kept once it is
+answered: the next request computes on what it reads then, and a failure is
+retried by asking again. Another alternative, or the same one after a file of
+the mine changed, is computed for itself. The answer:
 
 * `baselineReproduced` — the stored fill cycle, generated through the same
   path, reproduces the stored production and timeline. When it does not,

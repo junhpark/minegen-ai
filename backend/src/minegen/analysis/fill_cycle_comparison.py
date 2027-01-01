@@ -51,7 +51,7 @@ import math
 from collections.abc import Callable
 from typing import Any, ClassVar, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from minegen.analysis.builder import AnalysisInputs, SourceRead, build_analysis
 from minegen.analysis.cashflow import discount_factor
@@ -94,11 +94,33 @@ IN_MEMORY = "IN_MEMORY"
 
 class FillCycleChoice(ApiModel):
     """The fill cycle of one side. ``PANEL_LIFT_V2`` needs BOTH of its numbers,
-    stated by the user — nothing is defaulted; ``PER_CUT_V1`` has none."""
+    stated by the user — nothing is defaulted; ``PER_CUT_V1`` has none.
+
+    A number is a finite positive JSON NUMBER, whole or fractional. Nothing is
+    converted into one (PR #73 review R4): ``true`` is not one day — it used
+    to be taken for ``1.0``, generated and answered — and the text ``"5"`` is
+    not five. What is not a number is refused where the request is read,
+    before anything is generated."""
 
     mode: FillCycleMode
     preparation_days_per_cycle: float | None = Field(default=None, gt=0.0)
     max_cycle_strike_m: float | None = Field(default=None, gt=0.0, alias="maxCycleStrikeM")
+
+    @field_validator("preparation_days_per_cycle", "max_cycle_strike_m", mode="before")
+    @classmethod
+    def _a_json_number_as_it_was_written(cls, value: Any) -> Any:
+        # ``bool`` is a subclass of ``int``: it is asked about first
+        if value is None or (isinstance(value, int | float) and not isinstance(value, bool)):
+            return value
+        raise ValueError(
+            f"a JSON number is required, whole or fractional; {type(value).__name__} is "
+            "never converted into one"
+        )
+
+    def key(self) -> tuple[str, float | None, float | None]:
+        """What makes two requests the SAME alternative: the mode and the two
+        numbers as numbers (``5`` and ``5.0`` are one)."""
+        return (self.mode, self.preparation_days_per_cycle, self.max_cycle_strike_m)
 
     @model_validator(mode="after")
     def _numbers_belong_to_v2(self) -> FillCycleChoice:

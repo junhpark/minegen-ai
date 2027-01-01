@@ -317,6 +317,30 @@ samples."** (reference file sha256 `2bbbf9d5…cc1100a526`, unmodified).
 The tests are in `backend/tests/test_shell_e2e.py`, the one file the required
 browser gate runs; they build their own small mines and need no attachment.
 
+## The independent review of PR #73 (R1 – R4)
+
+The review of the first head of the PR (`815c92c`) held it on four findings.
+Each was reproduced by a test on that code before anything was changed; the
+figures in the "before" column are what those tests observed.
+
+| finding | before | after |
+| --- | --- | --- |
+| **R1** the 4D day field | The field shows one decimal. A visit WITHOUT typing wrote the shown text back as the day: day 450.26 became 450.3, and the review's case — the last day 1095.0377… of mine L — became day 1095.0, a day before the end, with the cumulative net cashflow USD 754.56 off the ledger total. Escape confirmed the day it was meant to drop (450 → 650). | A day is written only when one was typed and confirmed — by Enter, or by leaving the field — and once. A visit without typing and Escape write nothing; the last day stays the schedule's own end and the card equals the ledger total. |
+| **R2** a comparison left behind | Leaving the Schedule tab while a comparison was on its way aborted the request and told the store nothing: back on the tab it still read "Comparing…", the button closed, for good (until Cancel). | Cancel, leaving the tab, leaving the mine and the request's own aborted promise are ONE clean-up, by the request's number and mine. Back on the tab nothing is pending, the typed numbers are there, and it is asked again at once; a clean-up that arrives late clears nothing of a newer request. |
+| **R3** the same comparison computed twice | Every request ran the engines: three identical requests asked together reached the engine three times. (The review measured about 32 s for one C1 comparison in its environment.) | Requests for the same question — mine, every observed file revision with the economics, normalized alternative — share ONE computation while it runs; nothing is kept when it ends. A failure fails everyone who waited and is retried by asking again; another alternative and other files are computed for themselves. |
+| **R4** a boolean as a number of days | `{"preparationDaysPerCycle": true}` was taken for 1.0 (and `"5"` for 5.0), generated and answered 200. | A `PANEL_LIFT_V2` number is a finite positive JSON number, whole or fractional; `true`, `false`, `null`, a missing field, `0`, a negative number and a text are 422 before the engine. `5` / `60` are accepted as before; `PER_CUT_V1` is unchanged. |
+
+No engineering calculation changed: the schedule solver, the fill-cycle
+contracts, the ledger and the comparison's two guards are what they were, and
+the external check gives the same answer on the new head (4 schedules, 24
+time samples).
+
+One observation outside the four findings, NOT changed here: the scenario
+document's own `fillCycle` (E1, `core/models.py::CutFillFillCycle`) has the
+leniency R4 found in the comparison request — a scenario written with
+`"preparationDaysPerCycle": true` is stored as 1.0. It is a contract of
+stored documents on main and was left for a decision of its own.
+
 ## Not verified
 
 * The 2,156-cut mine of the manual acceptance (private; see B1).
