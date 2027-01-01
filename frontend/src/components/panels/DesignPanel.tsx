@@ -353,6 +353,8 @@ export function DesignPanel({ view }: { view: DesignTab }) {
         developmentMeshFollow={{
           receivedAtMs: devMeshJob.receivedAtMs,
           pollFailing: devMeshJob.pollFailing,
+          awaiting: devMeshJob.awaiting,
+          submitting: devMeshJob.startPending,
           lost: devMeshJob.lost,
           onReadServerState: () => readMeshState.mutate('developmentMesh'),
           readingServerState: readMeshState.isPending,
@@ -376,6 +378,8 @@ export function DesignPanel({ view }: { view: DesignTab }) {
         tunnelFollow={{
           receivedAtMs: tunnelMeshJob.receivedAtMs,
           pollFailing: tunnelMeshJob.pollFailing,
+          awaiting: tunnelMeshJob.awaiting,
+          submitting: tunnelMeshJob.startPending,
           lost: tunnelMeshJob.lost,
           onReadServerState: () => readMeshState.mutate('tunnel'),
           readingServerState: readMeshState.isPending,
@@ -465,6 +469,10 @@ export function DesignPanel({ view }: { view: DesignTab }) {
 export interface MeshJobFollow {
   receivedAtMs: number | undefined
   pollFailing: boolean
+  /** a job was submitted and no status of it has been read yet */
+  awaiting: boolean
+  /** the submission itself is on its way: no record shown is this job's */
+  submitting: boolean
   /** the server no longer knows the job that was being followed */
   lost: boolean
   onReadServerState: () => void
@@ -492,7 +500,10 @@ export function MeshJobState({
   onRetryLoad: (() => void) | undefined
   testId: string
 }) {
-  const showJob = job !== null && (busy || job.status === 'FAILED')
+  // while a submission is on its way, the record the panel still holds is the
+  // job BEFORE it: a finished (or failed) job is not shown over a new request
+  const submitting = follow?.submitting ?? false
+  const showJob = job !== null && !submitting && (busy || job.status === 'FAILED')
   const tone =
     scene?.tone === 'failed'
       ? 'text-danger'
@@ -501,15 +512,42 @@ export function MeshJobState({
         : scene?.tone === 'busy'
           ? 'text-lamp'
           : 'text-mute'
-  if (!showJob && !follow?.lost && scene === null) return null
+  // submitted, and nothing is known of it yet: said, not left as a free button
+  const awaiting = !submitting && job === null && (follow?.awaiting ?? false)
+  if (!showJob && !submitting && !awaiting && !follow?.lost && scene === null) return null
   return (
     <div data-testid={testId}>
+      {submitting ? (
+        <p
+          className="readout mt-2 text-[11px] text-chalk-dim"
+          role="status"
+          data-testid="job-submitting"
+        >
+          {tr('Submitting the job to the server…')}
+        </p>
+      ) : null}
       {showJob ? (
         <JobProgress
           job={job}
           {...(follow?.receivedAtMs !== undefined ? { receivedAtMs: follow.receivedAtMs } : {})}
           pollFailing={follow?.pollFailing ?? false}
         />
+      ) : null}
+      {awaiting ? (
+        <div
+          className="readout mt-2 text-[11px] text-chalk-dim"
+          role="status"
+          data-testid="job-awaiting-status"
+        >
+          <p>{tr('The job was submitted. Reading its status from the server…')}</p>
+          {follow?.pollFailing ? (
+            <p className="mt-1 text-warn" data-testid="job-progress-poll-failing">
+              {tr(
+                'The status check is not answering and is being retried. This says nothing about the job: it may still be running.',
+              )}
+            </p>
+          ) : null}
+        </div>
       ) : null}
       {follow?.lost ? (
         <div className="readout mt-2 text-[11px] text-warn" role="status" data-testid="job-lost">

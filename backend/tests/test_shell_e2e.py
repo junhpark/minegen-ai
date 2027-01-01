@@ -52,6 +52,7 @@ FAILURE: a required gate never skips. Marker ``e2e`` + ``slow`` (FULL only).
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import os
 import re
@@ -680,10 +681,10 @@ LAZY_ERROR = '[data-testid="lazy-error"][data-area="{}"]'
 WALK_NOTICE = '[data-testid="walk-unavailable"]'
 #: the Walk HUD's position readout — written by the running player only
 WALK_READOUT_JS = "document.body.innerText.match(/RL\\s+-?\\d+\\s+m\\s+CH\\s+\\d+\\s+m/) !== null"
-#: the 4D day readout has left the first day
+#: the 4D day readout (the day field beside the slider) has left the first day
 DAY_ADVANCED_JS = """() => {
-    const m = document.body.innerText.match(/day (\\d+\\.\\d) \\/ \\d+/)
-    return m !== null && Number(m[1]) > 0
+    const field = document.querySelector('[data-testid="timeline-day-input"]')
+    return field !== null && field.value !== '' && Number(field.value) > 0
 }"""
 #: gives a WRONG state time to show up before a negative assertion — never a pass criterion
 SETTLE_MS = 1500
@@ -1027,8 +1028,9 @@ def test_production_walk_runtime_failure_returns_to_its_view_and_recovers(
         notice = page.locator(WALK_NOTICE)
 
         def at_origin() -> None:
-            # returning to 4D restarts the timeline at its first day (as after every
-            # Walk), where there is nothing to walk yet: scrub again, as a user would
+            # 4D opens at its first day, where there is nothing to walk yet: scrub to
+            # the last one, as a user would (the day is kept after that — acceptance
+            # A2 — so scrubbing again changes nothing)
             if origin == "4D":
                 _scrub_to_last_day(page)
 
@@ -2271,11 +2273,14 @@ TERMINAL_RUNS = ("SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED")
 MINUS_SIGN = "\u2212"
 
 
-def _planned_mine(stack: dict[str, Any], name: str, *, economics: bool = True) -> str:
-    """A small Longhole mine with everything an experiment reads: world,
-    layout, levels, network, production, timeline and planning economics
+def _planned_mine(
+    stack: dict[str, Any], name: str, *, economics: bool = True, method: str | None = None
+) -> str:
+    """A small mine with everything an experiment reads: world, layout,
+    levels, network, production, timeline and planning economics
     (``economics=False``: every one of them but the assumptions — a mine
-    whose planning economics were never configured)."""
+    whose planning economics were never configured). Longhole unless
+    ``method`` names another mining method."""
     from tests import analysis_support as fx
     from tests.conftest import small_scenario
 
@@ -2283,6 +2288,8 @@ def _planned_mine(stack: dict[str, Any], name: str, *, economics: bool = True) -
         mode="json", by_alias=True, exclude={"id", "schema_version"}
     )
     document["name"] = name
+    if method is not None:
+        document["mining"]["method"] = method
     status, created = _api_call(stack, "POST", "/scenarios", document)
     assert status == 201, created
     sid = str(created["id"])
@@ -5080,3 +5087,1183 @@ def test_a3_a_warped_vein_mine_keeps_its_design_and_is_told_why_production_is_cl
         assert errors == [], errors
     after = _tree(warped_mine["dir"])
     assert {k: v for k, v in after.items() if "tunnel_mesh" not in k} == before
+
+
+# --------------------------------------------------------------------------- #
+# Acceptance A·B·C — the integration walks (directive §8, I01 … I09)
+# --------------------------------------------------------------------------- #
+FOURD_AS_OF = '[data-testid="fourd-as-of"]'
+FOURD_CHART = '[data-testid="fourd-chart"]'
+DAY_FIELD = '[data-testid="timeline-day-input"]'
+FILL_COMPARE = '[data-testid="fill-compare"]'
+FILL_COMPARE_RESULT = '[data-testid="fill-compare-result"]'
+FILL_COMPARE_PATH = "/analysis/fill-cycle-comparison"
+DEV_MESH_STATE = '[data-testid="development-mesh-state"]'
+DEV_MESH_PATH = "/design/development-mesh"
+#: the order a mesh job reports its steps in (``tunnel_mesh.py::MESH_STEPS``)
+MESH_STEP_ORDER = ("", "SWEEP", "JUNCTIONS", "RENDER", "GLB", "PUBLISH")
+#: what the 4D results card shows: the day it is read at, its rows and, per
+#: chart, where the day line is and where the chart library drew its OWN
+#: vertical grid lines and day labels (screen pixels)
+FOURD_CARD_JS = """() => {
+    const asOf = document.querySelector('[data-testid="fourd-as-of"]')
+    if (asOf === null) return null
+    const rows = {}
+    for (const row of asOf.querySelectorAll('.flex.justify-between')) {
+        const [label, value] = row.querySelectorAll('span')
+        rows[label.textContent.trim()] = value.textContent.trim()
+    }
+    const whole = {}
+    const block = document.querySelector('[data-testid="fourd-whole-schedule"]')
+    for (const row of block ? block.querySelectorAll('.flex.justify-between') : []) {
+        const [label, value] = row.querySelectorAll('span')
+        whole[label.textContent.trim()] = value.textContent.trim()
+    }
+    const charts = [...document.querySelectorAll('[data-testid="fourd-chart"]')].map((figure) => {
+        const box = figure.querySelector('.relative').getBoundingClientRect()
+        const line = figure.querySelector('[data-testid="fourd-day-line"]')
+        const veil = figure.querySelector('[data-testid="fourd-future"]')
+        const lines = [...figure.querySelectorAll('.recharts-cartesian-grid-vertical line')]
+        const labels = [...figure.querySelectorAll(
+            '.recharts-xAxis .recharts-cartesian-axis-tick-value')]
+        return {
+            title: figure.querySelector('figcaption').textContent,
+            box: [box.x, box.right],
+            line: line === null ? null : line.getBoundingClientRect().x,
+            lineDay: line === null ? null : Number(line.getAttribute('data-day')),
+            veil: veil === null ? null
+                : [veil.getBoundingClientRect().x, veil.getBoundingClientRect().right],
+            grid: lines.map((l) => l.getBoundingClientRect().x).sort((a, b) => a - b),
+            labels: labels.map((t) => [t.textContent, t.getBoundingClientRect().right]),
+            axes: [figure.querySelectorAll('.recharts-xAxis').length,
+                   figure.querySelectorAll('.recharts-yAxis').length],
+        }
+    })
+    const noMoney = document.querySelector('[data-testid="fourd-no-money"]')
+    return {
+        day: Number(asOf.getAttribute('data-day')),
+        heading: asOf.querySelector('p').textContent,
+        rows, whole, charts,
+        noMoney: noMoney === null ? null : noMoney.innerText,
+    }
+}"""
+DAY_OF_CARD_JS = """day => {
+    const el = document.querySelector('[data-testid="fourd-as-of"]')
+    return el !== null && Math.abs(Number(el.getAttribute('data-day')) - day) < 1e-9
+}"""
+
+
+def _collector() -> Any:
+    """``scripts/acceptance_abc_collect.py`` as a module: the days of a case,
+    the number format of the card and the Node run of the frontend's lookup
+    are the collector's own — the tests here use them, they do not restate them."""
+    import importlib.util
+
+    path = REPO / "scripts" / "acceptance_abc_collect.py"
+    spec = importlib.util.spec_from_file_location("acceptance_abc_collect", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _ledger_at(playback: dict[str, Any], day: float) -> dict[str, float | None]:
+    """The BACKEND's reading of a playback answer at a day (``value_at``), by
+    the names the answer uses — the reference the card is held against."""
+    from minegen.analysis.playback import PlaybackSeries, value_at
+
+    return {
+        name: None if raw is None else value_at(PlaybackSeries.model_validate(raw), day)
+        for name, raw in playback["series"].items()
+    }
+
+
+def _api_requests(page: Any) -> list[tuple[str, str]]:
+    """Every API request of the page as (method, path after /api/v1), as sent."""
+    seen: list[tuple[str, str]] = []
+    page.on(
+        "request",
+        lambda r: (
+            seen.append((r.method, r.url.split("/api/v1", 1)[1])) if "/api/v1/" in r.url else None
+        ),
+    )
+    return seen
+
+
+def _writes(seen: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    return [r for r in seen if r[0] != "GET"]
+
+
+def _type_day(page: Any, day: float) -> dict[str, Any]:
+    """Type a day into the day field, as a user does; the card read at it."""
+    field = page.locator(DAY_FIELD)
+    field.fill(repr(float(day)))
+    field.press("Enter")
+    page.wait_for_function(DAY_OF_CARD_JS, arg=float(day))
+    card: dict[str, Any] = page.evaluate(FOURD_CARD_JS)
+    return card
+
+
+def _assert_day_line(card: dict[str, Any], start: float, end: float, where: str) -> None:
+    """The day line of every chart is at the card's day ON THE CHART'S OWN
+    AXIS: between the first and the last vertical grid line the chart library
+    drew (the first and the last day), in proportion to the day; the days
+    after it are dimmed up to the last day; no day label is cut off."""
+    day = card["day"]
+    assert len(card["charts"]) >= 2, (where, card["charts"])
+    for chart in card["charts"]:
+        assert chart["axes"] == [1, 1], (where, chart["title"], chart["axes"])
+        grid = chart["grid"]
+        assert len(grid) >= 3, (where, chart["title"], grid)
+        left, right = grid[0], grid[-1]
+        assert right - left > 100, (where, chart["title"], grid)
+        # the axis is linear in days: every labelled day is where its grid line is
+        assert len(chart["labels"]) == len(grid), (where, chart["labels"], grid)
+        for index, ((label, label_right), x) in enumerate(zip(chart["labels"], grid, strict=True)):
+            if 0 < index < len(grid) - 1:  # the two ends are the anchors themselves
+                labelled = float(label.replace(",", ""))
+                at = left + (labelled - start) / (end - start) * (right - left)
+                assert x == pytest.approx(at, abs=1.0), (where, chart["title"], label)
+            assert label_right <= chart["box"][1] + 0.5, (where, chart["title"], label)
+        expected = left + (day - start) / (end - start) * (right - left)
+        assert chart["lineDay"] == pytest.approx(day, abs=1e-9)
+        assert chart["line"] == pytest.approx(expected, abs=1.0), (where, chart["title"], day)
+        assert chart["veil"][0] == pytest.approx(chart["line"], abs=1.0), (where, chart)
+        assert chart["veil"][1] == pytest.approx(right, abs=1.0), (where, chart)
+    # one day axis for all of them: the line is at the same place in every chart
+    offsets = {round(c["line"] - c["grid"][0], 1) for c in card["charts"]}
+    assert len(offsets) == 1, (where, offsets)
+
+
+class _HeldRequests:
+    """Requests of one method whose path ends with ``suffix`` under the test's
+    control: while armed they are parked until ``release`` (``first_only``:
+    only the first one is parked, the ones after it pass)."""
+
+    def __init__(self, page: Any, method: str, suffix: str, *, first_only: bool = False) -> None:
+        self.armed = False
+        self.requests = 0
+        self._method, self._suffix, self._first_only = method, suffix, first_only
+        self._parked: list[Any] = []
+        page.route(re.compile(re.escape(suffix) + r"(\?.*)?$"), self._handle)
+
+    def _handle(self, route: Any) -> None:
+        if route.request.method == self._method:
+            self.requests += 1
+            if self.armed and not (self._first_only and self._parked):
+                self._parked.append(route)
+                return
+        route.continue_()
+
+    def wait_parked(self, page: Any) -> None:
+        deadline = time.monotonic() + 60.0
+        while not self._parked:
+            assert time.monotonic() < deadline, f"no {self._method} …{self._suffix} was parked"
+            page.wait_for_timeout(100)
+
+    def release(self, page: Any) -> None:
+        """Let the parked requests through — also one the page has given up
+        on (an aborted request has nothing to continue)."""
+        self.armed = False
+        parked, self._parked = self._parked, []
+        for route in parked:
+            with contextlib.suppress(playwright.Error):
+                route.continue_()
+        page.wait_for_timeout(800)
+
+
+@pytest.fixture(scope="module")
+def fill_mine(stack: dict[str, Any]) -> dict[str, Any]:
+    """ONE small Cut & Fill mine with the per-cut fill cycle and planning
+    economics, scheduled. The tests that share it read it and never change it."""
+    name = "Acceptance fill mine"
+    sid = _planned_mine(stack, name, method="CUT_AND_FILL")
+    return {"name": name, "sid": sid, "dir": stack["data_dir"] / "scenarios" / sid}
+
+
+def test_collector_the_frontend_lookup_under_node_is_the_backend_reading_of_the_ledger(
+    stack: dict[str, Any], fill_mine: dict[str, Any], tmp_path: Path
+) -> None:
+    """Acceptance §9 — what ``scripts/acceptance_abc_collect.py`` hands to the
+    external check, on a mine built here: at the twelve days of a case the
+    frontend's lookup (the file as it is, run by Node) gives the backend's own
+    reading of the same playback answer for every quantity; the last day is
+    the mine totals, the last partial bucket included; the initial capital is
+    there on day 0 and only once; tonnes mined before the first mucking have
+    earned nothing; and the card rendered for the representative days shows
+    those figures."""
+    script = _collector()
+    sid = fill_mine["sid"]
+    playback = _api_call(stack, "GET", f"/scenarios/{sid}/analysis/playback")[1]
+    timeline = _api_call(stack, "GET", f"/scenarios/{sid}/design/timeline")[1]
+    facts = _api_call(stack, "GET", f"/scenarios/{sid}/analysis/schedule-facts")[1]["facts"]
+    config = _api_call(stack, "GET", f"/scenarios/{sid}/analysis/economics-config")[1]["config"]
+    days = script.sample_days(timeline, facts["milestones"]["firstProductionDay"])
+    assert [key for key, _ in days] == [
+        "start",
+        "before30",
+        "day30",
+        "after30",
+        "beforeFirst",
+        "first",
+        "midFirstSTOPING",
+        "midFirstMUCKING",
+        "midFirstBACKFILL",
+        "lastComplete",
+        "lastHalfDay",
+        "end",
+    ]
+    node_dir = script.build_frontend_lookup(tmp_path / "work")
+    answer = script.run_frontend(
+        node_dir,
+        {
+            "mine": {
+                "playback": playback,
+                "days": [day for _, day in days],
+                "render": [day for key, day in days if key in script.RENDERED_KEYS],
+            }
+        },
+    )["mine"]
+    by_key: dict[str, dict[str, Any]] = {}
+    for (key, day), row in zip(days, answer["samples"], strict=True):
+        reference = _ledger_at(playback, day)
+        assert set(script.QUANTITIES) <= set(reference), sorted(reference)
+        for name in script.QUANTITIES:
+            if reference[name] is None:
+                assert row[name] is None, (key, name, row[name])
+            else:
+                assert row[name] == pytest.approx(reference[name], rel=1e-12, abs=1e-9), (key, name)
+        by_key[key] = row
+    # the last day: the mine totals, the last partial bucket included
+    end = float(timeline["endDay"])
+    assert end % script.BUCKET_DAYS != 0.0, "this mine must end inside a bucket"
+    for name in script.QUANTITIES:
+        total = playback["totals"][name]
+        if total is not None:
+            assert by_key["end"][name] == pytest.approx(total, rel=1e-12, abs=1e-9), name
+    assert by_key["lastComplete"]["productionTonnes"] <= by_key["end"]["productionTonnes"]
+    # the initial capital: all of it on day 0, and nothing earned yet
+    capital = config["initialCapitalCost"]
+    assert by_key["start"]["cost"] == pytest.approx(capital, abs=1e-9)
+    assert by_key["start"]["revenue"] == 0.0
+    assert by_key["start"]["netCashflow"] == pytest.approx(-capital, abs=1e-9)
+    # tonnes are mined before the first mucking starts; they have earned nothing yet
+    first_mucking = min(t["startDay"] for t in timeline["tasks"] if t["taskType"] == "MUCKING")
+    mid_stoping = dict(days)["midFirstSTOPING"]
+    assert mid_stoping < first_mucking
+    assert by_key["midFirstSTOPING"]["productionTonnes"] > 0.0
+    assert by_key["midFirstSTOPING"]["revenue"] == 0.0
+    assert by_key["midFirstMUCKING"]["revenue"] > 0.0
+    assert by_key["beforeFirst"]["productionTonnes"] == 0.0
+    # the card, rendered for the representative days, shows these figures
+    currency = playback["economics"]["currencyCode"]
+    shown = dict(zip(script.RENDERED_KEYS, answer["rendered"], strict=True))
+    for key in script.RENDERED_KEYS:
+        assert "rows" in shown[key], shown[key]
+        assert script.rendering_problems(shown[key]["rows"], by_key[key], currency) == []
+
+
+def test_i07_the_4d_card_reads_the_ledger_at_the_typed_day_and_the_day_line_is_on_that_day(
+    chromium: Any, production: dict[str, Any], stack: dict[str, Any], fill_mine: dict[str, Any]
+) -> None:
+    """Acceptance C (I07) in a real browser, on the production bundle: the 4D
+    card read at days 0, 29.9, 30, 30.1, around the first production, in the
+    middle of the first stoping, mucking and backfill, at the last complete
+    bucket, half a day before the end and at the end shows the backend's
+    reading of the ledger AT that day; the last day is the whole schedule;
+    going back shows what was there (the initial capital once); a looped
+    playback wraps to figures of the day it is on and asks the server for
+    nothing. The day line of every chart is at the day on the chart's own
+    axis — at two days, after the window is resized and after a zoom."""
+    script = _collector()
+    sid = fill_mine["sid"]
+    playback = _api_call(stack, "GET", f"/scenarios/{sid}/analysis/playback")[1]
+    timeline = _api_call(stack, "GET", f"/scenarios/{sid}/design/timeline")[1]
+    facts = _api_call(stack, "GET", f"/scenarios/{sid}/analysis/schedule-facts")[1]["facts"]
+    start, end = float(timeline["startDay"]), float(timeline["endDay"])
+    days = script.sample_days(timeline, facts["milestones"]["firstProductionDay"])
+    currency = playback["economics"]["currencyCode"]
+
+    def problems(card: dict[str, Any]) -> list[str]:
+        reference = _ledger_at(playback, card["day"])
+        found: list[str] = script.rendering_problems(card["rows"], reference, currency)
+        backfill = f"{script.whole(reference['backfillM3'])} m³"
+        if not card["rows"].get("Backfill", "").startswith(backfill):
+            found.append(f"Backfill: the card shows {card['rows'].get('Backfill')!r}")
+        return found
+
+    with _fresh_page(chromium, production) as (page, errors):
+        seen = _api_requests(page)
+        _open_saved(page, production["web"], fill_mine["name"], "SCHEDULE", "DONE")
+        page.click(VIEW.format("4D"))
+        page.wait_for_selector(FOURD_AS_OF, timeout=JOB_TIMEOUT_MS)
+        page.wait_for_selector(
+            f"{FOURD_CHART} .recharts-cartesian-grid-vertical line", state="attached"
+        )
+        # -- the twelve days: the ledger AT the day ---------------------------------- #
+        cards: dict[str, dict[str, Any]] = {}
+        for key, day in days:
+            card = cards[key] = _type_day(page, day)
+            assert card["day"] == pytest.approx(day, abs=1e-9)
+            assert problems(card) == [], (key, day)
+            assert len(card["charts"]) == 4, (key, [c["title"] for c in card["charts"]])
+            _assert_day_line(card, start, end, key)
+        # day 0: the capital is spent, nothing is earned; the line is on the first day
+        assert cards["start"]["rows"]["Revenue"] == f"{currency} 0"
+        assert cards["start"]["rows"]["Cost"] != f"{currency} 0"
+        assert cards["start"]["charts"][0]["line"] == pytest.approx(
+            cards["start"]["charts"][0]["grid"][0], abs=1.0
+        )
+        # mined before the first mucking: tonnes, and no revenue yet
+        assert cards["midFirstSTOPING"]["rows"]["Production"] != "0 t"
+        assert cards["midFirstSTOPING"]["rows"]["Revenue"] == f"{currency} 0"
+        assert cards["beforeFirst"]["rows"]["Production"] == "0 t"
+        # around day 30 the figures differ from day to day (no jump to a bucket's sum)
+        around = [cards[k]["rows"]["Development"] for k in ("before30", "day30", "after30")]
+        assert len(set(around)) == 3, around
+        # the last day is the whole schedule — the last partial bucket included
+        last = cards["end"]
+        assert last["whole"]["Production"] == last["rows"]["Production"]
+        assert (
+            last["whole"]["Net cashflow (undiscounted)"]
+            == last["rows"]["Net cashflow (undiscounted)"]
+        )
+        assert (
+            last["rows"]["Production"]
+            == f"{script.whole(playback['totals']['productionTonnes'])} t"
+        )
+        assert cards["lastHalfDay"]["rows"]["Cost"] != last["rows"]["Cost"]
+        assert last["charts"][0]["line"] == pytest.approx(last["charts"][0]["grid"][-1], abs=1.0)
+        # the whole-schedule block does not move with the day
+        assert cards["start"]["whole"] == last["whole"]
+        # -- back from the end: what was there, the capital once -------------------- #
+        for key in ("first", "start", "midFirstBACKFILL"):
+            again = _type_day(page, dict(days)[key])
+            assert again["rows"] == cards[key]["rows"], key
+        # -- two days, a resized window, a zoom: the line stays on its day ------------ #
+        one, two = cards["after30"], cards["midFirstBACKFILL"]
+        moved = two["charts"][0]["line"] - one["charts"][0]["line"]
+        width = one["charts"][0]["grid"][-1] - one["charts"][0]["grid"][0]
+        assert moved == pytest.approx((two["day"] - one["day"]) / (end - start) * width, abs=1.5)
+        assert moved > 5.0
+        page.set_viewport_size({"width": 1180, "height": 760})
+        page.wait_for_timeout(SETTLE_MS)
+        resized = page.evaluate(FOURD_CARD_JS)
+        assert resized["day"] == pytest.approx(two["day"], abs=1e-9)
+        _assert_day_line(resized, start, end, "after a resize")
+        page.evaluate("document.documentElement.style.zoom = '1.25'")
+        page.wait_for_timeout(SETTLE_MS)
+        _assert_day_line(page.evaluate(FOURD_CARD_JS), start, end, "after a zoom")
+        page.evaluate("document.documentElement.style.zoom = ''")
+        page.set_viewport_size({"width": 1600, "height": 950})
+        # -- a looped playback: the figures of the day it is on, and no request ------- #
+        _type_day(page, end - 8.0)
+        loop = page.locator('[data-testid="timeline-loop"]')
+        if loop.get_attribute("aria-pressed") != "true":
+            loop.click()
+        page.click('[data-testid="timeline-speed-20"]')
+        asked = len(seen)
+        page.click('[data-testid="timeline-play"]')
+        page.wait_for_function(f"() => ({DAY_JS})() < {end - 8.0}", timeout=60_000)
+        page.wait_for_timeout(700)
+        page.click('[data-testid="timeline-play"]')  # pause
+        page.wait_for_timeout(300)
+        wrapped = page.evaluate(FOURD_CARD_JS)
+        assert start <= wrapped["day"] < end - 8.0, wrapped["day"]
+        assert problems(wrapped) == [], wrapped["day"]
+        _assert_day_line(wrapped, start, end, "after the loop wrapped")
+        # (the top bar asks the server whether it is alive every 15 s, whatever is shown)
+        while_playing = [r for r in seen[asked:] if r[1] != "/health"]
+        assert while_playing == [], "the mine was asked for while the schedule played"
+        assert _writes(seen) == [], _writes(seen)
+        assert errors == [], errors
+
+
+def _compare_rows(page: Any) -> dict[str, list[str]]:
+    """The comparison table as it is shown: row key → [label, stored, alternative, difference]."""
+    rows: dict[str, list[str]] = {}
+    for row in page.locator('[data-testid="fill-compare-table"] tbody tr').all():
+        cells = [" ".join(c.split()) for c in row.locator("td, th").all_inner_texts()]
+        rows[str(row.get_attribute("data-row"))] = cells
+    return rows
+
+
+def _compare(page: Any, preparation: str, strike: str) -> Any:
+    """Fill both numbers of the alternative, compare, and return the server's answer."""
+    page.fill('[data-testid="fill-compare-preparationDaysPerCycle"]', preparation)
+    page.fill('[data-testid="fill-compare-maxCycleStrikeM"]', strike)
+    with page.expect_response(
+        lambda r: r.url.endswith(FILL_COMPARE_PATH) and r.request.method == "POST",
+        timeout=JOB_TIMEOUT_MS,
+    ) as answered:
+        page.locator(f'{FILL_COMPARE} button[data-variant="primary"]').click()
+    return answered.value
+
+
+def test_i05_i06_two_fill_cycles_are_compared_without_a_write_and_applied_only_by_the_method_card(
+    chromium: Any, stack: dict[str, Any]
+) -> None:
+    """Acceptance B (I05, I06) — the user path in a real browser over the real
+    API, on a small Cut & Fill mine: the schedule says what its end day is
+    made of; the per-panel-and-lift cycle is compared with the stored per-cut
+    cycle on the SAME mine and the table is the server's answer; a strike
+    limit the panels exceed is a failed alternative, not a broken page; a
+    cancelled comparison keeps the result before it and a late answer is
+    dropped. Comparing — and the capacity comparison and the experiments
+    workspace opened beside it — writes nothing: every stored file is the
+    same, and the 4D view shows the stored schedule. Only "Apply method" on
+    the method card changes the mine; the regenerated schedule is the one the
+    comparison described, with the same cuts, tonnes and backfill."""
+    name = "Acceptance compare mine"
+    sid = _planned_mine(stack, name, method="CUT_AND_FILL")
+    scenario_dir = stack["data_dir"] / "scenarios" / sid
+    before = _tree(scenario_dir)
+    read = ("/design/timeline", "/analysis", "/analysis/playback", "/analysis/schedule-facts")
+    answers_before = {tail: _api_call(stack, "GET", f"/scenarios/{sid}{tail}")[1] for tail in read}
+    playback = answers_before["/analysis/playback"]
+    facts = answers_before["/analysis/schedule-facts"]["facts"]
+    assert facts["fillCycles"]["mode"] == "PER_CUT_V1"
+    cuts = facts["fillCycles"]["cutCount"]
+    assert facts["fillCycles"]["fillCycleCount"] == cuts and cuts > 0
+    stored_end = facts["milestones"]["endDay"]
+    script = _collector()
+
+    context = chromium.new_context(viewport={"width": 1600, "height": 1100})
+    guard = _ExternalGuard(context, (stack["web"], stack["api"]))
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    seen = _api_requests(page)
+    held = _HeldRequests(page, "POST", FILL_COMPARE_PATH)
+    try:
+        _open_saved(page, stack["web"], name, "SCHEDULE", "DONE")
+        _open_capacity(page)  # Analysis › Schedule
+        # -- B1: what the end day is made of ------------------------------------------ #
+        page.wait_for_selector('[data-testid="schedule-critical-path"]', timeout=JOB_TIMEOUT_MS)
+        milestones = page.locator('[data-testid="schedule-milestones"]').inner_text()
+        assert f"{stored_end:,.1f}" in milestones, milestones
+        assert f"{facts['milestones']['lastDevelopmentDay']:,.1f}" in milestones
+        chain = page.locator('[data-testid="schedule-critical-path"]')
+        assert chain.get_attribute("data-ties") == "0"
+        cycles = page.locator('[data-testid="schedule-fill-cycles"]')
+        assert cycles.get_attribute("data-mode") == "PER_CUT_V1"
+        assert page.locator('[data-testid="schedule-panel-concurrency"]').count() == 1
+        # -- B2: nothing compared yet; the button says why it is closed --------------- #
+        section = page.locator(FILL_COMPARE)
+        section.scroll_into_view_if_needed()
+        compare = section.locator('button[data-variant="primary"]')
+        assert compare.inner_text().strip().lower() == "compare fill cycles"
+        assert page.locator(FILL_COMPARE_RESULT).count() == 0
+        assert compare.is_disabled()
+        assert page.locator('[data-testid="fill-compare-input-note"]').inner_text().strip()
+        assert held.requests == 0
+        # -- the comparison, as the server answered it -------------------------------- #
+        response = _compare(page, "5", "60")
+        assert response.status == 200
+        assert response.request.post_data_json == {
+            "mode": "PANEL_LIFT_V2",
+            "preparationDaysPerCycle": 5,
+            "maxCycleStrikeM": 60,
+        }
+        answer = response.json()
+        page.wait_for_selector(f'{FILL_COMPARE_RESULT}[data-outcome="COMPARED"]')
+        assert answer["baselineReproduced"] is True and answer["persisted"] is False
+        assert answer["sameMine"]["equivalent"] is True
+        stored, other, delta = answer["baseline"], answer["alternative"], answer["differences"]
+        assert stored["facts"]["milestones"]["endDay"] == stored_end
+        new_cycles = other["facts"]["fillCycles"]["fillCycleCount"]
+        new_end = other["facts"]["milestones"]["endDay"]
+        assert 0 < new_cycles < cuts and new_end < stored_end
+        rows = _compare_rows(page)
+        assert rows["fill-cycles"][1:] == [
+            f"{cuts:,}",
+            f"{new_cycles:,}",
+            f"{MINUS_SIGN}{cuts - new_cycles:,}",
+        ], rows["fill-cycles"]
+        assert f"{stored_end:,.1f}" in rows["end"][1] and f"{new_end:,.1f}" in rows["end"][2]
+        assert rows["end"][3].startswith(MINUS_SIGN), rows["end"]
+        # the same cuts: the tonnes and the backfill are the same, and said to be
+        tonnes = f"{script.whole(stored['productionTonnes'])} t"
+        assert rows["tonnes"][1:] == [tonnes, tonnes, "same cuts"], rows["tonnes"]
+        fill = f"{script.whole(stored['backfillM3'])} m³"
+        assert rows["backfill"][1:] == [fill, fill, "same cuts"], rows["backfill"]
+        assert stored["productionTonnes"] == other["productionTonnes"]
+        assert stored["backfillM3"] == other["backfillM3"]
+        same = page.locator('[data-testid="fill-compare-same-mine"]')
+        assert same.get_attribute("data-equivalent") == "true"
+        assert same.locator('li[data-same="false"]').count() == 0
+        assert same.locator('li[data-same="true"]').count() == 7
+        # the NPV difference is split into its two parts, and they add up
+        assert delta["planningNpvFromFixedCost"] + delta["planningNpvFromTiming"] == pytest.approx(
+            delta["planningNpv"], abs=1e-6
+        )
+        assert page.locator('[data-testid="fill-compare-npv-parts"]').count() == 1
+        assert rows["npv"][1] == f"USD {script.whole(stored['economics']['planningNpv'])}"
+        # … and it wrote nothing
+        assert _writes(seen) == [("POST", f"/scenarios/{sid}{FILL_COMPARE_PATH}")]
+        assert _tree(scenario_dir) == before
+        # -- a strike limit the panels exceed: a failed alternative ------------------- #
+        page.fill('[data-testid="fill-compare-maxCycleStrikeM"]', "30")
+        page.wait_for_selector('[data-testid="fill-compare-stale"]')
+        failed = _compare(page, "5", "30")
+        assert failed.status == 200
+        page.wait_for_selector(f'{FILL_COMPARE_RESULT}[data-outcome="ALTERNATIVE_FAILED"]')
+        said = page.locator('[data-testid="fill-compare-failed"]').inner_text()
+        assert "FILL_CYCLE_STRIKE_LIMIT_EXCEEDED" in said, said
+        assert page.locator('[data-testid="fill-compare-table"]').count() == 0
+        assert _tree(scenario_dir) == before
+        # -- a cancelled comparison: the result before it stays, a late answer is dropped #
+        held.armed = True
+        page.fill('[data-testid="fill-compare-preparationDaysPerCycle"]', "4")
+        page.fill('[data-testid="fill-compare-maxCycleStrikeM"]', "60")
+        compare.click()
+        held.wait_parked(page)
+        page.wait_for_selector('[data-testid="fill-compare-pending"]')
+        assert compare.is_disabled(), "a second comparison could be started while one runs"
+        section.locator("button", has_text="Cancel").click()
+        page.wait_for_selector('[data-testid="fill-compare-pending"]', state="detached")
+        held.release(page)
+        page.wait_for_timeout(SETTLE_MS)
+        kept = page.locator(FILL_COMPARE_RESULT)
+        assert kept.get_attribute("data-outcome") == "ALTERNATIVE_FAILED"
+        assert page.locator('[data-testid="fill-compare-stale"]').count() == 1
+        # -- I06: the capacity comparison and the experiments beside it --------------- #
+        again = _compare(page, "5", "60")
+        assert again.json()["alternative"]["facts"]["milestones"]["endDay"] == new_end
+        page.wait_for_selector(f'{FILL_COMPARE_RESULT}[data-outcome="COMPARED"]')
+        _capacity_button(page, "Load example (2 / 2 / 2 / 1)").click()
+        with page.expect_response(
+            lambda r: r.url.endswith("/analysis/capacity") and r.request.method == "POST"
+        ):
+            _capacity_button(page, "Compare (not saved)").click()
+        page.wait_for_selector(f'{CAPACITY_RESULT}[data-freshness="CURRENT"]')
+        # both are on the page, each under its own name, neither is the schedule
+        assert page.locator(FILL_COMPARE_RESULT).get_attribute("data-outcome") == "COMPARED"
+        assert "NOT THE BASELINE SCHEDULE" in page.locator(CAPACITY_RESULT).inner_text()
+        page.locator('[data-testid="analysis-center"] [role="tab"]', has_text="Experiments").click()
+        page.wait_for_selector(f'{EXPERIMENTS}[data-active="true"]', timeout=60_000)
+        page.locator('[data-testid="analysis-center"] [role="tab"]', has_text="Schedule").click()
+        page.wait_for_selector(f'{FILL_COMPARE_RESULT}[data-outcome="COMPARED"]')
+        assert _writes(seen) == [
+            ("POST", f"/scenarios/{sid}{FILL_COMPARE_PATH}"),
+            ("POST", f"/scenarios/{sid}{FILL_COMPARE_PATH}"),
+            ("POST", f"/scenarios/{sid}{FILL_COMPARE_PATH}"),
+            ("POST", f"/scenarios/{sid}{FILL_COMPARE_PATH}"),
+            ("POST", f"/scenarios/{sid}/analysis/capacity"),
+        ], _writes(seen)
+        assert _tree(scenario_dir) == before
+        for tail in read:
+            assert _api_call(stack, "GET", f"/scenarios/{sid}{tail}")[1] == answers_before[tail], (
+                tail
+            )
+        # … and the 4D view shows the STORED schedule, read at a day
+        _click_stage(page, "SCHEDULE")
+        page.click(VIEW.format("4D"))
+        page.wait_for_selector(FOURD_AS_OF, timeout=JOB_TIMEOUT_MS)
+        card = _type_day(page, new_end)  # the day the alternative would end on
+        assert f"{stored_end:,.1f}" in card["whole"]["Schedule end"], card["whole"]
+        assert script.rendering_problems(card["rows"], _ledger_at(playback, new_end), "USD") == []
+        assert card["rows"]["Production"] != card["whole"]["Production"]  # not mined out yet
+        # -- the hand-over: a draft of the method card, and still no write ------------ #
+        page.click('[data-testid="flow-graph"] [data-stage="ANALYSIS"]')
+        page.wait_for_selector('[data-testid="analysis-center"]')
+        page.click('[data-testid="analysis-center"] [role="tab"][id$="SCHEDULE"]')
+        page.locator(FILL_COMPARE).wait_for(timeout=JOB_TIMEOUT_MS)
+        _compare(page, "5", "60")
+        page.wait_for_selector(f'{FILL_COMPARE_RESULT}[data-outcome="COMPARED"]')
+        take = page.locator(
+            f"{FILL_COMPARE} button", has_text="Take the alternative to the method card"
+        )
+        take.scroll_into_view_if_needed()
+        take.click()
+        page.wait_for_selector('[data-testid="fill-cycle-state"][data-state="DRAFT"]')
+        assert _current_stage(page) == "METHOD"
+        assert page.input_value(FILL_SELECT) == "PANEL_LIFT_V2"
+        assert page.input_value(FILL_PREP) == "5" and page.input_value(FILL_LIMIT) == "60"
+        assert page.locator('[data-testid="fill-cycle-from-comparison"]').count() == 1
+        assert "per cut" in page.locator('[data-testid="fill-cycle-stored"]').inner_text().lower()
+        assert [r for r in seen if r[0] in ("PUT", "DELETE", "PATCH")] == []
+        assert _tree(scenario_dir) == before
+        stored_fill = _api_call(stack, "GET", f"/scenarios/{sid}")[1]["mining"]["methodParameters"]
+        assert "fillCycle" not in stored_fill
+        # -- Apply method: the one way the mine changes -------------------------------- #
+        listed = _apply_method(page)
+        assert any("timeline" in item.lower() for item in listed), listed
+        applied = _api_call(stack, "GET", f"/scenarios/{sid}")[1]["mining"]["methodParameters"]
+        assert applied["fillCycle"] == {
+            "mode": "PANEL_LIFT_V2",
+            "preparationDaysPerCycle": 5.0,
+            "maxCycleStrikeM": 60.0,
+        }
+        assert _api_call(stack, "GET", f"/scenarios/{sid}/design/timeline")[0] != 200
+        # the planning economics are an input of the user: they are kept
+        kept_economics = _api_call(stack, "GET", f"/scenarios/{sid}/analysis/economics-config")[1]
+        assert kept_economics["configured"] is True
+        assert (
+            kept_economics["revision"]
+            == answers_before["/analysis/playback"]["sources"]["economicsRevision"]
+        )
+        # -- regenerated: the schedule the comparison described, the same cuts -------- #
+        _to_levels(stack, sid)
+        for step in ("design/production", "network/generate", "design/timeline"):
+            status, out = _api_call(stack, "POST", f"/scenarios/{sid}/{step}")
+            assert status == 200 and out["status"] == "SUCCESS", (step, out)
+        new_facts = _api_call(stack, "GET", f"/scenarios/{sid}/analysis/schedule-facts")[1]["facts"]
+        new_playback = _api_call(stack, "GET", f"/scenarios/{sid}/analysis/playback")[1]
+        assert new_facts["fillCycles"]["mode"] == "PANEL_LIFT_V2"
+        assert new_facts["fillCycles"]["fillCycleCount"] == new_cycles
+        assert new_facts["fillCycles"]["cutCount"] == cuts
+        assert new_facts["milestones"]["endDay"] == pytest.approx(new_end, abs=1e-6)
+        assert new_facts["taskCounts"]["STOPING"] == facts["taskCounts"]["STOPING"]
+        for total in ("productionTonnes", "backfillM3", "cementedBackfillM3"):
+            assert new_playback["totals"][total] == pytest.approx(
+                playback["totals"][total], rel=1e-12
+            ), total
+        assert new_playback["totals"]["netCashflow"] == pytest.approx(
+            other["economics"]["undiscountedNetCashflow"], abs=1e-4
+        )
+        # … and the page, opened again, shows the new schedule and only it
+        _open_saved(page, stack["web"], name, "SCHEDULE", "DONE")
+        page.click(VIEW.format("4D"))
+        page.wait_for_selector(FOURD_AS_OF, timeout=JOB_TIMEOUT_MS)
+        assert page.locator('[data-testid="fourd-other-schedule"]').count() == 0
+        ended = _type_day(page, new_facts["milestones"]["endDay"])
+        assert f"{new_end:,.1f}" in ended["whole"]["Schedule end"], ended["whole"]
+        assert ended["rows"]["Production"] == ended["whole"]["Production"]
+        assert page.locator(FOURD_CYCLES).count() == 1  # the per-panel cycle has its own row
+        assert (
+            script.rendering_problems(ended["rows"], _ledger_at(new_playback, ended["day"]), "USD")
+            == []
+        )
+        assert errors == [], errors
+        assert guard.problems() == []
+    finally:
+        context.close()
+
+
+def _open_economics_editor(page: Any) -> None:
+    """Analysis › Economics, down to the assumptions editor."""
+    page.click('[data-testid="flow-graph"] [data-stage="ANALYSIS"]')
+    page.wait_for_selector('[data-testid="analysis-center"]')
+    tab = page.locator('[data-testid="analysis-center"] [role="tab"]', has_text="Economics")
+    if tab.get_attribute("aria-selected") != "true":
+        tab.click()
+    editor = page.locator('[data-testid="economics-config-editor"]')
+    editor.wait_for(timeout=JOB_TIMEOUT_MS)
+    editor.scroll_into_view_if_needed()
+
+
+def _save_economics(page: Any, sid: str) -> dict[str, Any]:
+    """Press "Save assumptions" and return the document the server stored."""
+    with page.expect_response(
+        lambda r: (
+            r.url.endswith(f"/scenarios/{sid}/analysis/economics-config")
+            and r.request.method == "PUT"
+        ),
+        timeout=JOB_TIMEOUT_MS,
+    ) as saved:
+        page.locator(
+            '[data-testid="economics-config-editor"] button', has_text="Save assumptions"
+        ).click()
+    assert saved.value.status == 200, saved.value.text()
+    document: dict[str, Any] = saved.value.json()
+    return document
+
+
+def _back_to_4d(page: Any) -> None:
+    """Leave the Analysis workspace for the scene, in the 4D view."""
+    page.click('[data-testid="flow-graph"] [data-stage="SCHEDULE"]')
+    page.wait_for_selector('[data-testid="analysis-center"]', state="detached")
+    page.click(VIEW.format("4D"))
+    page.wait_for_selector(f"{VIEW.format('4D')}[aria-pressed='true']")
+
+
+def test_i08_saving_the_assumptions_changes_the_money_of_the_4d_card_and_nothing_else(
+    chromium: Any, production: dict[str, Any], stack: dict[str, Any]
+) -> None:
+    """Acceptance C (I08) — a mine with a ramp mesh and NO planning economics:
+    the 4D card shows its quantities, says once why no amount is shown (an
+    absent amount is not a zero; a zero backfill IS shown as zero), and the
+    excavated volume is there although no host-rock density makes tonnes of
+    it. Saving assumptions puts the money of the same day on the card;
+    saving other assumptions (another currency) replaces it, the card never
+    shows an amount of the assumptions before — not while the new answer is
+    on its way, and not when the answer of the old ones arrives after it.
+    Nothing but the assumptions was written: no mesh was generated or loaded
+    again, and Walk enters and moves afterwards."""
+    name = "Acceptance economics mine"
+    sid = _planned_mine(stack, name, economics=False)
+    status, report = _api_call(stack, "POST", f"/scenarios/{sid}/design/tunnel?sync=true")
+    assert status == 200 and report["status"] == "SUCCESS", report
+    scenario_dir = stack["data_dir"] / "scenarios" / sid
+    derived_before = _tree(scenario_dir / "derived")
+    bare = _api_call(stack, "GET", f"/scenarios/{sid}/analysis/playback")[1]
+    assert bare["economics"]["availability"] == "NOT_CONFIGURED"
+    assert bare["developmentTonnes"]["status"] == "NOT_CONFIGURED"
+    end = float(bare["endDay"])
+    day = round(end * 0.8, 1)
+    script = _collector()
+
+    with _fresh_page(chromium, production) as (page, errors):
+        seen = _api_requests(page)
+        held = _HeldRequests(page, "GET", "/analysis/playback", first_only=True)
+        _open_saved(page, production["web"], name, "SCHEDULE", "DONE")
+        page.click(VIEW.format("4D"))
+        page.wait_for_selector(FOURD_AS_OF, timeout=JOB_TIMEOUT_MS)
+        # -- no assumptions: quantities, the reason once, no amount, no zero for it ---- #
+        card = _type_day(page, day)
+        assert "Planning economics is not configured." in card["noMoney"]
+        for label in ("Cost", "Revenue", "Net cashflow (undiscounted)"):
+            assert label not in card["rows"], card["rows"]
+        assert "Net cashflow (undiscounted)" not in card["whole"]
+        assert card["rows"]["Development tonnes"] == "NOT_CONFIGURED (no host-rock density)"
+        reference = _ledger_at(bare, day)
+        assert (reference["developmentExcavationM3"] or 0.0) > 0.0
+        assert card["rows"]["Development"] == (
+            f"{script.whole(reference['developmentLengthM'])} m · "
+            f"{script.whole(reference['developmentExcavationM3'])} m³ excavated development rock"
+        )
+        assert card["rows"]["Production"] == f"{script.whole(reference['productionTonnes'])} t"
+        assert card["rows"]["Backfill"] == "0 m³"  # Longhole: a real zero, shown as zero
+        assert len(card["charts"]) == 2
+        _assert_day_line(card, float(bare["startDay"]), end, "without assumptions")
+        # -- the first assumptions: the money of the same day -------------------------- #
+        _open_economics_editor(page)
+        page.click('[data-testid="use-demo-assumptions"]')
+        first = _save_economics(page, sid)
+        code = first["config"]["currencyCode"]
+        priced = _api_call(stack, "GET", f"/scenarios/{sid}/analysis/playback")[1]
+        assert priced["sources"]["economicsRevision"] == first["revision"]
+        # the answer for these assumptions is held back on its way to the card
+        held.armed = True
+        _back_to_4d(page)
+        held.wait_parked(page)
+        page.wait_for_timeout(SETTLE_MS)
+        # … and until it arrives the card shows nothing of the mine without assumptions
+        assert page.locator(FOURD_AS_OF).count() == 0
+        assert page.locator('[data-testid="fourd-no-money"]').count() == 0
+        assert page.evaluate(DAY_JS) == day  # the day that was left is the day that is back
+        # -- other assumptions, saved while that answer is still on its way ------------ #
+        _open_economics_editor(page)
+        currency = page.locator(
+            '[data-testid="economics-config-editor"] label', has_text="Currency code"
+        ).locator("input")
+        currency.fill("AUD")
+        capital = page.locator(
+            '[data-testid="economics-config-editor"] label', has_text="Initial capital"
+        ).locator("input")
+        capital.fill(str(int(first["config"]["initialCapitalCost"]) + 1_000_000))
+        second = _save_economics(page, sid)
+        assert second["config"]["currencyCode"] == "AUD" and second["revision"] != first["revision"]
+        newest = _api_call(stack, "GET", f"/scenarios/{sid}/analysis/playback")[1]
+        assert newest["sources"]["economicsRevision"] == second["revision"]
+        _back_to_4d(page)
+        page.wait_for_function(DAY_OF_CARD_JS, arg=day, timeout=JOB_TIMEOUT_MS)
+        card = page.evaluate(FOURD_CARD_JS)
+        assert card["noMoney"] is None
+        assert script.rendering_problems(card["rows"], _ledger_at(newest, day), "AUD") == []
+        assert len(card["charts"]) == 4
+        # -- the answer of the assumptions before arrives now: it is not shown --------- #
+        held.release(page)
+        page.wait_for_timeout(SETTLE_MS)
+        late = page.evaluate(FOURD_CARD_JS)
+        assert late["rows"] == card["rows"], (late["rows"], card["rows"])
+        assert code not in json.dumps(late["rows"]) and "AUD" in late["rows"]["Cost"]
+        assert page.locator('[data-testid="fourd-other-economics"]').count() == 0
+        assert len(late["charts"]) == 4
+        _assert_day_line(late, float(bare["startDay"]), end, "with the newest assumptions")
+        # the two sets of amounts really differ (the check above could not pass by chance)
+        assert _ledger_at(priced, day)["cost"] != _ledger_at(newest, day)["cost"]
+        # -- nothing but the assumptions was written; no mesh was made or loaded again - #
+        assert _writes(seen) == [
+            ("PUT", f"/scenarios/{sid}/analysis/economics-config"),
+            ("PUT", f"/scenarios/{sid}/analysis/economics-config"),
+        ], _writes(seen)
+        assert len([r for r in seen if "mesh.glb" in r[1]]) == 1, [
+            r for r in seen if "mesh" in r[1]
+        ]
+        assert _tree(scenario_dir / "derived") == derived_before
+        # … and the physics of Walk start from the mesh that was there all along
+        _scrub_to_last_day(page)
+        page.click(VIEW.format("WALK"))
+        spawn = _wait_walk_ready(page)
+        start, walked = _walk_forward(page, 1200)
+        assert start == spawn and walked["CH"] > start["CH"], (spawn, start, walked)
+        page.click(VIEW.format("4D"))
+        page.wait_for_selector(FOURD_AS_OF)
+        assert _writes(seen)[2:] == [], _writes(seen)
+        assert errors == [], errors
+
+
+def test_i09_korean_and_a_narrow_window_keep_the_4d_controls_the_charts_and_the_reasons_readable(
+    chromium: Any, production: dict[str, Any], fill_mine: dict[str, Any]
+) -> None:
+    """Acceptance (I09) — the production bundle in a narrow window, in Korean
+    and in English: the 4D controls and the charts on the right can be
+    reached and are not cut off, the page does not scroll sideways, the
+    figures carry the reviewed Korean terms, the reason Walk is closed and
+    the reason a comparison cannot be run can be read, a failed alternative
+    says its cause — and no other host was asked for anything."""
+    hangul = re.compile(r"[\uac00-\ud7a3]")
+    with _session(chromium, production) as (page, errors, guard):
+        page.set_viewport_size({"width": 1280, "height": 720})
+        _open_saved(page, production["web"], fill_mine["name"], "SCHEDULE", "DONE")
+        page.click(VIEW.format("4D"))
+        page.wait_for_selector(FOURD_AS_OF, timeout=JOB_TIMEOUT_MS)
+        english = _type_day(page, 400.0)
+
+        def in_window(selector: str) -> bool:
+            return bool(
+                page.locator(selector).first.evaluate(
+                    """el => {
+                        const r = el.getBoundingClientRect()
+                        return r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0
+                            && r.right <= window.innerWidth && r.bottom <= window.innerHeight
+                    }"""
+                )
+            )
+
+        def check_layout(where: str) -> None:
+            sideways = page.evaluate(
+                "document.documentElement.scrollWidth > document.documentElement.clientWidth"
+            )
+            assert not sideways, f"the page scrolls sideways {where}"
+            for control in ("timeline-play", "timeline-loop", "timeline-day", "timeline-day-input"):
+                assert in_window(f'[data-testid="{control}"]'), f"{control} is out of reach {where}"
+            figures = page.locator(FOURD_CHART)
+            assert figures.count() == 4, where
+            for index in range(4):
+                figures.nth(index).scroll_into_view_if_needed()
+                assert in_window(f"{FOURD_CHART} >> nth={index}"), (
+                    f"chart {index} is cut off {where}"
+                )
+            page.locator(FOURD_AS_OF).scroll_into_view_if_needed()
+
+        check_layout("in English at 1280 by 720")
+        # -- Korean: the same figures under the reviewed terms ------------------------ #
+        page.click('[data-testid="locale-switch"] [data-locale="ko"]')
+        page.wait_for_function(
+            """() => {
+                const el = document.querySelector('[data-testid="fourd-as-of"]')
+                return el !== null && /[\\uac00-\\ud7a3]/.test(el.innerText)
+            }"""
+        )
+        korean = page.evaluate(FOURD_CARD_JS)
+        assert korean["day"] == english["day"]
+        assert "일까지" in korean["heading"], korean["heading"]
+        for term, source in (("비용", "Cost"), ("수익", "Revenue")):
+            assert korean["rows"][term] == english["rows"][source], (term, korean["rows"])
+        # the backfill row is a sentence in each language; its figure is the same
+        assert korean["rows"]["충전"].split("(")[0].strip() == (
+            english["rows"]["Backfill"].split("(")[0].strip()
+        ), korean["rows"]
+        assert korean["rows"]["생산"] == english["rows"]["Production"]
+        net = [k for k in korean["rows"] if "순현금흐름" in k]
+        assert len(net) == 1
+        assert korean["rows"][net[0]] == english["rows"]["Net cashflow (undiscounted)"]
+        check_layout("in Korean at 1280 by 720")
+        page.set_viewport_size({"width": 1100, "height": 700})
+        page.wait_for_timeout(SETTLE_MS)
+        check_layout("in Korean at 1100 by 700")
+        # -- why Walk is closed, in Korean -------------------------------------------- #
+        field = page.locator(DAY_FIELD)
+        field.fill("0")
+        field.press("Enter")
+        blocked = page.locator(WALK_BLOCKED)
+        blocked.wait_for()
+        assert page.locator(VIEW.format("WALK")).is_disabled()
+        # (this mine has no ramp mesh: the reason is that, whatever the day)
+        assert blocked.get_attribute("data-reason"), blocked.inner_text()
+        assert hangul.search(blocked.inner_text()), blocked.inner_text()
+        # -- why a comparison cannot be run, and why an alternative failed ------------ #
+        page.click('[data-testid="flow-graph"] [data-stage="ANALYSIS"]')
+        page.wait_for_selector('[data-testid="analysis-center"]')
+        page.click('[data-testid="analysis-center"] [role="tab"][id$="SCHEDULE"]')
+        section = page.locator(FILL_COMPARE)
+        section.wait_for(timeout=JOB_TIMEOUT_MS)
+        section.scroll_into_view_if_needed()
+        compare = section.locator('button[data-variant="primary"]')
+        assert compare.is_disabled()
+        note = page.locator('[data-testid="fill-compare-input-note"]').inner_text()
+        assert hangul.search(note), note
+        assert hangul.search(page.locator('[data-testid="schedule-milestones"]').inner_text())
+        page.fill('[data-testid="fill-compare-preparationDaysPerCycle"]', "5")
+        page.fill('[data-testid="fill-compare-maxCycleStrikeM"]', "30")
+        compare.click()
+        page.wait_for_selector(
+            f'{FILL_COMPARE_RESULT}[data-outcome="ALTERNATIVE_FAILED"]', timeout=JOB_TIMEOUT_MS
+        )
+        failed = page.locator('[data-testid="fill-compare-failed"]').inner_text()
+        assert "FILL_CYCLE_STRIKE_LIMIT_EXCEEDED" in failed and hangul.search(failed), failed
+        # -- back in English: the same place, the same words as the wide window ------- #
+        page.click('[data-testid="locale-switch"] [data-locale="en"]')
+        page.wait_for_function(
+            """() => {
+                const el = document.querySelector('[data-testid="fill-compare-input-note"]')
+                return el !== null && !/[\\uac00-\\ud7a3]/.test(el.innerText)
+            }"""
+        )
+        assert (
+            "FILL_CYCLE_STRIKE_LIMIT_EXCEEDED"
+            in page.locator('[data-testid="fill-compare-failed"]').inner_text()
+        )
+        assert errors == [], errors
+        assert guard.problems() == []
+
+
+#: record what the development-mesh card says, every change of it, until told otherwise
+MESH_RECORDER_JS = """() => {
+    if (window.__meshTimer) clearInterval(window.__meshTimer)
+    window.__meshSeen = []
+    let last = ''
+    window.__meshTimer = setInterval(() => {
+        const card = document.querySelector('[data-testid="development-mesh-state"]')
+        const q = (id) => (card === null ? null : card.querySelector(`[data-testid="${id}"]`))
+        const job = q('job-progress')
+        const scene = q('mesh-scene-state')
+        const row = {
+            state: job ? job.dataset.jobState : null,
+            kind: job ? job.dataset.jobKind : null,
+            step: job ? job.dataset.jobStep : null,
+            percent: job
+                ? job.querySelector('[data-testid="job-progress-percent"]').textContent
+                : null,
+            submitting: q('job-submitting') !== null,
+            awaiting: q('job-awaiting-status') !== null,
+            scene: scene ? scene.dataset.meshSceneTone : null,
+        }
+        const now = JSON.stringify(row)
+        if (now !== last) {
+            window.__meshSeen.push(row)
+            last = now
+        }
+    }, 25)
+}"""
+MESH_SHOWN = f'{DEV_MESH_STATE} [data-testid="mesh-scene-state"][data-mesh-scene-tone="ok"]'
+MESH_RUNNING = f'{DEV_MESH_STATE} [data-testid="job-progress"][data-job-state="RUNNING"]'
+
+
+def _open_in_app(page: Any, name: str, sid: str, stage: str, glyph: str) -> None:
+    """Open another saved mine INSIDE the running application (no reload)."""
+    page.click('header button:has-text("File")')
+    page.click('[role="menu"] [role="menuitem"]:has-text("Open…")')
+    with page.expect_response(
+        lambda r: f"/scenarios/{sid}/scene" in r.url and r.status == 200, timeout=JOB_TIMEOUT_MS
+    ):
+        page.locator('[role="menu"] ul [role="menuitem"]', has_text=name).first.click()
+    _wait_glyph(page, stage, glyph)
+
+
+def _go_to_stage(page: Any, stage: str) -> None:
+    page.click(f'[data-testid="flow-graph"] [data-stage="{stage}"]')
+    page.wait_for_selector(
+        f'[data-testid="flow-graph"] [data-stage="{stage}"][aria-current="step"]'
+    )
+
+
+def _mesh_button_says(page: Any, text: str, *, enabled: bool) -> Any:
+    """The development-mesh button once it carries ``text`` (its lettering is
+    upper-cased by its style) and is enabled / disabled as stated."""
+    button = _controls(page, "development mesh").first
+    page.wait_for_function(
+        """([text, enabled]) => {
+            const found = [...document.querySelectorAll('[data-testid="controls-host"] button')]
+                .find((b) => b.textContent.toLowerCase().includes('development mesh'))
+            return found !== undefined && found.textContent.trim().toLowerCase() === text
+                && found.disabled === !enabled
+        }""",
+        arg=[text, enabled],
+        timeout=JOB_TIMEOUT_MS,
+    )
+    return button
+
+
+def test_i01_i02_a_mesh_job_is_followed_while_4d_plays_and_is_never_doubled_or_mistaken(
+    chromium: Any, production: dict[str, Any], stack: dict[str, Any], walk_mine: dict[str, Any]
+) -> None:
+    """Acceptance A1 (I01, I02) in a real browser, on the production bundle.
+
+    I01 — the level development mesh is generated WHILE the 4D schedule
+    plays: the card names the job and its steps in their order, a running
+    step never reads 100 %, the schedule plays on, and the scene says the
+    mesh is loaded only after the server finished — the file it loads is the
+    one the server's report names. On the last day Walk enters and moves, and
+    leaving it returns to that day with the same figures and charts.
+
+    I02 — a submission that is slow says so and shows nothing of the job
+    before it; a status check that does not answer is said, is not taken for
+    an end or a failure of the job, and leaves no free button; another mine
+    opened meanwhile shows nothing of this job and keeps its own analysis;
+    back, the mine shows what the server published; a submission the network
+    refuses is said and can be repeated. Every click was one job: the server
+    ran them one after the other, and the analysis of the mine is unchanged."""
+    name = "Acceptance mesh mine"
+    sid = _planned_mine(stack, name)
+    status, report = _api_call(stack, "POST", f"/scenarios/{sid}/design/tunnel?sync=true")
+    assert status == 200 and report["status"] == "SUCCESS", report
+    analysis_before = _api_call(stack, "GET", f"/scenarios/{sid}/analysis")[1]
+    timeline = _api_call(stack, "GET", f"/scenarios/{sid}/design/timeline")[1]
+    start_day, end_day = float(timeline["startDay"]), float(timeline["endDay"])
+    post = ("POST", f"/scenarios/{sid}{DEV_MESH_PATH}")
+    other_sid = walk_mine["sid"]
+
+    with _fresh_page(chromium, production) as (page, errors):
+        seen = _api_requests(page)
+        held_post = _HeldRequests(page, "POST", DEV_MESH_PATH)
+        _open_saved(page, production["web"], name, "SCHEDULE", "DONE")
+        page.click(VIEW.format("4D"))
+        page.wait_for_selector(FOURD_AS_OF, timeout=JOB_TIMEOUT_MS)
+        page.click('[data-testid="timeline-play"]')
+        page.wait_for_function(f"() => ({DAY_JS})() > 0")
+        # -- I01: generate while the schedule plays ----------------------------------- #
+        _go_to_stage(page, "EXCAVATION")
+        assert _pressed_view(page) == "4D"
+        button = _mesh_button_says(page, "generate development mesh", enabled=True)
+        assert page.locator(DEV_MESH_STATE).count() == 0  # nothing was generated yet
+        page.evaluate(MESH_RECORDER_JS)
+        day_before = page.evaluate(DAY_JS)
+        button.click()
+        page.wait_for_selector(MESH_RUNNING, timeout=JOB_TIMEOUT_MS)
+        assert button.is_disabled()
+        page.wait_for_selector(MESH_SHOWN, timeout=JOB_TIMEOUT_MS)
+        assert page.evaluate(DAY_JS) > day_before, "the schedule stopped while the job ran"
+        rows = page.evaluate("window.__meshSeen")
+        jobs = [r for r in rows if r["state"] is not None]
+        assert jobs and {r["kind"] for r in jobs} == {"DEVELOPMENT_MESH"}, rows
+        assert "FAILED" not in {r["state"] for r in jobs}, rows
+        running = [r for r in jobs if r["state"] == "RUNNING"]
+        assert running, rows
+        # the steps that were seen are in the job's order (how many of them a status
+        # check every 400 ms happens to see is not a property of the job: the server's
+        # own record of every job is read at the end of this test)
+        steps = [MESH_STEP_ORDER.index(r["step"]) for r in running]
+        assert steps == sorted(steps) and min(steps) >= 1, [r["step"] for r in running]
+        assert all(r["percent"] != "100 %" for r in running), running
+        # the scene says "loaded" only after the last word of the job
+        shown = [i for i, r in enumerate(rows) if r["scene"] == "ok"]
+        last_job = max(i for i, r in enumerate(rows) if r["state"] is not None)
+        assert shown and shown[0] > last_job, rows
+        _wait_glyph(page, "EXCAVATION", "DONE")
+        _mesh_button_says(page, "regenerate development mesh", enabled=True)
+        assert [r for r in seen if r == post] == [post]
+        # the file the scene loaded is the one the server's report names
+        scene = _api_call(stack, "GET", f"/scenarios/{sid}/scene")[1]
+        assert scene["developmentMesh"]["status"] == "SUCCESS"
+        loaded = [r[1] for r in seen if "/design/development-mesh/mesh.glb" in r[1]]
+        assert len(loaded) == 1, loaded
+        assert scene["developmentMesh"]["meshUrl"].endswith(loaded[0]), (scene, loaded)
+        # -- 3D, the last day, Walk, and back ------------------------------------------ #
+        play = page.locator('[data-testid="timeline-play"]')
+        if play.inner_text().strip().lower() == "pause":
+            play.click()
+        page.click(VIEW.format("3D"))
+        page.wait_for_selector(f"{VIEW.format('3D')}[aria-pressed='true']")
+        page.click(VIEW.format("4D"))
+        page.wait_for_selector('[data-testid="timeline-day"]')
+        _scrub_to_last_day(page)
+        last = page.evaluate(DAY_JS)
+        assert last == round(end_day, 1)
+        page.wait_for_function(DAY_OF_CARD_JS, arg=end_day)
+        at_the_end = page.evaluate(FOURD_CARD_JS)
+        assert len(at_the_end["charts"]) == 4
+        page.click(VIEW.format("WALK"))
+        spawn = _wait_walk_ready(page)
+        before, walked = _walk_forward(page, 1500)
+        assert before == spawn and walked["CH"] > before["CH"], (spawn, before, walked)
+        page.click(VIEW.format("4D"))
+        page.wait_for_selector(FOURD_AS_OF)
+        assert page.evaluate(DAY_JS) == last
+        page.wait_for_selector(
+            f"{FOURD_CHART} .recharts-cartesian-grid-vertical line", state="attached"
+        )
+        back = page.evaluate(FOURD_CARD_JS)
+        assert back["day"] == at_the_end["day"] and back["rows"] == at_the_end["rows"]
+        assert [c["title"] for c in back["charts"]] == [c["title"] for c in at_the_end["charts"]]
+        _assert_day_line(back, start_day, end_day, "back from Walk")
+        # -- I02: a slow submission says so, and shows nothing of the job before ------- #
+        _go_to_stage(page, "EXCAVATION")
+        button = _mesh_button_says(page, "regenerate development mesh", enabled=True)
+        held_post.armed = True
+        button.click()
+        held_post.wait_parked(page)
+        state = page.locator(DEV_MESH_STATE)
+        state.locator('[data-testid="job-submitting"]').wait_for()
+        _mesh_button_says(page, "sweeping development mesh…", enabled=False)
+        assert state.locator('[data-testid="job-progress"]').count() == 0
+        assert "finished" not in state.inner_text().lower()
+        # -- the status check does not answer: said; not an end, not a failure --------- #
+        polls = {"refused": True}
+        page.route(
+            re.compile(r"/api/v1/jobs/[0-9a-f]+$"),
+            lambda route: route.abort() if polls["refused"] else route.continue_(),
+        )
+        held_post.release(page)
+        state.locator('[data-testid="job-awaiting-status"]').wait_for()
+        state.locator('[data-testid="job-progress-poll-failing"]').wait_for(timeout=60_000)
+        said = state.inner_text()
+        assert "it may still be running" in said, said
+        assert "finished" not in said.lower() and "failed" not in said.lower(), said
+        _mesh_button_says(page, "sweeping development mesh…", enabled=False)
+        assert [r for r in seen if r == post] == [post, post]
+        # -- another mine, opened meanwhile: nothing of this job, its own analysis ----- #
+        _open_in_app(page, walk_mine["name"], other_sid, "SCHEDULE", "DONE")
+        _go_to_stage(page, "EXCAVATION")
+        _mesh_button_says(page, "generate development mesh", enabled=True)
+        assert page.locator(DEV_MESH_STATE).count() == 0
+        with page.expect_response(
+            lambda r: r.url.endswith(f"/scenarios/{other_sid}/analysis") and r.status == 200,
+            timeout=JOB_TIMEOUT_MS,
+        ):
+            page.click('[data-testid="flow-graph"] [data-stage="ANALYSIS"]')
+        page.wait_for_selector('[data-testid="analysis-center"]')
+        assert page.locator('[data-testid="analysis-error"]').count() == 0
+        assert [r for r in seen if r[0] != "GET" and other_sid in r[1]] == []
+        assert [r for r in seen if other_sid in r[1] and "development-mesh/mesh.glb" in r[1]] == []
+        # -- back: what the server published, and nothing submitted twice -------------- #
+        polls["refused"] = False
+        _open_in_app(page, name, sid, "SCHEDULE", "DONE")
+        _go_to_stage(page, "EXCAVATION")
+        button = _mesh_button_says(page, "regenerate development mesh", enabled=True)
+        assert page.locator(f'{DEV_MESH_STATE} [data-testid="job-awaiting-status"]').count() == 0
+        assert page.locator(f'{DEV_MESH_STATE} [data-testid="job-lost"]').count() == 0
+        assert [r for r in seen if r == post] == [post, post]
+        # -- a submission the network refuses: said, free again, repeated once --------- #
+        network = {"refused": True}
+        page.route(
+            re.compile(re.escape(DEV_MESH_PATH) + "$"),
+            lambda route: (
+                route.abort()
+                if network["refused"] and route.request.method == "POST"
+                else route.fallback()
+            ),
+        )
+        button.click()
+        alert = page.locator('[data-testid="controls-host"] [role="alert"]').first
+        alert.wait_for()
+        assert alert.inner_text().strip()
+        _mesh_button_says(page, "regenerate development mesh", enabled=True)
+        assert page.locator(f'{DEV_MESH_STATE} [data-testid="job-progress"]').count() == 0
+        network["refused"] = False
+        button.click()
+        page.wait_for_selector(MESH_RUNNING, timeout=JOB_TIMEOUT_MS)
+        _mesh_button_says(page, "sweeping development mesh…", enabled=False)
+        _mesh_button_says(page, "regenerate development mesh", enabled=True)
+        page.wait_for_selector(MESH_SHOWN, timeout=JOB_TIMEOUT_MS)
+        assert [r for r in seen if r == post] == [post, post, post, post]
+        assert errors == [], errors
+    # every click that reached the server was one job, and they never overlapped
+    status, listed = _api_call(stack, "GET", f"/jobs?scenario_id={sid}")
+    assert status == 200, listed
+    mesh_jobs = sorted(
+        (j for j in listed if j["kind"] == "DEVELOPMENT_MESH"), key=lambda j: j["startedAt"]
+    )
+    assert [j["status"] for j in mesh_jobs] == ["SUCCEEDED"] * 3, mesh_jobs
+    # each went through its steps to the last one, and says so
+    for job in mesh_jobs:
+        progress = job["progress"]
+        assert progress["step"] == MESH_STEP_ORDER[-1], progress
+        assert progress["step_index"] == progress["step_count"] == len(MESH_STEP_ORDER) - 1
+    for earlier, later in itertools.pairwise(mesh_jobs):
+        assert later["startedAt"] >= earlier["finishedAt"], (earlier, later)
+    # the analysis of the mine is what it was before any of it
+    assert _api_call(stack, "GET", f"/scenarios/{sid}/analysis")[1] == analysis_before

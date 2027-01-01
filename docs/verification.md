@@ -339,6 +339,57 @@ must be 0 — and holds every file of the mines and of the experiment store
 (path, size, `mtime_ns`, SHA-256) before and after. The second form checks a
 collected file again without a store.
 
+## Acceptance A · B · C (rule 240)
+
+No new gate, marker or authority rule. What the manual acceptance of Phase 24
+asked for, where each part is proved, and in which tier. The measurements are
+in `docs/findings/acceptance-abc.md`.
+
+| part | what is proved | where | tier |
+| --- | --- | --- | --- |
+| A1 mesh | the batched junction cut gives the same bits as the single questions (both halves of the single-row rule); the steps a job reports, in order, each with its own count; progress never changes a result | `backend/tests/test_mesh_exactness.py`, `test_development_mesh.py`, `test_jobs.py`, `test_tunnel_api.py` | FAST / slow |
+| A1 panel | the job named by its kind, a running step below 100 %, server ages never two clocks subtracted; a submitted job with no status read yet is followed and busy, the record of the job before is not shown over a new submission; what the scene did with a generated file | `frontend/src/components/panels/jobProgressView.test.ts`, `JobProgress.test.tsx`, `meshSceneState.test.ts`, `scene/meshAssets.test.ts` | frontend |
+| A2 Walk | one entry's state from what happened; no input before ready, a held key not acted on later; the failures and the return | `frontend/src/walkthrough/*.test.ts(x)`; `test_shell_e2e.py::test_a2_…` (three tests, real WebGL and physics) | frontend, e2e gate |
+| A3 support | one verdict per orebody type × method; production asks it first and writes nothing; the cards say it beforehand | `backend/tests/test_production_support.py`; `test_shell_e2e.py::test_a3_…` | FAST, e2e gate |
+| B1 facts | milestones, the chain that ends the schedule (ties, waiting, reconciliation), fill cycles, panel concurrency on half-open intervals; the precedence rules of both fill cycles at 1, 2 and 3 concurrent panels | `backend/tests/test_schedule_facts.py`, `test_schedule_playback_api.py`, `test_fill_cycle_comparison.py::test_b1_…` | FAST, e2e tier |
+| B2 comparison | the stored cycle reproduces the stored files or nothing is compared; the same mine item by item or no number of the other side; a failed alternative; nothing written; the NPV parts add up | `backend/tests/test_fill_cycle_comparison.py`, `test_read_only_requests.py`, `test_demos_api.py`; `frontend/src/stores/fillCycleCompare.test.ts`, `components/panels/fillCycle.test.tsx` | e2e tier, FAST, frontend |
+| C1 ledger | the series are the bucketed amounts read at their change points; the events of a day included; the last day is the totals | `backend/tests/test_playback.py`, `test_schedule_playback_api.py` | FAST, e2e tier |
+| C2 card | the lookup mirrors `value_at`; "up to the day" apart from the whole schedule; an absent value is not 0; figures of another schedule or of other assumptions are not shown; the axes are direct children of their chart; the day axis | `frontend/src/timeline/playbackSeries.test.ts`, `dayAxis.test.ts`, `components/timeline/FourDResults.test.tsx` | frontend |
+| I01 · I02 | a mesh generated while 4D plays, then Walk on the last day and back; a slow submission, a status check that does not answer, another mine opened meanwhile, a refused submission, a retry — one job per click, none overlapping | `test_shell_e2e.py::test_i01_i02_…` | e2e gate |
+| I05 · I06 | compare, a failed alternative, cancel, the capacity comparison and the experiments beside it — every stored file the same; hand-over as a draft; Apply, regeneration, the schedule the comparison described | `test_shell_e2e.py::test_i05_i06_…` | e2e gate |
+| I07 | the card at the twelve days against the backend's reading; the day line on the chart's own axis at two days, after a resize and a zoom; a looped playback asks for nothing of the mine | `test_shell_e2e.py::test_i07_…`, `test_collector_…` | e2e gate |
+| I08 | no assumptions, first assumptions, other assumptions; an answer of the assumptions before that arrives late; nothing else written, no mesh loaded again | `test_shell_e2e.py::test_i08_…` | e2e gate |
+| I09 | Korean and English at 1280 and 1100 px: the 4D controls and charts in reach, the reasons readable, no other host | `test_shell_e2e.py::test_i09_…` | e2e gate |
+| collector | the twelve days from the timeline alone, the card's number format, usage errors, no expected value in the source | `backend/tests/test_acceptance_abc_collect_script.py` | FAST |
+
+### The external check
+
+The reference values and their comparator are NOT in the repository
+(`MineGen_AI_Acceptance_ABC_Reference.json`, `…_Check.py`, handed over with
+the directive). With `PKG` the directory they were extracted to:
+
+```bash
+set -eu
+: "${PKG:?Set PKG to the extracted package directory}"
+OUT=$(mktemp -d)
+export MINEGEN_DATA_DIR="$OUT/isolated"
+export MINEGEN_DEMOS_AUTOBAKE=0
+python "$PKG/MineGen_AI_Acceptance_ABC_Check.py" --selftest
+python scripts/e2_compare_capacity.py --output-dir "$OUT/e2"
+python scripts/acceptance_abc_collect.py \
+  --store "$OUT/e2/store" --work "$OUT/work" --output "$OUT/collected.json"
+python "$PKG/MineGen_AI_Acceptance_ABC_Check.py" "$OUT/collected.json"
+```
+
+`acceptance_abc_collect.py` needs `node` and the frontend's `node_modules`
+(it bundles the frontend's lookup and its 4D card with esbuild and runs them
+under Node). It reads `--store` and never writes it (exit 1 if a file of it
+changed), refuses a `--work` that is not empty, exits 2 on a usage error and 1
+when a mine cannot be read, the card disagrees with the lookup, or the store
+moved. Its output records the commit, the command, the revisions of every
+mine and the store's digest before and after. The comparator judges the
+values only; provenance and the rendered card are read in the output.
+
 ## Release authority (AC-01A)
 
 `fullAuthority` is a JUDGEMENT over the whole run, not "the mode was full and

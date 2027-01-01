@@ -146,11 +146,15 @@ function series(money = true, over: Partial<TimeseriesPayload> = {}): Timeseries
 }
 
 function render(day: number, over: Partial<FourDResultsBodyProps> = {}): string {
+  // the assumptions on screen are the ones the playback was priced with,
+  // unless a test says otherwise
+  const shown = over.playback === undefined ? playback() : over.playback
   return renderToStaticMarkup(
     <FourDResultsBody
-      playback={playback()}
+      playback={shown}
       series={series()}
       timelineRevision={TIMELINE}
+      economicsRevision={shown?.sources.economicsRevision ?? null}
       currentDay={day}
       loading={false}
       error={null}
@@ -273,6 +277,26 @@ describe('figures of another schedule are not shown', () => {
     expect(html).not.toContain('3,000 t')
     expect(html).not.toContain('fourd-chart')
     expect(render(45, { timelineRevision: null })).toContain('fourd-other-schedule')
+  })
+
+  it('a playback priced with other assumptions than the ones on screen shows no number', () => {
+    // the assumptions were saved again ('e2') and this answer is of the ones before ('e')
+    const html = render(45, { economicsRevision: 'e2' })
+    expect(html).toContain('data-testid="fourd-other-economics"')
+    expect(html).not.toContain('fourd-as-of')
+    expect(html).not.toContain('USD')
+    expect(html).not.toContain('fourd-chart')
+    // assumptions saved for the first time: the answer without money is not the mine's either
+    const bare = render(45, { playback: playback(false), economicsRevision: 'e' })
+    expect(bare).toContain('data-testid="fourd-other-economics"')
+    expect(bare).not.toContain('fourd-no-money')
+    // … and assumptions that are gone: amounts are not shown for a mine without them
+    expect(render(45, { economicsRevision: null })).toContain('fourd-other-economics')
+    // the same revision on both sides: the figures
+    expect(render(45, { economicsRevision: 'e' })).toContain('fourd-as-of')
+    expect(render(45, { playback: playback(false), economicsRevision: null })).toContain(
+      'fourd-no-money',
+    )
   })
 
   it('charts computed from other files than the figures are withheld, the figures stay', () => {

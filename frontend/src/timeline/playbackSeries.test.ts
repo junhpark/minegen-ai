@@ -5,6 +5,7 @@ import {
   curveOf,
   playbackAt,
   playbackMatches,
+  playbackPricedWith,
   quantitiesAt,
   valueAt,
 } from './playbackSeries'
@@ -183,6 +184,18 @@ describe('quantitiesAt / playbackAt — absent is null, never zero', () => {
     expect(playbackMatches(payload(), null)).toBe(false)
     expect(playbackMatches(null, 'fingerprint-1')).toBe(false)
     expect(playbackMatches(payload({ timelineSourceRevision: null }), 'fingerprint-1')).toBe(false)
+  })
+
+  it('is priced with the assumptions on screen: the revision it read, or none on both sides', () => {
+    const priced = payload()
+    priced.sources = { ...priced.sources, economicsRevision: 'e1' }
+    expect(playbackPricedWith(priced, 'e1')).toBe(true)
+    // saved again since, saved for the first time since, or removed since
+    expect(playbackPricedWith(priced, 'e2')).toBe(false)
+    expect(playbackPricedWith(payload(), 'e1')).toBe(false)
+    expect(playbackPricedWith(priced, null)).toBe(false)
+    // no assumptions on screen and none read
+    expect(playbackPricedWith(payload(), null)).toBe(true)
   })
 })
 

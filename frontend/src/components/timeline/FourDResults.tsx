@@ -8,7 +8,13 @@ import { useScenarioStore } from '@/stores/scenarioStore'
 import { useTimelineStore } from '@/stores/timelineStore'
 import { bucketSteps, dayTicks, dayToX, stepAtDay, type BucketStep } from '@/timeline/dayAxis'
 import { fillCycleCountsAt, type FillCycleCounts } from '@/timeline/fillCycles'
-import { curveOf, playbackAt, playbackMatches, type CurvePoint } from '@/timeline/playbackSeries'
+import {
+  curveOf,
+  playbackAt,
+  playbackMatches,
+  playbackPricedWith,
+  type CurvePoint,
+} from '@/timeline/playbackSeries'
 import type { AnalysisSources, PlaybackPayload, TimeseriesPayload } from '@/types/analysis'
 import {
   AXIS_HEIGHT,
@@ -42,6 +48,13 @@ import { tr } from '@/i18n/t'
  * Figures of another schedule than the one on screen are not shown: the
  * playback names the timeline it was computed from, and the charts are drawn
  * only from the same files as the figures.
+ *
+ * The planning economics are part of that identity. The revision of the saved
+ * assumptions (the cache entry the Analysis editor replaces on a save) is in
+ * the key of both reads, so amounts priced with the assumptions before a save
+ * are not shown while the new ones are read, and an answer that arrives late
+ * fills an entry nothing draws; a playback that names another revision than
+ * the one on screen shows no figure.
  */
 export function FourDResults() {
   const scene = useScenarioStore((s) => s.scene)
@@ -50,17 +63,26 @@ export function FourDResults() {
   const scenarioId = scene?.scenarioId ?? null
   const timelineRevision = scene?.timeline?.sourceRevision ?? null
   const ready = scene?.timeline?.status === 'SUCCESS'
-  const series = useQuery({
-    queryKey: ['analysis-timeseries', epoch, scenarioId, timelineRevision],
-    queryFn: () => api.getTimeseries(scenarioId ?? ''),
+  // the SAME cache entry the Analysis container reads and replaces on a save
+  const config = useQuery({
+    queryKey: ['economics-config', epoch, scenarioId],
+    queryFn: () => api.getEconomicsConfig(scenarioId ?? ''),
     enabled: scenarioId !== null && ready,
     retry: false,
   })
-  // ONE read per schedule: the day moves without another request
+  const economicsKnown = config.data !== undefined
+  const revision = config.data?.revision ?? null
+  const series = useQuery({
+    queryKey: ['analysis-timeseries', epoch, scenarioId, timelineRevision, revision],
+    queryFn: () => api.getTimeseries(scenarioId ?? ''),
+    enabled: scenarioId !== null && ready && economicsKnown,
+    retry: false,
+  })
+  // ONE read per schedule and set of assumptions: the day moves without another request
   const playback = useQuery({
-    queryKey: ['analysis-playback', epoch, scenarioId, timelineRevision],
+    queryKey: ['analysis-playback', epoch, scenarioId, timelineRevision, revision],
     queryFn: () => api.getPlayback(scenarioId ?? ''),
-    enabled: scenarioId !== null && ready,
+    enabled: scenarioId !== null && ready && economicsKnown,
     retry: false,
   })
   const text = (err: unknown): string | null =>
@@ -79,9 +101,10 @@ export function FourDResults() {
         playback={playback.data ?? null}
         series={series.data ?? null}
         timelineRevision={timelineRevision}
+        economicsRevision={revision}
         currentDay={currentDay}
-        loading={(playback.isPending || series.isPending) && ready}
-        error={text(playback.error) ?? text(series.error)}
+        loading={(config.isPending || playback.isPending || series.isPending) && ready}
+        error={text(config.error) ?? text(playback.error) ?? text(series.error)}
         fillCycles={ready ? fillCycleCountsAt(scene?.timeline, currentDay) : null}
       />
     </section>
@@ -100,6 +123,8 @@ export interface FourDResultsBodyProps {
   series: TimeseriesPayload | null
   /** `sourceRevision` of the timeline the scene draws */
   timelineRevision: string | null
+  /** revision of the planning economics assumptions on screen (null: none saved) */
+  economicsRevision: string | null
   currentDay: number
   loading: boolean
   error: string | null
@@ -112,6 +137,7 @@ export function FourDResultsBody({
   playback,
   series,
   timelineRevision,
+  economicsRevision,
   currentDay,
   loading,
   error,
@@ -135,6 +161,16 @@ export function FourDResultsBody({
       <p className="text-[11px] text-warn" data-testid="fourd-other-schedule">
         {tr(
           'These figures were computed for another schedule than the one on screen and are not shown. Reload the mine to read both from the same files.',
+        )}
+      </p>
+    )
+  }
+  if (!playbackPricedWith(playback, economicsRevision)) {
+    // priced with other assumptions than the ones on screen: no figure of it is shown
+    return (
+      <p className="text-[11px] text-warn" data-testid="fourd-other-economics">
+        {tr(
+          'These figures were priced with other planning economics assumptions than the ones on screen and are not shown. Reload the mine to read both from the same files.',
         )}
       </p>
     )

@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
 import { useLocaleStore } from '@/i18n/locale'
 import type { JobRecord } from '@/types/scene'
+import { MeshJobState, type MeshJobFollow } from './DesignPanel'
 import { JobProgress } from './JobProgress'
 
 function job(over: Partial<JobRecord>, progress: JobRecord['progress'] = {}): JobRecord {
@@ -128,5 +129,68 @@ describe('JobProgress (acceptance A1)', () => {
     expect(html).toContain('분기부 247개 중 246개 완료')
     expect(html).toContain('처리 중: JUNCTION:L13:S+08')
     expect(html).not.toMatch(/Generating|Sweeping|Step \d/)
+  })
+})
+
+describe('MeshJobState (acceptance A1 / I02) — a job whose status was never read', () => {
+  const follow = (over: Partial<MeshJobFollow> = {}): MeshJobFollow => ({
+    receivedAtMs: undefined,
+    pollFailing: false,
+    awaiting: false,
+    submitting: false,
+    lost: false,
+    onReadServerState: () => undefined,
+    readingServerState: false,
+    ...over,
+  })
+  const state = (record: JobRecord | null, f: MeshJobFollow) =>
+    renderToStaticMarkup(
+      <MeshJobState
+        job={record}
+        busy
+        follow={f}
+        scene={null}
+        onRetryLoad={undefined}
+        testId="development-mesh-state"
+      />,
+    )
+
+  it('says the job was submitted and that its status is being read', () => {
+    const html = state(null, follow({ awaiting: true }))
+    expect(html).toContain('data-testid="job-awaiting-status"')
+    expect(html).toContain('The job was submitted. Reading its status from the server…')
+    expect(html).not.toContain('job-progress-poll-failing')
+    expect(html).not.toContain('data-testid="job-progress"')
+  })
+
+  it('says so when the status check does not answer — and declares nothing about the job', () => {
+    const html = state(null, follow({ awaiting: true, pollFailing: true }))
+    expect(html).toContain('data-testid="job-awaiting-status"')
+    expect(html).toContain('data-testid="job-progress-poll-failing"')
+    expect(html).toContain('it may still be running')
+    expect(html).not.toContain('The server finished the job')
+    expect(html).not.toContain('The job failed')
+  })
+
+  it('while a submission is on its way the job before it is not shown as this one', () => {
+    // the panel still holds the record of the generation before: finished
+    const before = job({ status: 'SUCCEEDED', finishedAt: 1050 }, junctions)
+    const html = state(before, follow({ submitting: true }))
+    expect(html).toContain('data-testid="job-submitting"')
+    expect(html).toContain('Submitting the job to the server…')
+    expect(html).not.toContain('The server finished the job')
+    expect(html).not.toContain('data-testid="job-progress"')
+    // … nor a failure of the job before over its retry
+    const failed = state(job({ status: 'FAILED', finishedAt: 1050 }), follow({ submitting: true }))
+    expect(failed).not.toContain('The job failed')
+    // not submitting: the failure of the last job stays readable
+    expect(state(job({ status: 'FAILED', finishedAt: 1050 }), follow())).toContain('The job failed')
+  })
+
+  it('a record that has arrived is shown instead, and nothing is shown for no job at all', () => {
+    const html = state(job({}, junctions), follow({ awaiting: true }))
+    expect(html).toContain('data-testid="job-progress"')
+    expect(html).not.toContain('job-awaiting-status')
+    expect(state(null, follow())).toBe('')
   })
 })

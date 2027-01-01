@@ -118,7 +118,7 @@ export function AnalysisPanel({ view }: { view: AnalysisTab }) {
   // PR-2 H3 §6/§8: the bucketed time series, ONE cache entry with FourDResults
   const timelineRevision = scene?.timeline?.sourceRevision ?? null
   const timeseries = useQuery({
-    queryKey: ['analysis-timeseries', epoch, scenarioId, timelineRevision],
+    queryKey: ['analysis-timeseries', epoch, scenarioId, timelineRevision, revision],
     queryFn: () => api.getTimeseries(scenarioId ?? ''),
     enabled: scenarioId !== null && view === 'SCHEDULE' && scene?.timeline?.status === 'SUCCESS',
     retry: false,

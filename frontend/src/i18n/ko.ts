@@ -1859,4 +1859,9 @@ export const KO: Record<string, string> = {
   day: '일',
   'Go to a day of the schedule': '일정의 특정 날짜로 이동',
   'Type a day and press Enter': '날짜를 입력하고 Enter를 누르세요',
+  'These figures were priced with other planning economics assumptions than the ones on screen and are not shown. Reload the mine to read both from the same files.':
+    '이 수치는 화면의 계획 경제성 가정과 다른 가정으로 계산된 것이어서 표시하지 않습니다. 광산을 다시 불러와 같은 파일에서 함께 읽으세요.',
+  'The job was submitted. Reading its status from the server…':
+    '작업을 제출했습니다. 서버에서 상태를 읽는 중입니다…',
+  'Submitting the job to the server…': '작업을 서버에 제출하는 중입니다…',
 }

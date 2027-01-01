@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { api, ApiError } from '@/api/client'
+import { jobFollowState } from '@/components/panels/jobProgressView'
 import { useJobPoll } from '@/components/panels/useJobPoll'
 import { useScenarioStore, type DesignJobKind } from '@/stores/scenarioStore'
 import type { JobRecord, JobSubmission } from '@/types/scene'
@@ -24,6 +25,11 @@ import type { JobRecord, JobSubmission } from '@/types/scene'
  *
  * `pollFailing` is the status check not answering for any other reason; the
  * check keeps being retried and the job is not declared anything.
+ *
+ * `awaiting` is a job that was submitted (or adopted) whose status has not
+ * been read once. It IS being followed: until the first answer the panel
+ * knows nothing that would allow another submission, so it counts as busy —
+ * also when that first answer does not come.
  */
 export function useMeshJob(
   kind: Extract<DesignJobKind, 'tunnel' | 'developmentMesh'>,
@@ -91,11 +97,18 @@ export function useMeshJob(
   }, [forgotten, kind, epoch, setJob])
 
   const job: JobRecord | null = poll.data ?? null
-  const running = job?.status === 'QUEUED' || job?.status === 'RUNNING'
+  const { running, awaiting, busy } = jobFollowState({
+    submitting: start.isPending,
+    jobId,
+    job,
+    forgotten,
+  })
   return {
     job,
     running,
-    busy: start.isPending || running,
+    busy,
+    /** submitted, and no status of it has been read yet */
+    awaiting,
     start: () => start.mutate(),
     startPending: start.isPending,
     error: start.error,

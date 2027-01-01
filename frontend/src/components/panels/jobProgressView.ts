@@ -136,6 +136,28 @@ export function jobProgressView(
   }
 }
 
+/**
+ * Whether a job is being FOLLOWED, from what the panel holds of it (pure).
+ *
+ * A job that was submitted (or adopted) and whose status has not been read
+ * once is `awaiting`: it is followed, and it is busy — until the first answer
+ * the panel knows nothing that would allow another submission, also when
+ * that answer does not come (the status check then says so). A job the
+ * server forgot is not followed at all.
+ */
+export function jobFollowState(input: {
+  /** the submission itself is on its way */
+  submitting: boolean
+  jobId: string | null
+  job: JobRecord | null
+  /** the status check answered that the server does not know the job */
+  forgotten: boolean
+}): { running: boolean; awaiting: boolean; busy: boolean } {
+  const running = input.job?.status === 'QUEUED' || input.job?.status === 'RUNNING'
+  const awaiting = input.jobId !== null && input.job === null && !input.forgotten
+  return { running, awaiting, busy: input.submitting || running || awaiting }
+}
+
 /** seconds as the panel writes them: "8 s", "1 min 05 s" */
 export function formatSeconds(seconds: number): string {
   const whole = Math.floor(seconds)

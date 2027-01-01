@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { JobRecord } from '@/types/scene'
-import { formatSeconds, jobProgressView } from './jobProgressView'
+import { formatSeconds, jobFollowState, jobProgressView } from './jobProgressView'
 
 function job(over: Partial<JobRecord>, progress: JobRecord['progress'] = {}): JobRecord {
   return {
@@ -134,5 +134,42 @@ describe('jobProgressView (acceptance A1)', () => {
     expect(formatSeconds(59.9)).toBe('59 s')
     expect(formatSeconds(65)).toBe('1 min 05 s')
     expect(formatSeconds(503.65)).toBe('8 min 23 s')
+  })
+})
+
+describe('jobFollowState (acceptance A1 / I02) — when a job is being followed', () => {
+  const none = { submitting: false, jobId: null, job: null, forgotten: false }
+
+  it('a submitted job whose status was never read is followed and busy', () => {
+    // the first status check is on its way — or is not answering at all
+    expect(jobFollowState({ ...none, jobId: 'j1' })).toEqual({
+      running: false,
+      awaiting: true,
+      busy: true,
+    })
+  })
+
+  it('is busy while the submission is on its way and while the job waits or runs', () => {
+    expect(jobFollowState({ ...none, submitting: true }).busy).toBe(true)
+    for (const status of ['QUEUED', 'RUNNING'] as const) {
+      expect(jobFollowState({ ...none, jobId: 'j1', job: job({ status }) })).toEqual({
+        running: true,
+        awaiting: false,
+        busy: true,
+      })
+    }
+  })
+
+  it('an ended job, a forgotten job and no job at all leave the button free', () => {
+    for (const status of ['SUCCEEDED', 'FAILED'] as const) {
+      expect(jobFollowState({ ...none, jobId: 'j1', job: job({ status }) }).busy).toBe(false)
+    }
+    // the server answered that it does not know the job: nothing is followed
+    expect(jobFollowState({ ...none, jobId: 'j1', forgotten: true })).toEqual({
+      running: false,
+      awaiting: false,
+      busy: false,
+    })
+    expect(jobFollowState(none).busy).toBe(false)
   })
 })

@@ -4487,3 +4487,119 @@ code, the code and the rule win and the map is corrected.
          is for (its self-test plants each kind of error on copies). The
          reference file is never written by the repository and never
          committed; no expected value is ever adjusted to an answer.
+
+240. Acceptance A · B · C — what the manual acceptance of Phase 24 fixed
+     (`docs/findings/acceptance-abc.md`, `docs/api.md` "Acceptance A · B ·
+     C", `docs/verification.md` "Acceptance A · B · C").
+     (a) A FASTER MESH IS THE SAME MESH. The junction cut asks its
+         signed-distance questions together (`junctions._resolve` answers
+         the generators of one cut round by round); the decisions, their
+         order and every operation on a point are what they were. A
+         question asked alone is still asked alone: numpy evaluates a row
+         with the same kernels whatever stands beside it EXCEPT a call with
+         one row. The GLBs and reports of the reference mines are
+         byte-identical, and `tests/test_mesh_exactness.py` holds both
+         halves in bits. A speed-up that changes a byte of an artifact is
+         not one (rule 229).
+     (b) A JOB SAYS WHERE IT IS AND IS NOT TAKEN FOR WHAT IT IS NOT. A mesh
+         job reports its step (`SWEEP`, `JUNCTIONS`, `RENDER`, `GLB`,
+         `PUBLISH`), that step's own count and the unit in work; a unit in
+         work is not done, a step without a count has no fraction, and no
+         whole-job percentage is invented — a running step never reads
+         100 %. The record carries `progressAt` and `serverTime`: ages are
+         the server's own. In the panel a job is FOLLOWED from the moment
+         it is submitted: a job id without a status read yet is busy (no
+         second submission), also when the status check does not answer —
+         which is said, and is neither an end nor a failure of the job; the
+         record of the job before is not shown over a new submission; a job
+         already running is adopted, a job the server forgot is told apart
+         from a check that does not answer, and "the server finished" and
+         "the mesh is on the screen" are two facts (`scene/meshAssets.ts`).
+         Progress reporting never changes a result (rule 60).
+     (c) A WALK ENTRY IS READY BY WHAT HAPPENED. One entry is preparing (at
+         a stage), ready, or failed (at a stage, with a reason), decided by
+         events — geometry mounted, body spawned, the world stepped with it
+         — never by a waiting time or by a coordinate not being zero
+         (`walkReadiness.ts`). Until it is ready there is no position to
+         show and no input is acted on; a key that went down before then is
+         not acted on later either. A failed entry returns to the view it
+         was entered from with its canvas. A static walk without a
+         development mesh closes the ramp's turnout openings and says only
+         the ramp is walked. Rules 99 – 118 hold.
+     (d) THE 4D DAY BELONGS TO THE TIMELINE, not to the control that shows
+         it: the control mounting again keeps the day, entering Walk from
+         4D stops playback at the snapshot day, and leaving Walk returns to
+         it. The day can be typed (the slider's step is a two-thousandth of
+         the schedule).
+     (e) PRODUCTION SUPPORT IS ONE VERDICT, TOLD FIRST. Every mining-method
+         plan declares the orebody types it generates production for;
+         `mining/methods/support.py` is the one verdict per orebody type ×
+         method. `generate_production` asks it before any prerequisite and
+         refuses with its own stage's error (422
+         `PRODUCTION_UNSUPPORTED_FOR_OREBODY`), writing nothing — never the
+         refusal of a search it does not run, never a stored FAILED
+         production for an orebody it does not support. The cards say it
+         before anything is asked for. Rule 123 holds for the legacy
+         routes.
+     (f) SCHEDULE FACTS ARE READ BACK, NOT RECOMPUTED. `scheduling/facts.py`
+         (pure) reads the verified timeline: milestones (a task type the
+         schedule does not have is `null`, never 0; the last development
+         day is not the end of the schedule), the chain that ends the
+         schedule (walked back through the dependency that ends last, ties
+         by smallest id and COUNTED, waiting accounted apart, and whether
+         the parts add up), fill cycles and panel concurrency on half-open
+         intervals. Nothing is rescheduled, relaxed or optimized (rule 82).
+     (g) A FILL-CYCLE COMPARISON IS THE SAME MINE OR NOTHING.
+         `analysis/fill_cycle_comparison.py` (pure, an evaluation module)
+         replaces ONLY the fill cycle of the stored scenario and generates
+         production and timeline in memory with the product's own engines.
+         Two guards, in this order: the stored fill cycle through the same
+         path reproduces the stored production and timeline — else nothing
+         is compared; the two sides are the same mine item by item (cut
+         ids, geometry, tonnes, backfill volumes and cemented flags, panels
+         and lifts, every development task's window), decided BEFORE a
+         number of the other side is priced — else `alternative` and
+         `differences` are `null`. A side that cannot be generated is a
+         FAILED side with the generator's reason. Both numbers of
+         `PANEL_LIFT_V2` are stated by the caller; none is defaulted (rule
+         232). Nothing is persisted; the 4D view, the capacity comparison
+         (rule 234), experiments and exports never read the answer. The
+         ONLY way a fill cycle changes is the method card's Apply (reset
+         plan, confirmation, scenario PUT, regeneration): the comparison
+         hands its alternative over as an unapplied draft and a demo is
+         never handed over. The NPV difference is reported as two parts
+         that add up to it (`cashflow.discount_factor` is the one statement
+         of the mid-bucket convention).
+     (h) THE LEDGER IS READ AT A DAY. `analysis/playback.py` stores each
+         cumulative quantity as a piecewise-linear function at its change
+         points, from the SAME ledger entries the buckets are made of
+         (`GET …/analysis/timeseries` and its answers are unchanged); the
+         value at a day includes the events of that day, the initial
+         capital is there on day 0 and once, and the last day is the mine
+         totals whether or not the schedule ends on a bucket boundary. The
+         frontend's lookup (`timeline/playbackSeries.ts`) is the mirror of
+         `value_at` — a bisection, no pricing, no summing (rule 17);
+         nothing of the mine is requested while the day moves. An absent value (no
+         economics, no host-rock density) is said with its reason and is
+         never 0. The identity of the figures is the schedule AND the
+         planning economics: the card's reads are keyed by both, a playback
+         that names another timeline or another economics revision than
+         the ones on screen shows NO figure, and the charts are drawn only
+         from the same files as the figures.
+     (i) ONE DAY AXIS. The four 4D charts share one numeric axis from the
+         first to the last day; a bucket is a step over the days it really
+         covers; the current day is an overlay positioned from the same box
+         the chart is given, so the charts are not rebuilt while the
+         schedule plays. Chart axes, grids and tooltips are DIRECT children
+         of their chart — the chart library does not see through a fragment
+         under React 19 and draws none of them, silently — and the card's
+         tests count them.
+     (j) THE REFERENCE IS OUTSIDE THE PROGRAM.
+         `scripts/acceptance_abc_collect.py` reads the application's answers
+         and runs the FRONTEND's lookup and card under Node; it computes no
+         figure and contains no expected value (a test reads its source for
+         one). The
+         reference file and its comparator are never committed and never
+         written by the repository; no expected value is adjusted to an
+         answer. A mine that could not be examined is reported as not
+         verified, never as passed.

@@ -3096,3 +3096,58 @@ Limits, on purpose: one run at a time (no comparison across runs or
 experiments), two objectives, two conditions, the five stored quantities of
 the dictionary. Rollback is the removal of the entry point in
 `ExperimentDetail.tsx` and of the route; nothing stored refers to either.
+
+## Acceptance A · B · C — a mesh job that is followed, a Walk that is ready, a fill schedule that explains itself, a ledger read at a day (rule 240)
+
+The manual acceptance of Phase 24 found defects in four places. Nothing of the
+architecture moved: every change is inside the module that already owned the
+behaviour, and the three new read models are evaluation modules beside the
+ones that were there (`docs/architecture/module-boundaries.md`). Measurements:
+`docs/findings/acceptance-abc.md`.
+
+```text
+design/junctions.py ── the cut's judgements ask together ── same decisions, same bytes
+design/progress.py  ── step · step's own count · unit in work ──▶ job record (progressAt, serverTime)
+                                                                    │
+                       panels/useMeshJob + jobProgressView ◀────────┘  followed from the submission
+                       scene/meshAssets ── what the canvas did with the file (a second fact)
+
+walkthrough/walkReadiness ── ONE entry: preparing(stage) · ready · failed(stage, reason)
+walkthrough/inputGate     ── nothing acted on before ready; a key held from before is not acted on later
+
+mining/methods/support.py ── one verdict per orebody type × method ──▶ production route (first), scene, cards
+
+timeline.json (verified) ──▶ scheduling/facts.py ──▶ GET …/analysis/schedule-facts
+fixed inputs of the stored mine ──▶ analysis/fill_cycle_comparison.py ──▶ POST …/analysis/fill-cycle-comparison
+        (only the fill cycle replaced; generated in memory; two guards; nothing kept)
+                                                        │ an unapplied draft
+                                                        ▼
+                                         method card ── Apply ── scenario PUT ── regeneration
+
+analysis ledger entries ─┬─▶ analysis/timeseries.py ─▶ buckets (unchanged)
+                         └─▶ analysis/playback.py   ─▶ GET …/analysis/playback ─▶ timeline/playbackSeries.ts
+                                                                                  (value at currentDay)
+```
+
+* **Mesh.** The junction cut is the same algorithm with its signed-distance
+  questions batched per round; the build's output is byte-identical. A job's
+  progress is the step it is in and that step's own count — never a whole-job
+  fraction. The panel follows a job from the submission on, and the scene
+  reports separately what it did with the published file.
+* **Walk.** Readiness is a state of ONE entry decided by events. The 4D day
+  is state of the timeline artifact, not of the control that shows it.
+* **Production support.** Each method plan declares the orebody types it
+  generates production for; one module turns that into the verdict every
+  consumer reads. The legacy layout refusal (rule 123) is untouched.
+* **Schedule facts.** A pure reading of the verified timeline. The solver
+  (rule 82) and the task contracts (rule 232) are unchanged.
+* **Fill-cycle comparison.** An evaluation over the fixed inputs (rule 236)
+  with one input replaced. It owns no state: the answer lives in a frontend
+  store in memory, is keyed by the inputs, the scenario revision and the
+  stored schedule it was computed for, and is never read by the 4D view, the
+  capacity comparison, experiments or exports. The hand-over to the method
+  card is a store of its own that the comparison does not read back.
+* **Playback.** The same ledger entries the buckets are made of, kept at their
+  change points. The frontend evaluates the backend's function at a day and
+  performs no engineering calculation (rule 17). Its identity is the schedule
+  and the planning economics.

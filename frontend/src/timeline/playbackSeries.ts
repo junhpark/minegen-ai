@@ -110,6 +110,19 @@ export function playbackMatches(
   )
 }
 
+/**
+ * Whether a playback was priced with the planning economics on screen: it
+ * names the revision of the assumptions it read (`null`: none were saved).
+ * Amounts priced with assumptions that were replaced since — an answer that
+ * was still on its way when they were saved — are not this mine's amounts.
+ */
+export function playbackPricedWith(
+  payload: PlaybackPayload,
+  economicsRevision: string | null,
+): boolean {
+  return payload.sources.economicsRevision === economicsRevision
+}
+
 export interface CurvePoint {
   day: number
   value: number
