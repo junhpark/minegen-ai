@@ -155,6 +155,7 @@
   "evaluation": {
     "modules": [
       "analysis/builder.py", "analysis/capacity/builder.py", "analysis/evaluation.py",
+      "analysis/fill_cycle_comparison.py", "analysis/playback.py", "analysis/schedule_facts.py",
       "analysis/sensitivity.py", "analysis/timeseries.py"
     ],
     "forbidden": [
@@ -414,7 +415,7 @@
       "file": "services/analysis_service.py",
       "functions": ["AnalysisService.put_economics_config"],
       "target": "economics.json",
-      "reason": "the ONE write of the analysis service: the user's economics assumptions (PUT). what_if, sensitivity, capacity, analyze and timeseries are not here and must never be"
+      "reason": "the ONE write of the analysis service: the user's economics assumptions (PUT). what_if, sensitivity, capacity, analyze, timeseries, playback, schedule_facts and fill_cycle_comparison are not here and must never be"
     },
     {
       "file": "services/demo_materializer.py",

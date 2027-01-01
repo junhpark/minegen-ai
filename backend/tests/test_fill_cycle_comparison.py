@@ -1,0 +1,504 @@
+"""Acceptance B2 — the fill-cycle comparison on ONE mine
+(``POST …/analysis/fill-cycle-comparison``), on mines built through the API.
+
+The session's ``cut_fill_v1`` and ``cut_fill_v2`` mines are the SAME scenario
+but for the fill cycle, each generated and stored by the product on its own.
+That makes them each other's independent answer: what the comparison says the
+other fill cycle WOULD give on one mine must be what the other mine's own
+stored files say it DID give — schedule facts, quantities and economics.
+
+The two guards are driven by standing in for the generator: an engine that no
+longer reproduces the stored files (guard 1) and an "other side" that is not
+the same mine item by item although its totals are (guard 2).
+
+Mines: the session's ``evaluation_mines`` (never changed); a test that changes
+a file works on ``copy_of``. Registered ``e2e`` in ``conftest``.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from minegen.analysis import fill_cycle_comparison as module
+from minegen.mining.models import CutFillPayload
+from tests.evaluation_support import Mine, Mines, copy_of, state, unchanged
+from tests.test_capacity_api import FILL
+
+COMPARISON = "/analysis/fill-cycle-comparison"
+V1: dict[str, Any] = {"mode": "PER_CUT_V1"}
+V2: dict[str, Any] = dict(FILL)
+#: mine → (the other fill cycle, the mine that was BUILT with it)
+DIRECTIONS = {"cut_fill_v1": (V2, "cut_fill_v2"), "cut_fill_v2": (V1, "cut_fill_v1")}
+
+
+def _compare(mine: Mine, body: dict[str, Any]) -> Any:
+    return mine.client.post(mine.url(COMPARISON), json=body)
+
+
+def _code(response: Any) -> Any:
+    return response.json()["detail"]["code"]
+
+
+def _facts(mine: Mine) -> dict[str, Any]:
+    r = mine.client.get(mine.url("/analysis/schedule-facts"))
+    assert r.status_code == 200 and r.json()["availability"] == "AVAILABLE", r.text[:300]
+    return r.json()["facts"]
+
+
+def _summary(mine: Mine) -> dict[str, Any]:
+    r = mine.client.get(mine.url("/analysis"))
+    assert r.status_code == 200, r.text[:300]
+    return r.json()["economics"]["summary"]
+
+
+def _rate(mine: Mine, key: str) -> float:
+    r = mine.client.get(mine.url("/analysis/economics-config"))
+    assert r.status_code == 200, r.text[:300]
+    return float(r.json()["config"][key])
+
+
+def _discounted_fixed_cost(mine: Mine) -> float:
+    """Σ fixed operating cost of a cashflow bucket / (1 + rate)^(midDay / 365.25),
+    from the analysis of the mine as it was built and stored."""
+    rate = _rate(mine, "annualDiscountRate")
+    r = mine.client.get(mine.url("/analysis"))
+    assert r.status_code == 200, r.text[:300]
+    return math.fsum(
+        b["fixedOperatingCost"] / (1.0 + rate) ** (0.5 * (b["startDay"] + b["endDay"]) / 365.25)
+        for b in r.json()["economics"]["cashflow"]
+    )
+
+
+@pytest.mark.parametrize("name", sorted(DIRECTIONS))
+def test_b2_the_other_fill_cycle_on_this_mine_is_the_mine_that_was_built_with_it(
+    evaluation_mines: Mines, name: str
+) -> None:
+    mine = evaluation_mines[name]
+    body, other_name = DIRECTIONS[name]
+    other = evaluation_mines[other_name]
+    with unchanged(mine):
+        r = _compare(mine, body)
+    assert r.status_code == 200, r.text[:300]
+    got = r.json()
+    assert (got["availability"], got["reason"]) == ("AVAILABLE", None)
+    assert got["baselineReproduced"] is True and got["persisted"] is False
+    baseline, alternative = got["baseline"], got["alternative"]
+    assert (baseline["origin"], baseline["status"]) == ("STORED", "SUCCESS")
+    assert (alternative["origin"], alternative["status"]) == ("IN_MEMORY", "SUCCESS")
+    assert alternative["fillCycle"]["mode"] == body["mode"]
+
+    # the stored side IS this mine's own schedule, and the other side is what
+    # the other mine's own stored files say — facts, quantities and money
+    assert baseline["facts"] == _facts(mine)
+    assert alternative["facts"] == _facts(other)
+    for side, built in ((baseline, mine), (alternative, other)):
+        summary = _summary(built)
+        assert side["economics"]["availability"] == "AVAILABLE"
+        assert side["economics"]["planningNpv"] == summary["npv"]
+        assert side["economics"]["undiscountedNetCashflow"] == summary["undiscountedNetCashflow"]
+        assert side["economics"]["fixedOperatingCost"] == summary["fixedOperatingCost"]
+        totals = built.client.get(built.url("/analysis/playback")).json()["totals"]
+        assert side["productionTonnes"] == pytest.approx(totals["productionTonnes"], rel=1e-12)
+        assert side["backfillM3"] == pytest.approx(totals["backfillM3"], rel=1e-12)
+        assert side["cementedBackfillM3"] == pytest.approx(totals["cementedBackfillM3"], rel=1e-12)
+
+    # the same mine: every item, and the same ore and fill on both sides
+    same = got["sameMine"]
+    assert same == {
+        "equivalent": True,
+        "cutIds": True,
+        "cutGeometry": True,
+        "cutTonnes": True,
+        "backfillVolumes": True,
+        "backfillCemented": True,
+        "panelsAndLifts": True,
+        "developmentTasks": True,
+        "differences": [],
+    }
+    for key in ("productionTonnes", "backfillM3", "cementedBackfillM3"):
+        assert baseline[key] == alternative[key]
+
+    # the differences are the other side minus the stored one
+    a, b, d = baseline["facts"], alternative["facts"], got["differences"]
+    assert d["endDay"] == b["milestones"]["endDay"] - a["milestones"]["endDay"]
+    assert d["endDay"] != 0.0
+    assert d["lastDevelopmentDay"] == 0.0
+    assert d["fillCycleCount"] == (
+        b["fillCycles"]["fillCycleCount"] - a["fillCycles"]["fillCycleCount"]
+    )
+    assert d["planningNpv"] == (
+        alternative["economics"]["planningNpv"] - baseline["economics"]["planningNpv"]
+    )
+    assert set(d["criticalPathDays"]) == set(a["criticalPath"]["daysByTaskType"]) | set(
+        b["criticalPath"]["daysByTaskType"]
+    )
+    # the same tonnes and fill at the same rates: undiscounted, the two sides
+    # differ by the fixed operating cost of the days between their ends, alone
+    assert d["undiscountedNetCashflow"] == pytest.approx(-d["fixedOperatingCost"], rel=1e-9)
+    assert d["fixedOperatingCost"] == pytest.approx(
+        d["endDay"] * _rate(mine, "fixedOperatingCostPerDay"), rel=1e-9
+    )
+    # the Planning NPV difference in its two parts: the discounted fixed
+    # operating cost (held against the cashflow buckets of each built mine)
+    # and the timing of everything else
+    discounted = {
+        side["origin"]: _discounted_fixed_cost(built)
+        for side, built in ((baseline, mine), (alternative, other))
+    }
+    for side in (baseline, alternative):
+        assert side["economics"]["discountedFixedOperatingCost"] == pytest.approx(
+            discounted[side["origin"]], rel=1e-12
+        )
+    assert d["planningNpvFromFixedCost"] == pytest.approx(
+        -(discounted["IN_MEMORY"] - discounted["STORED"]), rel=1e-9
+    )
+    assert d["planningNpvFromFixedCost"] + d["planningNpvFromTiming"] == pytest.approx(
+        d["planningNpv"], rel=1e-12
+    )
+    assert d["planningNpvFromTiming"] != 0.0
+    assert state(mine) == evaluation_mines.built_state(name)
+
+
+def test_b2_the_two_directions_are_each_others_opposite(evaluation_mines: Mines) -> None:
+    forward = _compare(evaluation_mines["cut_fill_v1"], V2).json()
+    back = _compare(evaluation_mines["cut_fill_v2"], V1).json()
+    assert forward["baseline"]["facts"] == back["alternative"]["facts"]
+    assert forward["alternative"]["facts"] == back["baseline"]["facts"]
+    a, b = forward["differences"], back["differences"]
+    assert a["endDay"] == -b["endDay"]
+    assert a["fillCycleCount"] == -b["fillCycleCount"] != 0
+    assert a["planningNpv"] == -b["planningNpv"]
+    assert a["criticalPathDays"] == {k: -v for k, v in b["criticalPathDays"].items()}
+    # a cut shares its preparation and its cure under PANEL_LIFT_V2: fewer cycles
+    assert a["fillCycleCount"] < 0
+    # the identity names the stored sources of each mine, never the other side
+    assert forward["identity"] != back["identity"]
+    assert forward["sources"]["productionRevision"] != back["sources"]["productionRevision"]
+
+
+def test_b2_other_numbers_of_the_same_mode_are_a_comparison_too(evaluation_mines: Mines) -> None:
+    mine = evaluation_mines["cut_fill_v2"]
+    shorter = {**V2, "preparationDaysPerCycle": V2["preparationDaysPerCycle"] / 2}
+    with unchanged(mine):
+        got = _compare(mine, shorter).json()
+    assert got["sameMine"]["equivalent"] is True
+    assert got["alternative"]["fillCycle"] == shorter
+    d = got["differences"]
+    assert d["fillCycleCount"] == 0
+    assert d["endDay"] < 0.0
+    # every day the chain is shorter by is a preparation day
+    assert d["endDay"] == pytest.approx(d["preparationDays"], rel=1e-12)
+    assert d["cureDays"] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_b2_an_alternative_that_cannot_be_generated_is_a_failed_side(
+    evaluation_mines: Mines,
+) -> None:
+    mine = evaluation_mines["cut_fill_v1"]
+    with unchanged(mine):
+        r = _compare(mine, {**V2, "maxCycleStrikeM": 1.0})
+    assert r.status_code == 200, r.text[:300]
+    got = r.json()
+    assert got["availability"] == "AVAILABLE" and got["baselineReproduced"] is True
+    assert got["baseline"]["facts"] == _facts(mine)
+    failed = got["alternative"]
+    assert (failed["origin"], failed["status"]) == ("IN_MEMORY", "FAILED")
+    assert failed["failureReason"].startswith("FILL_CYCLE_STRIKE_LIMIT_EXCEEDED")
+    assert failed["facts"] is None and failed["economics"] is None
+    assert failed["productionTonnes"] is None
+    assert got["sameMine"] is None and got["differences"] is None
+
+
+def test_b2_requests_that_are_not_a_comparison_are_refused_and_write_nothing(
+    evaluation_mines: Mines,
+) -> None:
+    v1, v2 = evaluation_mines["cut_fill_v1"], evaluation_mines["cut_fill_v2"]
+    longhole = evaluation_mines["longhole"]
+    with unchanged(v1), unchanged(v2), unchanged(longhole):
+        # the fill cycle the mine is stored with
+        for mine, body in ((v1, V1), (v2, V2)):
+            r = _compare(mine, body)
+            assert (r.status_code, _code(r)) == (422, "FILL_CYCLE_COMPARISON_INVALID"), r.text
+            assert "stored with" in r.json()["detail"]["message"]
+        # a mine without fill cycles
+        r = _compare(longhole, V2)
+        assert (r.status_code, _code(r)) == (422, "FILL_CYCLE_COMPARISON_INVALID"), r.text
+        assert "LONGHOLE_OPEN_STOPING" in r.json()["detail"]["message"]
+        # PANEL_LIFT_V2 without BOTH of its numbers, PER_CUT_V1 with one, and
+        # numbers that are not a positive finite number
+        for body in (
+            {"mode": "PANEL_LIFT_V2"},
+            {"mode": "PANEL_LIFT_V2", "preparationDaysPerCycle": 5.0},
+            {"mode": "PANEL_LIFT_V2", "maxCycleStrikeM": 60.0},
+            {"mode": "PER_CUT_V1", "preparationDaysPerCycle": 5.0},
+            {**V2, "preparationDaysPerCycle": 0},
+            {**V2, "maxCycleStrikeM": -1.0},
+            {**V2, "maxCycleStrikeM": "wide"},
+            {"mode": "PER_PANEL"},
+            {},
+            {**V2, "concurrency": 3},
+        ):
+            r = _compare(v1, body)
+            assert (r.status_code, _code(r)) == (422, "VALIDATION_ERROR"), (body, r.text[:200])
+        r = v1.client.post(
+            v1.url(COMPARISON),
+            content=b'{"mode": "PANEL_LIFT_V2", "preparationDaysPerCycle": NaN, '
+            b'"maxCycleStrikeM": 60}',
+            headers={"content-type": "application/json"},
+        )
+        assert r.status_code == 422, r.text[:200]
+        r = v1.client.post(f"/api/v1/scenarios/no-such-mine{COMPARISON}", json=V2)
+        assert (r.status_code, _code(r)) == (404, "SCENARIO_NOT_FOUND"), r.text[:200]
+
+
+def test_b2_without_economics_the_schedules_are_compared_and_no_money_is_shown(
+    evaluation_mines: Mines, tmp_path: Path
+) -> None:
+    bare = copy_of(evaluation_mines["cut_fill_v1"], tmp_path / "no-economics")
+    try:
+        (bare.root / "economics.json").unlink()
+        with unchanged(bare):
+            got = _compare(bare, V2).json()
+        assert got["availability"] == "AVAILABLE" and got["sameMine"]["equivalent"] is True
+        for side in (got["baseline"], got["alternative"]):
+            assert side["economics"]["availability"] == "NOT_CONFIGURED"
+            assert side["economics"]["planningNpv"] is None
+            assert side["economics"]["undiscountedNetCashflow"] is None
+        d = got["differences"]
+        assert d["endDay"] < 0.0
+        assert (d["planningNpv"], d["undiscountedNetCashflow"], d["fixedOperatingCost"]) == (
+            None,
+            None,
+            None,
+        )
+        assert (d["planningNpvFromFixedCost"], d["planningNpvFromTiming"]) == (None, None)
+    finally:
+        bare.close()
+
+
+def test_b2_without_a_schedule_there_is_nothing_to_compare(
+    evaluation_mines: Mines, tmp_path: Path
+) -> None:
+    unscheduled = copy_of(evaluation_mines["cut_fill_v1"], tmp_path / "no-timeline")
+    try:
+        (unscheduled.derived / "timeline.json").unlink()
+        with unchanged(unscheduled):
+            r = _compare(unscheduled, V2)
+        assert r.status_code == 200, r.text[:300]
+        got = r.json()
+        assert got["availability"] == "NOT_AVAILABLE"
+        assert got["reason"] == "SOURCE_NOT_AVAILABLE: requires schedule"
+        assert got["baseline"] is None and got["alternative"] is None
+        assert got["baselineReproduced"] is None
+    finally:
+        unscheduled.close()
+
+
+# --------------------------------------------------------------------------- #
+# the two guards, with the generator stood in for
+# --------------------------------------------------------------------------- #
+def _move_one_tonne(production: CutFillPayload) -> CutFillPayload:
+    """The same plan with one tonne moved from its first cut to its second:
+    the total is what it was, two items are not."""
+    first, second = production.cuts[0], production.cuts[1]
+    cuts = [
+        first.model_copy(update={"tonnes": first.tonnes - 1.0}),
+        second.model_copy(update={"tonnes": second.tonnes + 1.0}),
+        *production.cuts[2:],
+    ]
+    return production.model_copy(update={"cuts": cuts})
+
+
+def test_b2_guard_1_stored_files_the_engine_does_not_reproduce_are_not_compared(
+    evaluation_mines: Mines, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mine = evaluation_mines["cut_fill_v1"]
+    real = module._generate
+    calls: list[str] = []
+
+    def drifted(scenario: Any, world: Any, inputs: Any) -> Any:
+        production, timeline, failure = real(scenario, world, inputs)
+        calls.append("generate")
+        assert production is not None
+        return _move_one_tonne(production), timeline, failure
+
+    monkeypatch.setattr(module, "_generate", drifted)
+    with unchanged(mine):
+        r = _compare(mine, V2)
+    assert r.status_code == 200, r.text[:300]
+    got = r.json()
+    assert got["availability"] == "NOT_AVAILABLE"
+    assert got["baselineReproduced"] is False
+    assert "regenerate Production and Schedule" in got["reason"]
+    # the stored side is still told; no other side was generated after the guard
+    assert got["baseline"]["facts"] == _facts(mine)
+    assert got["alternative"] is None and got["differences"] is None
+    assert calls == ["generate"]
+
+
+def test_b2_guard_2_equal_totals_over_other_cuts_are_not_the_same_mine(
+    evaluation_mines: Mines, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mine = evaluation_mines["cut_fill_v1"]
+    real = module._generate
+    calls: list[str] = []
+    totals: list[float] = []
+
+    def other_mine(scenario: Any, world: Any, inputs: Any) -> Any:
+        production, timeline, failure = real(scenario, world, inputs)
+        calls.append("generate")
+        if len(calls) == 1:  # the stored fill cycle: as the engine gives it
+            return production, timeline, failure
+        assert production is not None
+        moved = _move_one_tonne(production)
+        totals.extend(math.fsum(c.tonnes for c in p.cuts) for p in (production, moved))
+        return moved, timeline, failure
+
+    monkeypatch.setattr(module, "_generate", other_mine)
+    with unchanged(mine):
+        got = _compare(mine, V2).json()
+    assert calls == ["generate", "generate"]
+    assert got["availability"] == "AVAILABLE" and got["baselineReproduced"] is True
+    # the totals agree …
+    assert totals[1] == pytest.approx(totals[0], rel=1e-12) and totals[0] > 0.0
+    # … and the comparison is withheld, naming what differs: no other side is
+    # priced or shown beside the stored one
+    same = got["sameMine"]
+    assert same["equivalent"] is False
+    assert same["cutTonnes"] is False
+    assert same["cutIds"] is True and same["backfillVolumes"] is True
+    assert same["differences"] == ["the tonnes or the volume of a cut"]
+    assert got["alternative"] is None and got["differences"] is None
+    assert got["baseline"]["facts"] == _facts(mine)
+
+
+# --------------------------------------------------------------------------- #
+# B1 — why a panel waits, and what the chain that ends the schedule is made of
+# --------------------------------------------------------------------------- #
+def _captured(mine: Mine, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
+    """The fixed inputs and the stored world the service hands the pure
+    comparison for this mine — taken from one real request."""
+    from minegen.services import analysis_service
+
+    seen: dict[str, Any] = {}
+    real = analysis_service.compare_fill_cycles
+
+    def spy(inputs: Any, load_world: Any, choice: Any) -> Any:
+        seen["inputs"], seen["world"] = inputs, load_world()
+        return real(inputs, lambda: seen["world"], choice)
+
+    monkeypatch.setattr(analysis_service, "compare_fill_cycles", spy)
+    assert _compare(mine, V2).status_code == 200
+    monkeypatch.undo()
+    return seen["inputs"], seen["world"]
+
+
+@pytest.mark.parametrize("mode", ["PER_CUT_V1", "PANEL_LIFT_V2"])
+def test_b1_a_panel_waits_for_the_precedence_rules_and_the_chain_follows_them(
+    evaluation_mines: Mines, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """``cut_fill.py`` against the schedule it produces, for 1, 2 and 3
+    concurrent panels: the first preparation of panel ``k + N`` depends on the
+    last cure of panel ``k`` and starts the day its last dependency ends
+    (rule 82); fewer concurrent panels never end sooner; one panel at a time
+    puts every stoping day on the chain that ends the schedule."""
+    mine = evaluation_mines["cut_fill_v1"]
+    inputs, world = _captured(mine, monkeypatch)
+    scenario = inputs.analysis.scenario
+    parameters = scenario.mining.method_parameters
+    cycle = None if mode == "PER_CUT_V1" else module.FillCycleChoice(**V2).as_fill_cycle()
+    seen: dict[int, Any] = {}
+    for limit in (1, 2, 3):
+        mining = scenario.mining.model_copy(
+            update={
+                "method_parameters": parameters.model_copy(
+                    update={"max_concurrent_panels": limit, "fill_cycle": cycle}
+                )
+            }
+        )
+        production, timeline, failure = module._generate(
+            scenario.model_copy(update={"mining": mining}), world, inputs
+        )
+        assert failure is None and production is not None and timeline is not None
+        facts = module.schedule_facts(timeline, production)
+        seen[limit] = facts
+        assert facts.fill_cycles is not None
+        concurrency = facts.fill_cycles.concurrency
+        assert concurrency.declared_limit == limit
+        assert concurrency.peak_occupied_panels <= limit
+        assert facts.critical_path.reconciles
+        assert facts.critical_path.gap_days == pytest.approx(0.0, abs=1e-6)
+
+        # the rule itself, read back from the tasks
+        tasks = {t.id: t for t in timeline.tasks}
+        panel_of = {cut.id: cut.panel_id for cut in production.cuts}
+        assert production.sequencing is not None
+        order = production.sequencing.panel_start_order
+        first_preparation: dict[str, Any] = {}
+        last_cure: dict[str, Any] = {}
+        for task in timeline.tasks:
+            if task.target_kind == "DEVELOPMENT":
+                continue
+            panel = panel_of[task.target_id]
+            kind = task.task_type.value
+            if kind == "STOPE_PREPARATION" and (
+                panel not in first_preparation
+                or task.start_day < first_preparation[panel].start_day
+            ):
+                first_preparation[panel] = task
+            if kind == "CURE_BACKFILL" and (
+                panel not in last_cure or task.end_day > last_cure[panel].end_day
+            ):
+                last_cure[panel] = task
+        assert set(first_preparation) == set(last_cure) == set(order)
+        waiting = 0
+        for rank, panel in enumerate(order):
+            task = first_preparation[panel]
+            ends = {d: tasks[d].end_day for d in task.dependencies}
+            # an earliest-start baseline: it starts the day its last dependency ends
+            assert task.start_day == max(ends.values()), (limit, panel)
+            development = [d for d in ends if tasks[d].target_kind == "DEVELOPMENT"]
+            assert development, "a panel is prepared behind its own access"
+            if rank >= limit:
+                before = last_cure[order[rank - limit]]
+                assert before.id in task.dependencies, (limit, panel)
+                waiting += task.start_day == before.end_day
+            else:
+                assert all(tasks[d].target_kind == "DEVELOPMENT" for d in ends), (limit, panel)
+        if limit == 1 and len(order) > 1:
+            # one panel at a time: every later panel starts when the one before is cured
+            assert waiting == len(order) - 1
+
+    one, two, three = seen[1], seen[2], seen[3]
+    # development is not a question of panels: its last day does not move
+    assert (
+        one.milestones.last_development_day
+        == two.milestones.last_development_day
+        == three.milestones.last_development_day
+    )
+    # production starts with the first panel that MAY start. One at a time
+    # that is the panel first in the start order, whenever its access is
+    # complete; with more at a time a later-ranked panel whose access is
+    # complete sooner starts without it — never later, and here earlier
+    assert (
+        one.milestones.first_production_day
+        >= two.milestones.first_production_day
+        >= three.milestones.first_production_day
+    )
+    # fewer panels at a time never end sooner
+    assert one.milestones.end_day >= two.milestones.end_day >= three.milestones.end_day
+    assert one.milestones.end_day > two.milestones.end_day
+    # one panel at a time: all stoping is on the chain; two at a time: less of it
+    stoping = math.fsum(
+        t.end_day - t.start_day
+        for t in inputs.analysis.timeline.model.tasks
+        if t.task_type.value == "STOPING"
+    )
+    assert one.critical_path.days_by_task_type["STOPING"] == pytest.approx(stoping, rel=1e-9)
+    assert two.critical_path.days_by_task_type["STOPING"] < stoping
+    assert one.fill_cycles.concurrency.peak_occupied_panels == 1
+    assert two.fill_cycles.concurrency.peak_occupied_panels == 2

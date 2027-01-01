@@ -603,3 +603,225 @@ export interface CapacityBaselinePayload {
   notApplicable: Record<string, string>
   notModelled: string[]
 }
+
+// --------------------------------------------------------------------------- //
+// Acceptance B1 — GET …/analysis/schedule-facts (READ-ONLY)
+// --------------------------------------------------------------------------- //
+
+/** a milestone of a task type the schedule does not have is `null` — not
+ * applicable, never 0 */
+export interface ScheduleMilestones {
+  startDay: number
+  /** start of the first STOPING task */
+  firstProductionDay: number | null
+  /** the last end over every DEVELOPMENT-target task (usually AFTER the first
+   * production day: development and production overlap) */
+  lastDevelopmentDay: number | null
+  lastStopingDay: number | null
+  lastMuckingDay: number | null
+  lastBackfillDay: number | null
+  lastCureDay: number | null
+  endDay: number
+  /** `endDay − startDay` */
+  durationDays: number
+}
+
+/** the chain of tasks whose durations (and gaps) add up to the end day */
+export interface CriticalPath {
+  targetTaskId: string | null
+  taskCount: number
+  /** days on the chain per task type — every task type of the schedule */
+  daysByTaskType: Record<string, number>
+  taskDays: number
+  gapDays: number
+  /** above zero: another chain of the same length exists */
+  tiedChoices: number
+  reconciles: boolean
+}
+
+export interface DurationGroup {
+  days: number
+  count: number
+  /** a cemented sill-mat cure; `null` where the distinction does not apply */
+  cemented: boolean | null
+}
+
+export interface PanelConcurrency {
+  declaredLimit: number
+  peakOccupiedPanels: number
+  peakOccupiedDay: number | null
+  peakStopingPanels: number
+  peakStopingDay: number | null
+  occupiedPanelDays: number
+  stopingPanelDays: number
+  occupiedCounts: string[]
+  stopingCounts: string[]
+  intervalRule: 'HALF_OPEN_START_INCLUSIVE'
+}
+
+export interface FillCycleFacts {
+  mode: CapacityFillCycleMode
+  blockCount: number
+  panelCount: number
+  liftCount: number
+  cutCount: number
+  fillCycleCount: number
+  cementedFillCycleCount: number
+  preparation: DurationGroup[]
+  cure: DurationGroup[]
+  preparationDaysPerCycle: number | null
+  maxCycleStrikeM: number | null
+  maxCycleStrikeLength: number | null
+  concurrency: PanelConcurrency
+}
+
+export interface ScheduleFacts {
+  taskCounts: Record<string, number>
+  milestones: ScheduleMilestones
+  criticalPath: CriticalPath
+  /** Cut & Fill only */
+  fillCycles: FillCycleFacts | null
+}
+
+export interface ScheduleFactsPayload {
+  status: 'SUCCESS'
+  sources: AnalysisSources
+  /** ONE value over every source revision (schedule AND economics inputs) */
+  identity: string
+  availability: Availability
+  reason: string | null
+  facts: ScheduleFacts | null
+  schedule: 'STORED_BASELINE'
+}
+
+// --------------------------------------------------------------------------- //
+// Acceptance B2 — POST …/analysis/fill-cycle-comparison (READ-ONLY)
+// --------------------------------------------------------------------------- //
+
+/** the fill cycle of one side; PANEL_LIFT_V2 carries BOTH numbers, PER_CUT_V1 none */
+export interface FillCycleChoice {
+  mode: CapacityFillCycleMode
+  preparationDaysPerCycle: number | null
+  maxCycleStrikeM: number | null
+}
+
+export interface FillCycleEconomics {
+  availability: Availability
+  reason: string | null
+  currencyCode: string | null
+  planningNpv: number | null
+  undiscountedNetCashflow: number | null
+  fixedOperatingCost: number | null
+  /** the fixed operating cost as the Planning NPV discounts it */
+  discountedFixedOperatingCost: number | null
+  totalCost: number | null
+  totalRevenue: number | null
+}
+
+export interface FillCycleSide {
+  origin: 'STORED' | 'IN_MEMORY'
+  fillCycle: FillCycleChoice
+  status: 'SUCCESS' | 'FAILED'
+  failureReason: string | null
+  facts: ScheduleFacts | null
+  productionTonnes: number | null
+  backfillM3: number | null
+  cementedBackfillM3: number | null
+  economics: FillCycleEconomics | null
+}
+
+/** every entry is compared item by item, never as a total */
+export interface SameMineCheck {
+  equivalent: boolean
+  cutIds: boolean
+  cutGeometry: boolean
+  cutTonnes: boolean
+  backfillVolumes: boolean
+  backfillCemented: boolean
+  panelsAndLifts: boolean
+  developmentTasks: boolean
+  differences: string[]
+}
+
+/** alternative minus stored */
+export interface FillCycleDifferences {
+  endDay: number
+  firstProductionDay: number | null
+  lastDevelopmentDay: number | null
+  fillCycleCount: number
+  criticalPathDays: Record<string, number>
+  preparationDays: number
+  cureDays: number
+  planningNpv: number | null
+  undiscountedNetCashflow: number | null
+  fixedOperatingCost: number | null
+  /** the part of the Planning NPV difference that is the fixed operating
+   * cost of a shorter or longer schedule … */
+  planningNpvFromFixedCost: number | null
+  /** … and the rest: WHEN revenue and the other costs fall */
+  planningNpvFromTiming: number | null
+}
+
+export interface FillCycleComparisonPayload {
+  status: 'SUCCESS'
+  sources: AnalysisSources
+  identity: string
+  availability: Availability
+  reason: string | null
+  baselineReproduced: boolean | null
+  baseline: FillCycleSide | null
+  alternative: FillCycleSide | null
+  sameMine: SameMineCheck | null
+  differences: FillCycleDifferences | null
+  persisted: false
+}
+
+// --------------------------------------------------------------------------- //
+// Acceptance C1 — GET …/analysis/playback (READ-ONLY)
+// --------------------------------------------------------------------------- //
+
+/**
+ * One cumulative quantity as a piecewise-linear function of the day, stored at
+ * its change points: `value(t) = cumulative[i] + ratePerDay[i] · (t − days[i])`
+ * for the last `i` with `days[i] <= t`. Read with `timeline/playback.ts`.
+ */
+export interface PlaybackSeries {
+  days: number[]
+  /** the value AT `days[i]`, the events of that day included */
+  cumulative: number[]
+  ratePerDay: number[]
+}
+
+export interface PlaybackSeriesSet {
+  developmentLengthM: PlaybackSeries
+  developmentExcavationM3: PlaybackSeries
+  developmentTonnes: PlaybackSeries | null
+  productionTonnes: PlaybackSeries
+  backfillM3: PlaybackSeries
+  cementedBackfillM3: PlaybackSeries
+  cost: PlaybackSeries | null
+  revenue: PlaybackSeries | null
+  netCashflow: PlaybackSeries | null
+}
+
+export type PlaybackSeriesKey = keyof PlaybackSeriesSet
+
+export interface PlaybackPayload {
+  status: 'SUCCESS'
+  sources: AnalysisSources
+  /** ONE value over every source revision — schedule AND economics inputs */
+  identity: string
+  availability: Availability
+  reason: string | null
+  startDay: number | null
+  endDay: number | null
+  developmentTonnes: TimeseriesPayload['developmentTonnes']
+  economics: TimeseriesPayload['economics']
+  series: PlaybackSeriesSet | null
+  /** the value of every series at `endDay` (the mine totals) */
+  totals: TimeseriesQuantities | null
+  semantics: 'CUMULATIVE_AT_DAY_EVENTS_OF_THE_DAY_INCLUDED'
+  allocation: 'LINEAR_OVER_TASK_WINDOW'
+  schedule: 'STORED_BASELINE'
+  disclaimer: string
+}

@@ -39,6 +39,8 @@ import {
   afterStopesRegen,
   afterTimelineRegen,
 } from '@/scene/invalidation'
+import { useFillCycleOfferStore } from '@/stores/fillCycleOfferStore'
+import type { FillCycleChoice } from '@/types/analysis'
 import { useScenarioStore } from '@/stores/scenarioStore'
 import { useViewerStore } from '@/stores/viewerStore'
 import type { MiningConfig, ScenarioCreate, ScenarioPreset } from '@/types/api'
@@ -79,6 +81,11 @@ export function DesignPanel({ view }: { view: DesignTab }) {
   // no longer active.
   const applyScene = useScenarioStore((s) => s.applyScene)
   const epoch = useScenarioStore((s) => s.epoch)
+  // acceptance B2: a fill cycle handed over from the comparison is the method
+  // card's draft for ONE scenario revision (this identity) — never applied here
+  const scenarioIdentity = `${scenarioDoc?.id ?? ''}:${epoch}`
+  const fillCycleOffer = useFillCycleOfferStore((s) => s.offer)
+  const clearFillCycleOffer = useFillCycleOfferStore((s) => s.clearOffer)
   const setLayerVisible = useViewerStore((s) => s.setLayerVisible)
   const setScene = useScenarioStore((s) => s.setScene)
   // Phase 20A: `smoothedDecline` is the ACTIVE effective ramp (legacy or layout-v2)
@@ -415,7 +422,9 @@ export function DesignPanel({ view }: { view: DesignTab }) {
         }
         onGenerateCapabilityGraph={() => generateCapabilityGraph.mutate()}
         miningMethod={miningMethod}
-        scenarioIdentity={`${scenarioDoc?.id ?? ''}:${epoch}`}
+        scenarioIdentity={scenarioIdentity}
+        fillCycleOffer={fillCycleOffer?.identity === scenarioIdentity ? fillCycleOffer : null}
+        onFillCycleOfferTaken={clearFillCycleOffer}
         methodPending={applyMethod.isPending}
         methodEnabled={scenarioDoc !== null && scene !== null && !applyMethod.isPending}
         onApplyMethod={(mining) => (scene ? openMethodChange(mining) : applyMethod.mutate(mining))}
@@ -606,6 +615,10 @@ export interface DesignPanelBodyProps {
   methodPending: boolean
   methodEnabled: boolean
   onApplyMethod: (mining: MiningConfig) => void
+  /** acceptance B2: the fill cycle handed over from the comparison for this
+   * scenario revision — the method card takes it as an unapplied draft */
+  fillCycleOffer?: { choice: FillCycleChoice; serial: number } | null
+  onFillCycleOfferTaken?: ((serial: number) => void) | undefined
   /** the ACTIVE production artifact, typed by method */
   production: ProductionPayload | null
   /** acceptance A3: the registry's production-support table (the presets a
@@ -1213,6 +1226,8 @@ function MiningView(p: DesignPanelBodyProps) {
           pending={p.methodPending}
           enabled={p.methodEnabled}
           onApply={p.onApplyMethod}
+          fillCycleOffer={p.fillCycleOffer ?? null}
+          onFillCycleOfferTaken={p.onFillCycleOfferTaken}
         />
       ) : null}
 

@@ -354,8 +354,10 @@ write `economics.json` through the scenario store (`economics_path`,
 exception of the FILE; it must not become a licence for whoever imports the
 file. So the policy names the calculators — `analysis/builder.py`,
 `analysis/sensitivity.py`, `analysis/timeseries.py`,
-`analysis/capacity/builder.py`, and since A2 the public evaluation entry
-`analysis/evaluation.py` — as the **evaluation boundary**, and for each of
+`analysis/capacity/builder.py`, since A2 the public evaluation entry
+`analysis/evaluation.py`, and since the acceptance round the three
+projections `analysis/playback.py`, `analysis/schedule_facts.py` and
+`analysis/fill_cycle_comparison.py` — as the **evaluation boundary**, and for each of
 them the check holds two things:
 
 - **imports**: no file of `services/`, `api/`, `main.py`, `demos/`,

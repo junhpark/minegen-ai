@@ -181,8 +181,29 @@ describe('the real frontend', () => {
     const importers = report.graph.edges
       .filter((e) => comparison.has(e.to) && !comparison.has(e.from) && !isOutside(e.from))
       .map((e) => `${e.from} → ${e.to} [${e.kind}]`)
+    // acceptance B2: the fill-cycle comparison is a comparison too, mounted by
+    // the same ONE container — and the method card, which takes its
+    // alternative as a draft, reads the hand-over store, never the comparison
     expect(importers).toEqual([
       'components/panels/AnalysisPanel.tsx → components/panels/CapacityPanel.tsx [static]',
+      'components/panels/AnalysisPanel.tsx → components/panels/ScheduleFactsSection.tsx [static]',
+    ])
+    expect(POLICY.comparison.modules).toEqual([
+      'components/panels/CapacityPanel.tsx',
+      'components/panels/FillCycleComparisonBody.tsx',
+      'components/panels/ScheduleFactsSection.tsx',
+      'components/panels/capacityRun.ts',
+      'stores/capacityStore.ts',
+      'stores/fillCycleCompare.ts',
+      'stores/fillCycleCompareStore.ts',
+    ])
+    expect(comparison.has('stores/fillCycleOfferStore.ts')).toBe(false)
+    const offerReaders = report.graph.edges
+      .filter((e) => e.to === 'stores/fillCycleOfferStore.ts' && !isOutside(e.from))
+      .map((e) => e.from)
+    expect(offerReaders).toEqual([
+      'components/panels/DesignPanel.tsx',
+      'components/panels/ScheduleFactsSection.tsx',
     ])
   })
 
@@ -494,7 +515,7 @@ describe('A1-08 — a comparison stays a comparison', () => {
     })
     expect(problems(changing).map((p) => p.replace(/:\d+ (calls|uses) /, ' $1 '))).toEqual([
       'FE-02: components/Compare.tsx calls api.putEconomicsConfig — a comparison never writes through the API',
-      "FE-02: components/Compare.tsx calls api.postWhatIf — a comparison POSTs only the read-only capacity comparison and the experiment store's own requests",
+      `FE-02: components/Compare.tsx calls api.postWhatIf — ${ONE_POST}`,
       'FE-02: components/Compare.tsx calls useScenarioStore.setState — a comparison never replaces the active scenario or the baseline scene',
       'FE-02: components/Compare.tsx calls useScenarioStore.getState().setScene — a comparison never replaces the active scenario or the baseline scene',
       'FE-02: components/Compare.tsx uses localStorage — a comparison is never persisted',
@@ -567,7 +588,7 @@ const NEVER_MOVES = 'a comparison never moves the baseline 4D'
 const NEVER_CACHED = 'a comparison is never written into a cache another view reads'
 const NEVER_PERSISTED = 'a comparison is never persisted'
 const ONE_POST =
-  "a comparison POSTs only the read-only capacity comparison and the experiment store's own requests"
+  "a comparison POSTs only the read-only capacity comparison, the read-only fill-cycle comparison and the experiment store's own requests"
 const CLIENT_ONLY = 'a comparison reaches the server through the API client only'
 
 /** what the review planted, and the same thing written every other way a

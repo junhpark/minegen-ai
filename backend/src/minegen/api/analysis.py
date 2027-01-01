@@ -13,17 +13,26 @@ from minegen.analysis.capacity.models import (
     CapacityRequest,
 )
 from minegen.analysis.economics import EconomicsConfig, EconomicsConfigResponse
+from minegen.analysis.fill_cycle_comparison import (
+    FillCycleChoice,
+    FillCycleComparisonInvalidError,
+    FillCycleComparisonPayload,
+)
 from minegen.analysis.layout_comparison import LayoutComparisonPayload
 from minegen.analysis.models import MineAnalysisPayload
+from minegen.analysis.playback import PlaybackPayload
+from minegen.analysis.schedule_facts import ScheduleFactsPayload
 from minegen.analysis.sensitivity import SensitivityPayload, WhatIfFactors, WhatIfOutcome
 from minegen.analysis.timeseries import TimeseriesPayload
-from minegen.api.deps import get_analysis_service
-from minegen.api.errors import ROUTER_DESIGN, guard
+from minegen.api.deps import get_analysis_service, get_world_service
+from minegen.api.errors import ROUTER_DESIGN, error_response, guard
 from minegen.services.analysis_service import AnalysisService
+from minegen.services.world_service import WorldService
 
 router = APIRouter(prefix="/scenarios/{scenario_id}/analysis", tags=["analysis"])
 
 Service = Annotated[AnalysisService, Depends(get_analysis_service)]
+Worlds = Annotated[WorldService, Depends(get_world_service)]
 
 
 def _mapped(scenario_id: str, exc: Exception) -> HTTPException:
@@ -72,6 +81,64 @@ def get_timeseries(
         return svc.timeseries(scenario_id, bucket_days)
     except HTTPException:
         raise
+    except Exception as exc:
+        raise _mapped(scenario_id, exc) from exc
+
+
+@router.get("/playback")
+def get_playback(scenario_id: str, svc: Service) -> PlaybackPayload:
+    """Acceptance C1: synchronous READ-ONLY point-in-time playback of the
+    stored baseline schedule — every cumulative quantity (development,
+    production, backfill and, when configured, cost / revenue / net cashflow)
+    as a piecewise-linear function of the day, stored at its change points
+    (``days`` / ``cumulative`` / ``ratePerDay``). The value at a day includes
+    the events of that day; the last day equals the mine totals. ONE bound
+    snapshot, the SAME ledger entries as the time series; no persistence. A
+    missing source is a NOT_AVAILABLE payload (200), a moving source 409
+    ``READ_SNAPSHOT_CHANGED``."""
+    try:
+        return svc.playback(scenario_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _mapped(scenario_id, exc) from exc
+
+
+@router.get("/schedule-facts")
+def get_schedule_facts(scenario_id: str, svc: Service) -> ScheduleFactsPayload:
+    """Acceptance B1: synchronous READ-ONLY facts of the stored baseline
+    schedule — milestones (first production; the last development, stoping,
+    mucking, backfill and cure days; the end), the chain of tasks that ends
+    the schedule with its days per task type, and for Cut & Fill the fill
+    cycles. ONE bound snapshot; nothing is generated or stored."""
+    try:
+        return svc.schedule_facts(scenario_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _mapped(scenario_id, exc) from exc
+
+
+@router.post("/fill-cycle-comparison")
+def post_fill_cycle_comparison(
+    scenario_id: str, choice: FillCycleChoice, svc: Service, worlds: Worlds
+) -> FillCycleComparisonPayload:
+    """Acceptance B2: READ-ONLY comparison of the stored Cut & Fill schedule
+    with the schedule of another fill cycle on the SAME mine — milestones,
+    fill cycles, the chain that ends each schedule and, when configured, the
+    planning economics of both. The other side is generated in memory by the
+    product's own production and timeline engines and is dropped; nothing is
+    persisted and the stored schedule stays the baseline of everything.
+    ``PANEL_LIFT_V2`` needs both of its numbers stated. 422
+    ``FILL_CYCLE_COMPARISON_INVALID`` for a mine that is not Cut & Fill or an
+    alternative equal to the stored fill cycle; 409 ``READ_SNAPSHOT_CHANGED``
+    when a source moved while it was computed."""
+    try:
+        return svc.fill_cycle_comparison(scenario_id, choice, worlds)
+    except HTTPException:
+        raise
+    except FillCycleComparisonInvalidError as exc:
+        raise error_response(exc.http_status, exc.code, str(exc)) from exc
     except Exception as exc:
         raise _mapped(scenario_id, exc) from exc
 

@@ -44,6 +44,7 @@ import { levelCoverageLines } from './levelCoverage'
 import { FILL_CYCLE_LABEL } from './miningDraft'
 import { LayoutComparisonBody } from './LayoutComparisonPanel'
 import { RulebookBody } from './RulebookPanel'
+import { ScheduleFactsSection, ScheduleMilestonesSection } from './ScheduleFactsSection'
 import { ScheduleBody } from './SchedulePanel'
 import { SensitivityBody } from './SensitivityPanel'
 import type { AnalysisTab } from './workflowTabs'
@@ -145,6 +146,10 @@ export function AnalysisPanel({ view }: { view: AnalysisTab }) {
       // the what-if grid is relative to the configured assumptions
       void qc.invalidateQueries({ queryKey: ['analysis-timeseries'] })
       void qc.invalidateQueries({ queryKey: ['analysis-sensitivity'] })
+      // acceptance B/C: the schedule facts and the 4D playback carry the
+      // economics revision in their identity (and the playback its money)
+      void qc.invalidateQueries({ queryKey: ['schedule-facts'] })
+      void qc.invalidateQueries({ queryKey: ['analysis-playback'] })
       whatIf.reset()
     },
   })
@@ -184,6 +189,20 @@ export function AnalysisPanel({ view }: { view: AnalysisTab }) {
         // E2 (rule 234): its own container — one read and one explicit POST,
         // held outside every cache entry this panel reads
         <CapacitySection enabled={view === 'SCHEDULE' && scene?.timeline?.status === 'SUCCESS'} />
+      }
+      scheduleFacts={
+        // acceptance B1 + B2: its own container too — the facts of the stored
+        // schedule and the fill-cycle comparison (one read, one explicit POST)
+        <ScheduleFactsSection
+          enabled={view === 'SCHEDULE' && scene?.timeline?.status === 'SUCCESS'}
+        />
+      }
+      milestones={
+        // acceptance B1: the SAME read on the Overview — when development
+        // ends is not when production starts, and neither is the mine life
+        <ScheduleMilestonesSection
+          enabled={view === 'OVERVIEW' && scene?.timeline?.status === 'SUCCESS'}
+        />
       }
     />
   )
@@ -226,6 +245,11 @@ export interface AnalysisPanelBodyProps {
   onWhatIf: (factors: WhatIfFactors) => void
   /** E2 (rule 234) — the production capacity comparison of the Schedule tab */
   capacity?: ReactNode
+  /** acceptance B1 + B2 — the schedule facts and the fill-cycle comparison of
+   * the Schedule tab */
+  scheduleFacts?: ReactNode
+  /** acceptance B1 — the milestones of the stored schedule on the Overview */
+  milestones?: ReactNode
 }
 
 export const ECONOMICS_NOT_CONFIGURED_TEXT = 'Planning economics is not configured.'
@@ -289,7 +313,7 @@ export function AnalysisPanelBody(p: AnalysisPanelBodyProps) {
     <>
       {kpis}
       {p.view === 'OVERVIEW' ? (
-        <OverviewCards analysis={p.analysis} levels={p.levels} />
+        <OverviewCards analysis={p.analysis} levels={p.levels} milestones={p.milestones} />
       ) : p.view === 'SENSITIVITY' ? (
         <SensitivityBody
           payload={p.sensitivity}
@@ -309,6 +333,7 @@ export function AnalysisPanelBody(p: AnalysisPanelBodyProps) {
           seriesError={p.timeseriesError}
           seriesLoading={p.timeseriesLoading}
           capacity={p.capacity}
+          facts={p.scheduleFacts}
         />
       ) : (
         <EconomicsCards {...p} analysis={p.analysis} />
@@ -413,9 +438,11 @@ export function KpiTiles({
 function OverviewCards({
   analysis,
   levels,
+  milestones,
 }: {
   analysis: MineAnalysisPayload
   levels: LevelsPayload | null
+  milestones?: ReactNode
 }) {
   const dev = analysis.development
   const prod = analysis.production
@@ -536,6 +563,11 @@ function OverviewCards({
               })}
             </span>
           ) : null
+        }
+        notice={
+          // acceptance B1: when development ends, when the last cut is mined,
+          // filled and cured, and when the schedule ends — kept apart
+          sched.availability === 'AVAILABLE' ? (milestones ?? null) : null
         }
         details={
           sched.availability === 'AVAILABLE' ? (

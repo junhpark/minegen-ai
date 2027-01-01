@@ -15,8 +15,12 @@ import type {
   CapacityRequest,
   EconomicsConfig,
   EconomicsConfigResponse,
+  FillCycleChoice,
+  FillCycleComparisonPayload,
   LayoutComparisonPayload,
   MineAnalysisPayload,
+  PlaybackPayload,
+  ScheduleFactsPayload,
   SensitivityPayload,
   TimeseriesPayload,
   WhatIfFactors,
@@ -453,6 +457,21 @@ export const api = {
         bucketDays === undefined ? '' : `?bucketDays=${String(bucketDays)}`
       }`,
     ),
+  /** acceptance C1: the READ-ONLY point-in-time playback of the stored
+   * baseline schedule — every cumulative quantity at its change points */
+  getPlayback: (id: string) => request<PlaybackPayload>(`/scenarios/${id}/analysis/playback`),
+  /** acceptance B1: the READ-ONLY facts of the stored baseline schedule —
+   * milestones, the chain that ends it, and the fill cycles of Cut & Fill */
+  getScheduleFacts: (id: string) =>
+    request<ScheduleFactsPayload>(`/scenarios/${id}/analysis/schedule-facts`),
+  /** acceptance B2: the stored schedule beside the schedule of another fill
+   * cycle on the same mine — generated in memory, nothing is written */
+  postFillCycleComparison: (id: string, choice: FillCycleChoice, signal?: AbortSignal) =>
+    request<FillCycleComparisonPayload>(`/scenarios/${id}/analysis/fill-cycle-comparison`, {
+      method: 'POST',
+      body: JSON.stringify(choice),
+      signal: signal ?? null,
+    }),
   getEconomicsConfig: (id: string) =>
     request<EconomicsConfigResponse>(`/scenarios/${id}/analysis/economics-config`),
   putEconomicsConfig: (id: string, config: EconomicsConfig) =>

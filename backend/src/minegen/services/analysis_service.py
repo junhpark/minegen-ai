@@ -76,11 +76,18 @@ from minegen.analysis.evaluation import (
     evaluate_case,
     evaluate_sensitivity,
 )
+from minegen.analysis.fill_cycle_comparison import (
+    FillCycleChoice,
+    FillCycleComparisonPayload,
+    compare_fill_cycles,
+)
 from minegen.analysis.layout_comparison import (
     LayoutComparisonPayload,
     build_layout_comparison,
 )
 from minegen.analysis.models import MineAnalysisPayload
+from minegen.analysis.playback import PlaybackPayload, build_playback
+from minegen.analysis.schedule_facts import ScheduleFactsPayload, build_schedule_facts
 from minegen.analysis.sensitivity import (
     SensitivityInputs,
     SensitivityPayload,
@@ -118,6 +125,8 @@ from minegen.services.artifact_reader import (
 )
 from minegen.services.effective_ramp import RAMP_FILES, resolve_effective_ramp
 from minegen.services.scenario_service import ScenarioStore
+from minegen.services.world_service import WorldService
+from minegen.world.synthetic_world import SyntheticWorld
 
 __all__ = [
     "ANALYSIS_ARTIFACTS",
@@ -388,6 +397,54 @@ class AnalysisService:
         )
         payload = build_timeseries(inputs, resolution)
         self._verify_unmoved(scenario_id, snapshot, economics, "time series")
+        return payload
+
+    def playback(self, scenario_id: str) -> PlaybackPayload:
+        """Acceptance C1: the READ-ONLY point-in-time playback of the stored
+        baseline schedule — the same bound-snapshot protocol and the same
+        ledger entries as :meth:`timeseries`. Nothing is persisted."""
+        inputs, snapshot, economics = self._bound_inputs(scenario_id)
+        payload = build_playback(inputs)
+        self._verify_unmoved(scenario_id, snapshot, economics, "playback")
+        return payload
+
+    def schedule_facts(self, scenario_id: str) -> ScheduleFactsPayload:
+        """Acceptance B1: the READ-ONLY facts of the stored baseline schedule
+        — milestones, the chain that ends it, and (Cut & Fill) its fill
+        cycles — from verified sources. Nothing is persisted."""
+        inputs, snapshot, economics = self._bound_inputs(scenario_id)
+        payload = build_schedule_facts(inputs)
+        self._verify_unmoved(scenario_id, snapshot, economics, "schedule facts")
+        return payload
+
+    def fill_cycle_comparison(
+        self, scenario_id: str, choice: FillCycleChoice, worlds: WorldService
+    ) -> FillCycleComparisonPayload:
+        """Acceptance B2: the stored Cut & Fill schedule beside the schedule
+        of another fill cycle on the SAME mine. READ-ONLY: ONE bound snapshot
+        (the analysis sources and the documents the timeline builder reads),
+        the stored world at the revisions of that snapshot, the product's own
+        generators in memory, and every observed file observed again before
+        the answer is handed out (409 ``READ_SNAPSHOT_CHANGED`` when one
+        moved). Nothing is persisted, and nothing becomes a baseline."""
+        scenario, scenario_revision = self.store.get_bound(scenario_id)
+        inputs, snapshot, economics = self._inputs_at(
+            scenario_id, scenario, scenario_revision, SENSITIVITY_ARTIFACTS
+        )
+        captured, fingerprint = self._evaluation_of(inputs, snapshot, economics)
+
+        def load_world() -> SyntheticWorld:
+            _, world, at_scenario, at_arrays = worlds.load_bound(scenario_id)
+            if (at_scenario, at_arrays) != (scenario_revision, snapshot.arrays_revision):
+                raise ReadSnapshotChangedError(
+                    scenario_id, "the world changed while the fill cycles were compared"
+                )
+            return world
+
+        payload = compare_fill_cycles(captured.inputs(), load_world, choice)
+        self._verify_fingerprint(
+            scenario_id, fingerprint, "the fill cycles were compared", SENSITIVITY_ARTIFACTS
+        )
         return payload
 
     # -- evaluation: capture → evaluate → re-observe (A2, rule 236) ----------- #

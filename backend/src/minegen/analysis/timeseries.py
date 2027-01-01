@@ -31,6 +31,7 @@ frontend renders these series and never re-sums timeline tasks itself.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Final, Literal
 
 from minegen.analysis.builder import (
@@ -40,19 +41,36 @@ from minegen.analysis.builder import (
     _schedule,
     economics_ledger,
 )
-from minegen.analysis.cashflow import COLUMNS, BucketLedger, allocate_linear, bucket_count
+from minegen.analysis.cashflow import (
+    COLUMNS,
+    BucketLedger,
+    LedgerEntry,
+    allocate_linear,
+    bucket_count,
+)
 from minegen.analysis.economics import production_rate
+from minegen.analysis.integrity import ProductionUnit
 from minegen.analysis.models import ECONOMICS_DISCLAIMER, AnalysisSources, Availability
 from minegen.core.enums import TaskType
 from minegen.core.models import ApiModel
-from minegen.mining.models import CutFillPayload, RoomPillarPayload
+from minegen.mining.models import CutFillPayload, ProductionPayload, RoomPillarPayload
+from minegen.network.models import NetworkPayload
+from minegen.scheduling.models import TimelinePayload, TimelineTask
 
 __all__ = [
     "DEFAULT_BUCKET_DAYS",
     "DEVELOPMENT_ROCK_VOCABULARY",
+    "QUANTITY_COLUMNS",
+    "DevelopmentTonnesStatus",
     "TimeseriesBucket",
+    "TimeseriesEconomicsStatus",
     "TimeseriesPayload",
+    "TimeseriesQuantities",
+    "TimeseriesSources",
     "build_timeseries",
+    "economics_entries",
+    "quantity_entries",
+    "timeseries_sources",
 ]
 
 #: display default when the caller names no resolution and no economics
@@ -164,9 +182,29 @@ def _quantities(
     )
 
 
-def build_timeseries(inputs: AnalysisInputs, bucket_days: float) -> TimeseriesPayload:
-    if not bucket_days > 0.0:
-        raise ValueError("bucketDays must be positive")
+@dataclass(frozen=True)
+class TimeseriesSources:
+    """Everything a projection of the schedule over time reads, resolved ONCE
+    from verified inputs: the bucketed time series and the point-in-time
+    playback (acceptance C1, ``analysis/playback.py``) start from the same
+    sections, the same statuses and — below — the same entries."""
+
+    sources: AnalysisSources
+    density: float | None
+    development_tonnes: DevelopmentTonnesStatus
+    retained: RetainedSection
+    economics: TimeseriesEconomicsStatus
+    #: why nothing can be projected (a section is NOT_AVAILABLE); ``None``
+    #: when the network, the production and the timeline below are all there
+    missing_reason: str | None
+    network: NetworkPayload | None
+    payload: ProductionPayload | None
+    units: list[ProductionUnit]
+    timeline: TimelinePayload | None
+    per_unit: dict[str, dict[TaskType, TimelineTask]]
+
+
+def timeseries_sources(inputs: AnalysisInputs) -> TimeseriesSources:
     development, network = _development(inputs)
     production, payload, units = _production(inputs)
     schedule, timeline, per_unit = _schedule(inputs, network, payload)
@@ -223,8 +261,97 @@ def build_timeseries(inputs: AnalysisInputs, bucket_days: float) -> TimeseriesPa
         currency_code=inputs.economics.currency_code if inputs.economics else None,
         economics_revision=inputs.economics_revision,
     )
-    if missing:
-        reason = f"SOURCE_NOT_AVAILABLE: requires {', '.join(missing)}"
+    return TimeseriesSources(
+        sources=sources,
+        density=density,
+        development_tonnes=tonnes_status,
+        retained=retained,
+        economics=economics_status,
+        missing_reason=f"SOURCE_NOT_AVAILABLE: requires {', '.join(missing)}" if missing else None,
+        network=network,
+        payload=payload,
+        units=units,
+        timeline=timeline,
+        per_unit=per_unit,
+    )
+
+
+def quantity_entries(prepared: TimeseriesSources) -> list[LedgerEntry]:
+    """Every physical quantity attached to its task window, in ONE order:
+    development length and gross excavation volume over the DEVELOPMENT task
+    of each edge, planned mined tonnes over STOPING, backfill volume (and the
+    cemented part of it) over BACKFILL. The buckets and the playback are two
+    readings of this list."""
+    network, payload, timeline = prepared.network, prepared.payload, prepared.timeline
+    assert network is not None and payload is not None and timeline is not None
+    entries: list[LedgerEntry] = []
+    dev_task_by_edge = {t.target_id: t for t in timeline.tasks if t.target_kind == "DEVELOPMENT"}
+    for edge in network.edges:
+        task = dev_task_by_edge[edge.id]  # verified by verify_timeline
+        entries.append(("development_length_m", task.start_day, task.end_day, edge.length3d))
+        entries.append(
+            (
+                "development_excavation_m3",
+                task.start_day,
+                task.end_day,
+                edge.length3d * edge.cross_section.analytic_area,
+            )
+        )
+    backfills = (
+        {b.source_cut_id: b for b in payload.backfills}
+        if isinstance(payload, CutFillPayload)
+        else {}
+    )
+    for unit in prepared.units:
+        tasks = prepared.per_unit[unit.id]
+        stoping = tasks[TaskType.STOPING]
+        entries.append(("production_tonnes", stoping.start_day, stoping.end_day, unit.tonnes))
+        if isinstance(payload, CutFillPayload):
+            backfill = tasks[TaskType.BACKFILL]
+            record = backfills[unit.id]  # verified by the method integrity check
+            entries.append(("backfill_m3", backfill.start_day, backfill.end_day, record.volume_m3))
+            if record.cemented:
+                entries.append(
+                    ("cemented_backfill_m3", backfill.start_day, backfill.end_day, record.volume_m3)
+                )
+    return entries
+
+
+def economics_entries(
+    prepared: TimeseriesSources, inputs: AnalysisInputs, bucket_days: float
+) -> tuple[BucketLedger | None, TimeseriesEconomicsStatus]:
+    """The Planning Cashflow ledger at ``bucket_days`` (its buckets AND its
+    entries) with the economics status it leaves — ``None`` when planning
+    economics is not configured or has no rate for the active method."""
+    status = prepared.economics
+    config = inputs.economics
+    if config is None:
+        return None, status
+    if production_rate(config, inputs.scenario.mining.method) is None:
+        return None, status.model_copy(
+            update={
+                "reason": "SOURCE_NOT_AVAILABLE: no production cost rate for "
+                f"{inputs.scenario.mining.method.value}"
+            }
+        )
+    network, payload, timeline = prepared.network, prepared.payload, prepared.timeline
+    assert network is not None and payload is not None and timeline is not None
+    ledger, _breakdown = economics_ledger(
+        config, network, payload, prepared.units, timeline, prepared.per_unit, bucket_days
+    )
+    return ledger, status.model_copy(update={"availability": "AVAILABLE", "reason": None})
+
+
+def build_timeseries(inputs: AnalysisInputs, bucket_days: float) -> TimeseriesPayload:
+    if not bucket_days > 0.0:
+        raise ValueError("bucketDays must be positive")
+    prepared = timeseries_sources(inputs)
+    sources, density = prepared.sources, prepared.density
+    tonnes_status, retained = prepared.development_tonnes, prepared.retained
+    economics_status = prepared.economics
+    network, payload, timeline = prepared.network, prepared.payload, prepared.timeline
+    if prepared.missing_reason is not None:
+        reason = prepared.missing_reason
         return TimeseriesPayload(
             sources=sources,
             availability="NOT_AVAILABLE",
@@ -251,53 +378,15 @@ def build_timeseries(inputs: AnalysisInputs, bucket_days: float) -> TimeseriesPa
         for index, fraction in allocate_linear(start, end, bucket_days, count):
             cells[column][index] += amount * fraction
 
-    dev_task_by_edge = {t.target_id: t for t in timeline.tasks if t.target_kind == "DEVELOPMENT"}
-    for edge in network.edges:
-        task = dev_task_by_edge[edge.id]  # verified by verify_timeline
-        add("development_length_m", task.start_day, task.end_day, edge.length3d)
-        add(
-            "development_excavation_m3",
-            task.start_day,
-            task.end_day,
-            edge.length3d * edge.cross_section.analytic_area,
-        )
-    backfills = (
-        {b.source_cut_id: b for b in payload.backfills}
-        if isinstance(payload, CutFillPayload)
-        else {}
-    )
-    for unit in units:
-        tasks = per_unit[unit.id]
-        stoping = tasks[TaskType.STOPING]
-        add("production_tonnes", stoping.start_day, stoping.end_day, unit.tonnes)
-        if isinstance(payload, CutFillPayload):
-            backfill = tasks[TaskType.BACKFILL]
-            record = backfills[unit.id]  # verified by the method integrity check
-            add("backfill_m3", backfill.start_day, backfill.end_day, record.volume_m3)
-            if record.cemented:
-                add("cemented_backfill_m3", backfill.start_day, backfill.end_day, record.volume_m3)
+    for column, start, end, amount in quantity_entries(prepared):
+        add(column, start, end, amount)
 
     economics: tuple[list[float], list[float]] | None = None
-    config = inputs.economics
-    if config is not None:
-        if production_rate(config, inputs.scenario.mining.method) is None:
-            economics_status = economics_status.model_copy(
-                update={
-                    "reason": "SOURCE_NOT_AVAILABLE: no production cost rate for "
-                    f"{inputs.scenario.mining.method.value}"
-                }
-            )
-        else:
-            ledger: BucketLedger
-            ledger, _breakdown = economics_ledger(
-                config, network, payload, units, timeline, per_unit, bucket_days
-            )
-            cost = [math.fsum(ledger.cells[c][i] for c in COLUMNS[:-1]) for i in range(count)]
-            revenue = list(ledger.cells["revenue"])
-            economics = (cost, revenue)
-            economics_status = economics_status.model_copy(
-                update={"availability": "AVAILABLE", "reason": None}
-            )
+    ledger, economics_status = economics_entries(prepared, inputs, bucket_days)
+    if ledger is not None:
+        cost = [math.fsum(ledger.cells[c][i] for c in COLUMNS[:-1]) for i in range(count)]
+        revenue = list(ledger.cells["revenue"])
+        economics = (cost, revenue)
 
     cumulative_cells: dict[str, list[float]] = {}
     for column, values in cells.items():

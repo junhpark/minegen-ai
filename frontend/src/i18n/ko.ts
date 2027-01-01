@@ -1693,4 +1693,139 @@ export const KO: Record<string, string> = {
   'Randomized · tabular orebody': '무작위 · 판상 광체',
   'Randomized · ellipsoid (geometric reference shape)': '무작위 · 타원체(기하 기준 형상)',
   'Randomized · irregular warped vein': '무작위 · 불규칙 굴곡 맥상',
+  'Not applicable': '해당 없음',
+  'First production (first stoping starts)': '최초 생산(최초 채광 시작)',
+  'Last development task complete': '마지막 굴진 작업 완료',
+  'Last stoping complete': '마지막 채광 완료',
+  'Last mucking complete': '마지막 적재 완료',
+  'Last backfill placed': '마지막 충전 완료',
+  'Last backfill cured': '마지막 양생 완료',
+  'Schedule end': '일정 종료',
+  'Development and production overlap: production starts on day {first} while development continues until day {last}. Neither is the length of the schedule.':
+    '굴진과 생산은 겹칩니다: 생산은 {first}일에 시작하고 굴진은 {last}일까지 계속됩니다. 둘 다 전체 일정의 길이가 아닙니다.',
+  'Development is complete on day {last}, before production starts on day {first}. Neither is the length of the schedule.':
+    '굴진은 {last}일에 끝나고 생산은 그 뒤 {first}일에 시작합니다. 둘 다 전체 일정의 길이가 아닙니다.',
+  'The schedule has no task.': '일정에 작업이 없습니다.',
+  'The end day is the sum of one chain of {count} tasks, each starting when the one before it ends: {taskDays} d of tasks + {gapDays} d of waiting = {whole} d.':
+    '종료일은 앞 작업이 끝나면 바로 시작하는 작업 {count}개로 이어진 하나의 연쇄를 합한 값입니다: 작업 {taskDays}일 + 대기 {gapDays}일 = {whole}일.',
+  'Task type on the chain': '연쇄 위의 작업 유형',
+  'Waiting after a predecessor ended': '선행 작업 종료 후 대기',
+  'Not on this chain: {types}.': '이 연쇄에 없는 유형: {types}.',
+  'At {count} steps another task ended on the same day: other chains of the same length exist, so this chain is not the only one that ends the schedule.':
+    '{count}개 단계에서 다른 작업이 같은 날 끝났습니다: 길이가 같은 다른 연쇄가 있으므로, 이 연쇄가 일정을 끝내는 유일한 연쇄는 아닙니다.',
+  'No other task ended on the same day at any step: this is the one longest chain.':
+    '어느 단계에서도 같은 날 끝난 다른 작업이 없습니다: 가장 긴 연쇄는 이것 하나입니다.',
+  'The chain does not add up to the length of the schedule.':
+    '연쇄의 합이 일정의 길이와 맞지 않습니다.',
+  'Tasks that run at the same time are not added to one another: the sum of all task durations is not a mine life.':
+    '동시에 진행되는 작업의 시간은 서로 더하지 않습니다: 모든 작업 시간의 합은 광산 수명이 아닙니다.',
+  '{count} × {days} d': '{count}회 × {days}일',
+  Blocks: '블록',
+  'of which cemented sill mats': '그중 시멘트 실매트',
+  'Cure per cycle': '주기당 양생',
+  'Cure of a cemented sill mat': '시멘트 실매트 양생',
+  'Longest cycle strike length': '가장 긴 주기의 주향 길이',
+  'Panels at the same time': '동시에 작업하는 패널',
+  'Concurrent panels allowed (declared)': '허용 동시 패널 수(선언값)',
+  'Most panels occupied at once': '동시에 점유된 패널 최대 수',
+  '{count} (first on day {day})': '{count}개({day}일에 처음)',
+  'Most panels being stoped at once': '동시에 채광 중인 패널 최대 수',
+  'Panel-days occupied': '패널 점유 일수 합',
+  'Panel-days being stoped': '패널 채광 일수 합',
+  'A panel is OCCUPIED while any of its production tasks runs ({occupied}); it is BEING STOPED only while a cut of it is stoped ({stoping}). A task that ends on the day another starts does not overlap it, and a panel with several tasks running counts once.':
+    '패널은 생산 작업 중 하나라도 진행 중이면 점유된 것으로 셉니다({occupied}). 채광 중으로 세는 것은 그 패널의 컷을 채광하는 동안뿐입니다({stoping}). 다른 작업이 시작하는 날 끝나는 작업은 겹치지 않는 것으로 보며, 작업이 여러 개 진행 중인 패널도 하나로 셉니다.',
+  'The allowed number is a sequencing rule of the method (a later panel waits for an earlier one to be cured), not a count of crews or equipment: those are the production capacity comparison below.':
+    '허용 수는 채광법의 순서 규칙입니다(뒤 패널은 앞 패널의 양생이 끝나기를 기다립니다). 작업조나 장비의 수가 아니며, 그 제약은 아래 생산능력 비교에서 다룹니다.',
+  'Development, production and the end of the schedule': '굴진, 생산, 그리고 일정 종료',
+  'Reading the schedule…': '일정을 읽는 중…',
+  'What the end day is made of': '종료일을 결정한 경로',
+  'Fill cycles of the schedule': '일정의 충전 주기',
+  '{mode}: {cycles} fill cycles over {cuts} cuts. The chain that ends the schedule carries {preparation} d of preparation and {cure} d of cure.':
+    '{mode}: 컷 {cuts}개에 충전 주기 {cycles}개. 일정을 끝내는 연쇄에는 준비 {preparation}일과 양생 {cure}일이 들어 있습니다.',
+  'Fill-cycle comparison': '충전 주기 비교',
+  'Compare the stored schedule with the schedule this same mine would have under another fill cycle. The other side is generated in memory from the stored world, levels and ramp and is then dropped: nothing is saved, and the stored schedule stays the baseline of the 4D view, the capacity comparison, experiments and exports.':
+    '저장된 일정을, 같은 광산에 다른 충전 주기를 적용했을 때의 일정과 비교합니다. 대안은 저장된 월드·레벨·램프에서 메모리로만 생성한 뒤 버립니다: 아무것도 저장하지 않으며, 4D 보기·생산능력 비교·실험·내보내기의 기준은 계속 저장된 일정입니다.',
+  'Stored fill cycle: {cycle}': '저장된 충전 주기: {cycle}',
+  'Alternative fill cycle': '대안 충전 주기',
+  '{mode} with other numbers': '{mode}, 다른 값으로',
+  'This is the fill cycle the mine is stored with: state another one to compare.':
+    '광산에 저장된 충전 주기와 같습니다: 비교하려면 다른 주기를 입력하세요.',
+  'Both numbers are yours to state: no value is assumed or pre-filled, and a strike limit is a declared planning assumption, not a stability criterion.':
+    '두 값은 직접 입력해야 합니다: 어떤 값도 가정하거나 미리 채우지 않습니다. 주향 길이 상한은 선언한 계획 가정이며 안정성 기준이 아닙니다.',
+  'The per-cut cycle has no number of its own.': '구간별 주기에는 따로 입력할 값이 없습니다.',
+  'Compare fill cycles': '충전 주기 비교',
+  'Generating the production plan and the schedule of the alternative in memory. The stored mine is not touched.':
+    '대안의 생산 계획과 일정을 메모리에서 생성하고 있습니다. 저장된 광산은 건드리지 않습니다.',
+  'No comparison has been run.': '아직 비교를 실행하지 않았습니다.',
+  'Limits on crews and equipment are a different question with its own units: the production capacity comparison below. The two are not combined.':
+    '작업조와 장비의 한도는 단위가 다른 별개의 문제로, 아래 생산능력 비교에서 다룹니다. 두 비교는 합치지 않습니다.',
+  'The inputs were edited after this comparison. It shows what was compared: {cycle}.':
+    '이 비교 이후에 입력이 바뀌었습니다. 표시된 결과는 다음 조건으로 비교한 것입니다: {cycle}.',
+  'Comparison withheld: the alternative is not the same mine item by item, so the two schedules are not compared. What differs: {what}.':
+    '비교 보류: 대안이 항목별로 같은 광산이 아니므로 두 일정을 비교하지 않습니다. 다른 항목: {what}.',
+  'The alternative could not be generated, and nothing was substituted: {reason}':
+    '대안을 생성할 수 없으며, 다른 것으로 대체하지 않았습니다: {reason}',
+  'The stored schedule is unchanged and stays the one shown everywhere.':
+    '저장된 일정은 그대로이며, 모든 화면에는 계속 저장된 일정이 표시됩니다.',
+  'Last development day': '마지막 굴진일',
+  'Schedule end day': '일정 종료일',
+  'Schedule length': '일정 길이',
+  'Preparation days on the chain that ends the schedule': '일정을 끝내는 연쇄의 준비 일수',
+  'Cure days on the chain that ends the schedule': '일정을 끝내는 연쇄의 양생 일수',
+  'Backfill placed': '충전량',
+  'of which cemented': '그중 시멘트 충전',
+  'same cuts': '같은 컷',
+  Stored: '저장값',
+  Alternative: '대안',
+  'Alternative − stored': '대안 − 저장값',
+  'Alternative compared: {cycle}': '비교한 대안: {cycle}',
+  'The Planning NPV difference in its two parts: {fixed} from the fixed operating cost of a schedule of another length, and {timing} from WHEN the same revenue and the other costs fall.':
+    '계획 NPV 차이의 두 부분: 일정 길이가 달라져 생긴 고정 운영비 {fixed}, 같은 매출과 나머지 비용이 발생하는 시점이 달라져 생긴 {timing}.',
+  'Undiscounted, the two sides differ by the fixed operating cost alone: the tonnes, the fill and every rate are the same. A negative NPV is a result of these planning assumptions, not a failed calculation.':
+    '할인 전에는 두 쪽이 고정 운영비만큼만 다릅니다: 채광량, 충전량, 모든 단가가 같습니다. 음수 NPV는 이 계획 가정에서 나온 결과이며 계산 실패가 아닙니다.',
+  'No money is shown: {reason}': '금액은 표시하지 않습니다: {reason}',
+  'planning economics is not available': '계획 경제성을 사용할 수 없습니다',
+  'Take the alternative to the method card': '대안을 채광법 카드로 가져가기',
+  'Comparing changed nothing. This opens the method card with the alternative as an unapplied draft; applying it there shows what will be reset, rewrites the scenario and regenerates the mine.':
+    '비교만으로는 아무것도 바뀌지 않았습니다. 이 버튼은 대안을 미적용 초안으로 넣은 채광법 카드를 엽니다. 거기서 적용하면 초기화될 항목을 보여 준 뒤 시나리오를 다시 쓰고 광산을 재생성합니다.',
+  'Checked item by item on both sides, never as totals:':
+    '합계가 아니라 양쪽을 항목별로 대조했습니다:',
+  'The cuts and their order': '컷과 그 순서',
+  'The position and shape of every cut': '모든 컷의 위치와 형상',
+  'The tonnes and volume of every cut': '모든 컷의 톤수와 체적',
+  'The backfill volume of every cut': '모든 컷의 충전량',
+  'Which backfills are cemented': '시멘트 충전 여부',
+  'Blocks, panels, lifts, rib pillars and the sequencing rule':
+    '블록, 패널, 리프트, 리브 필러와 순서 규칙',
+  'The start and end of every development task': '모든 굴진 작업의 시작과 종료',
+  differs: '다름',
+  'Compare first: an alternative is handed to the method card only after it was compared.':
+    '먼저 비교하세요: 비교를 마친 대안만 채광법 카드로 가져갈 수 있습니다.',
+  'A comparison is running.': '비교가 진행 중입니다.',
+  'The inputs were edited after this comparison: compare again before handing the alternative over.':
+    '이 비교 이후에 입력이 바뀌었습니다: 대안을 가져가기 전에 다시 비교하세요.',
+  'The alternative could not be generated, so there is nothing to apply.':
+    '대안을 생성할 수 없어 적용할 것이 없습니다.',
+  'The two sides are not the same mine, so the alternative is not offered.':
+    '두 쪽이 같은 광산이 아니므로 대안을 제공하지 않습니다.',
+  'The comparison is not available for the stored schedule.':
+    '저장된 일정으로는 비교할 수 없습니다.',
+  'A demo mine is read-only: compare freely, but its fill cycle cannot be changed.':
+    '데모 광산은 읽기 전용입니다: 비교는 자유롭게 할 수 있지만 충전 주기는 바꿀 수 없습니다.',
+  'Enter a value.': '값을 입력하세요.',
+  'Enter a plain number (digits, one decimal point).': '숫자만 입력하세요(숫자와 소수점 하나).',
+  'Enter a value greater than 0.': '0보다 큰 값을 입력하세요.',
+  'The mine changed while the fill cycles were compared. The stored schedule was read again; compare again.':
+    '충전 주기를 비교하는 동안 광산이 바뀌었습니다. 저장된 일정을 다시 읽었으니 다시 비교하세요.',
+  'The stored schedule was read again and is no longer the one the comparison was computed from. The comparison was discarded; compare again for the schedule shown above.':
+    '저장된 일정을 다시 읽었고, 비교에 쓰인 일정과 달라졌습니다. 비교 결과를 버렸으니 위에 표시된 일정으로 다시 비교하세요.',
+  'Draft, not applied: {cycle}': '초안(미적용): {cycle}',
+  'The stored production plan and schedule still use the stored fill cycle ({cycle}) until the method is applied.':
+    '채광법을 적용하기 전까지 저장된 생산 계획과 일정은 저장된 충전 주기({cycle})를 그대로 사용합니다.',
+  'This draft was taken from the fill-cycle comparison. Applying it rewrites the scenario and regenerates the mine, like any other method change.':
+    '이 초안은 충전 주기 비교에서 가져왔습니다. 적용하면 다른 채광법 변경과 마찬가지로 시나리오를 다시 쓰고 광산을 재생성합니다.',
+  'The fill cycle shown is the stored one: {cycle}': '표시된 충전 주기는 저장된 값입니다: {cycle}',
+  'not entered': '미입력',
+  '{mode} — preparation {days} d per cycle, cycle strike limit {strike} m (declared)':
+    '{mode} — 주기당 준비 {days}일, 주기 주향 길이 상한 {strike} m(선언값)',
 }
