@@ -93,18 +93,20 @@ export function playbackAt(payload: PlaybackPayload, day: number): TimeseriesQua
 }
 
 /**
- * Whether a playback describes the timeline on screen: the same timeline
- * revision. A payload of another schedule (a regeneration the scene already
- * shows, or one it does not show yet) is not drawn beside this geometry.
+ * Whether a playback describes the timeline on screen: the timeline document
+ * the figures were computed from carries the `sourceRevision` the scene holds
+ * for the timeline it draws. Figures of another schedule (a regeneration the
+ * scene does not show yet, or one it already replaced) are not drawn beside
+ * this geometry.
  */
 export function playbackMatches(
   payload: PlaybackPayload | null,
-  timelineRevision: string | null,
+  sceneTimelineRevision: string | null,
 ): payload is PlaybackPayload {
   return (
     payload !== null &&
-    timelineRevision !== null &&
-    payload.sources.timelineRevision === timelineRevision
+    sceneTimelineRevision !== null &&
+    payload.timelineSourceRevision === sceneTimelineRevision
   )
 }
 

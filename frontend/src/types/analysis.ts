@@ -813,6 +813,9 @@ export interface PlaybackPayload {
   identity: string
   availability: Availability
   reason: string | null
+  /** `sourceRevision` as the timeline document itself carries it — the value
+   * the scene holds for the timeline it draws */
+  timelineSourceRevision: string | null
   startDay: number | null
   endDay: number | null
   developmentTonnes: TimeseriesPayload['developmentTonnes']

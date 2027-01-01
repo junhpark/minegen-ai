@@ -358,7 +358,6 @@ export const KO: Record<string, string> = {
   "Development cost = edge length × rate per edge type, spread over each development task. Production mining cost = planned mined tonnes × the active method's rate over STOPING; processing cost and gross revenue over MUCKING; Cut & Fill backfill cost over BACKFILL. Fixed operating cost is linear over the mine duration and initial capital sits in the first bucket. Baseline Planning NPV = Σ bucket net cashflow / (1 + rate)^(midpoint day / 365.25).":
     '굴진비 = 간선 연장 × 간선 유형별 단가(각 굴진 작업 기간에 배분). 생산 채광비 = 계획 채광량 × 활성 채광법 단가(채광 구간), 선광비와 총수익은 적재 구간, Cut & Fill 충전비는 충전 구간에 배분합니다. 고정 운영비는 광산 수명에 걸쳐 선형, 초기 자본비는 첫 버킷에 둡니다. 기준 계획 NPV = Σ 버킷 순현금흐름 / (1 + 할인율)^(중간일 / 365.25).',
   'Development costs': '굴진비',
-  'Development excavation (m³ per bucket)': '갱도 굴착(버킷당 m³)',
   'Development intensity of the plan: total development length and gross development volume per thousand planned mined tonnes. Undefined (shown as —) when planned mined tonnes are zero.':
     '계획의 굴진 집약도입니다: 계획 채광량 천 톤당 총 굴진 연장과 총 갱도 굴착 체적. 계획 채광량이 0이면 정의되지 않습니다(— 표시).',
   'Development mesh': '레벨 갱도 메시',
@@ -973,7 +972,6 @@ export const KO: Record<string, string> = {
   'Processing cost': '선광비',
   Production: '생산',
   'Production (stopes · cuts · rooms)': '생산(채굴장 · 컷 · 룸)',
-  'Production (t per bucket)': '생산(버킷당 t)',
   'Production capacity': '생산능력 비교',
   'Production costs': '생산비',
   'Production development': '생산 갱도',
@@ -1780,7 +1778,7 @@ export const KO: Record<string, string> = {
   'Alternative − stored': '대안 − 저장값',
   'Alternative compared: {cycle}': '비교한 대안: {cycle}',
   'The Planning NPV difference in its two parts: {fixed} from the fixed operating cost of a schedule of another length, and {timing} from WHEN the same revenue and the other costs fall.':
-    '계획 NPV 차이의 두 부분: 일정 길이가 달라져 생긴 고정 운영비 {fixed}, 같은 매출과 나머지 비용이 발생하는 시점이 달라져 생긴 {timing}.',
+    '계획 NPV 차이의 두 부분: 일정 길이가 달라져 생긴 고정 운영비 {fixed}, 같은 수익과 나머지 비용이 발생하는 시점이 달라져 생긴 {timing}.',
   'Undiscounted, the two sides differ by the fixed operating cost alone: the tonnes, the fill and every rate are the same. A negative NPV is a result of these planning assumptions, not a failed calculation.':
     '할인 전에는 두 쪽이 고정 운영비만큼만 다릅니다: 채광량, 충전량, 모든 단가가 같습니다. 음수 NPV는 이 계획 가정에서 나온 결과이며 계산 실패가 아닙니다.',
   'No money is shown: {reason}': '금액은 표시하지 않습니다: {reason}',
@@ -1828,4 +1826,37 @@ export const KO: Record<string, string> = {
   'not entered': '미입력',
   '{mode} — preparation {days} d per cycle, cycle strike limit {strike} m (declared)':
     '{mode} — 주기당 준비 {days}일, 주기 주향 길이 상한 {strike} m(선언값)',
+  '4D results': '4D 결과',
+  'Reading the schedule figures…': '일정 수치를 읽는 중…',
+  'Reading the time series…': '시계열을 읽는 중…',
+  'These figures were computed for another schedule than the one on screen and are not shown. Reload the mine to read both from the same files.':
+    '이 수치는 화면의 일정과 다른 일정으로 계산된 것이어서 표시하지 않습니다. 광산을 다시 불러와 같은 파일에서 함께 읽으세요.',
+  'Planning economics is not available.': '계획 경제성을 사용할 수 없습니다.',
+  'Up to day {day} of {end}': '{end}일 중 {day}일까지',
+  '{length} m · {volume} excavated development rock': '{length} m · 갱도 굴착 암석 {volume}',
+  '{total} ({cemented} cemented)': '{total}(시멘트 충전 {cemented})',
+  'Net cashflow (undiscounted)': '순현금흐름(할인 전)',
+  'Cost, revenue and net cashflow are not shown: {reason}':
+    '비용 · 수익 · 순현금흐름은 표시하지 않습니다: {reason}',
+  'The amounts of the plan up to this day, the events of the day included; an amount is spread evenly over the task it belongs to. A plan, not an observation.':
+    '계획상 이 날까지의 누적값이며 당일 발생분을 포함합니다. 각 금액과 물량은 해당 작업 기간에 고르게 배분했습니다. 계획값이며 관측값이 아닙니다.',
+  'Whole schedule (does not move with the day)': '전체 일정(날짜를 옮겨도 변하지 않음)',
+  'day {day}': '{day}일',
+  'The charts were computed from other files than the figures above and are not drawn.':
+    '차트가 위 수치와 다른 파일로 계산되어 그리지 않습니다.',
+  'Charts: one day axis for all four. The vertical line is the current day; the days after it are dimmed. A bar is the whole amount planned in its {bucket}-day bucket — the bucket the day falls in (day {from} to {to}) is only partly elapsed, so read the amounts to the day above, not off the bar.':
+    '차트: 네 개 모두 같은 일수 축을 씁니다. 세로선이 현재 일이며 그 뒤의 날짜는 흐리게 표시합니다. 막대는 {bucket}일 버킷 전체에 계획된 값입니다 — 현재 일이 속한 버킷({from}일~{to}일)은 일부만 지났으므로, 현재 일까지의 값은 막대가 아니라 위의 수치로 읽으세요.',
+  'Development excavation per {bucket}-day bucket (m³)': '{bucket}일 버킷당 갱도 굴착(m³)',
+  'Production per {bucket}-day bucket (t)': '{bucket}일 버킷당 생산(t)',
+  'Cost and revenue per {bucket}-day bucket ({currency})':
+    '{bucket}일 버킷당 비용 · 수익({currency})',
+  'Net cashflow, cumulative to each day ({currency})': '순현금흐름, 각 날짜까지의 누적({currency})',
+  'Bucket: day {from} to {to}': '버킷: {from}일~{to}일',
+  'whole bucket': '버킷 전체',
+  'Cost, whole bucket': '비용, 버킷 전체',
+  'Revenue, whole bucket': '수익, 버킷 전체',
+  'Net cashflow to the day': '그날까지의 순현금흐름',
+  day: '일',
+  'Go to a day of the schedule': '일정의 특정 날짜로 이동',
+  'Type a day and press Enter': '날짜를 입력하고 Enter를 누르세요',
 }

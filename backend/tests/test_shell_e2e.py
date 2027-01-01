@@ -4593,10 +4593,10 @@ WALK_BLOCKED = '[data-testid="walk-blocked"]'
 WALK_FAILED = '[data-testid="walk-failed"]'
 WALK_GO_TO_DAY = '[data-action="go-to-walkable-day"]'
 WALK_TELEPORT = 'select[aria-label="Teleport to level"]'
-#: the 4D day readout ("day 317.5 / 1095")
+#: the 4D day readout — the day field beside the slider ("day [317.5] / 1095")
 DAY_JS = """() => {
-    const m = document.body.innerText.match(/day (\\d+\\.\\d) \\/ \\d+/)
-    return m === null ? null : Number(m[1])
+    const field = document.querySelector('[data-testid="timeline-day-input"]')
+    return field === null || field.value === '' ? null : Number(field.value)
 }"""
 #: a keyboard's auto-repeat, as Playwright sends it: a key-down of a key that is down
 KEY_REPEAT_MS = 80

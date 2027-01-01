@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useScenarioStore } from '@/stores/scenarioStore'
 import { useTimelineStore } from '@/stores/timelineStore'
+import { parseDayText } from '@/timeline/dayAxis'
 import { advancePlayback, PLAYBACK_SPEEDS } from '@/timeline/playback'
 import { tr } from '@/i18n/t'
 
@@ -135,9 +136,56 @@ export function TimelineControl() {
         onChange={(e) => setCurrentDay(Number(e.target.value))}
         className="min-w-0 flex-1 accent-[#f2c14e]"
       />
-      <span className="w-28 text-right tabular-nums text-chalk-dim">
-        day {currentDay.toFixed(1)} / {endDay.toFixed(0)}
+      <span className="flex w-36 items-center justify-end gap-1 tabular-nums text-chalk-dim">
+        {tr('day')}
+        <DayField day={currentDay} onCommit={setCurrentDay} />/ {endDay.toFixed(0)}
       </span>
     </div>
+  )
+}
+
+/**
+ * Acceptance C2 — the day, typed. The slider moves in steps of a two-
+ * thousandth of the schedule (16 days on a 90-year schedule), so a day
+ * between two of its positions — day 29.9, the day before first production —
+ * could only be reached by playing up to it. The field shows the current day
+ * while it is not being edited; Enter or leaving it goes to the typed day
+ * (the store keeps it inside the schedule), Escape drops the edit, and text
+ * that is not a day changes nothing.
+ */
+function DayField({ day, onCommit }: { day: number; onCommit: (day: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const commit = () => {
+    if (draft === null) return
+    const typed = parseDayText(draft)
+    if (typed !== null) onCommit(typed)
+    setDraft(null)
+  }
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      autoComplete="off"
+      aria-label={tr('Go to a day of the schedule')}
+      title={tr('Type a day and press Enter')}
+      data-testid="timeline-day-input"
+      className="w-16 rounded-sm border border-rock-700 bg-rock-900 px-1 py-px text-right text-[11px] text-chalk focus:border-lamp focus:outline-none"
+      value={draft ?? day.toFixed(1)}
+      onFocus={(e) => {
+        setDraft(day.toFixed(1))
+        e.currentTarget.select()
+      }}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          commit()
+          e.currentTarget.blur()
+        } else if (e.key === 'Escape') {
+          setDraft(null)
+          e.currentTarget.blur()
+        }
+      }}
+    />
   )
 }

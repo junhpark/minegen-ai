@@ -46,6 +46,7 @@ function payload(over: Partial<PlaybackPayload> = {}): PlaybackPayload {
     identity: 'abc',
     availability: 'AVAILABLE',
     reason: null,
+    timelineSourceRevision: 'fingerprint-1',
     startDay: 0,
     endDay: 40,
     developmentTonnes: { status: 'NOT_CONFIGURED', hostRockDensity: null, reason: 'no density' },
@@ -174,11 +175,14 @@ describe('quantitiesAt / playbackAt — absent is null, never zero', () => {
     expect(playbackAt(payload(), Number.NaN)).toBeNull()
   })
 
-  it('belongs to one timeline revision', () => {
-    expect(playbackMatches(payload(), 't1')).toBe(true)
-    expect(playbackMatches(payload(), 't2')).toBe(false)
+  it("belongs to the timeline the scene draws: the timeline document's own sourceRevision", () => {
+    expect(playbackMatches(payload(), 'fingerprint-1')).toBe(true)
+    expect(playbackMatches(payload(), 'fingerprint-2')).toBe(false)
+    // the FILE revision of timeline.json is another thing and is not compared
+    expect(playbackMatches(payload(), 't1')).toBe(false)
     expect(playbackMatches(payload(), null)).toBe(false)
-    expect(playbackMatches(null, 't1')).toBe(false)
+    expect(playbackMatches(null, 'fingerprint-1')).toBe(false)
+    expect(playbackMatches(payload({ timelineSourceRevision: null }), 'fingerprint-1')).toBe(false)
   })
 })
 
