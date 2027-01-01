@@ -241,6 +241,42 @@ def test_the_e2e_component_prepares_the_full_toolchain_the_browser_test_needs(
     _assert_evidence_upload(_upload(job, FULL_ARTIFACTS["full-e2e"]))
 
 
+#: The run on main after PR #71 (``debe0e4``, workflow run 52921881648) was cut
+#: off at this limit: the gate had run 57.1 minutes of the job's 60, on a tree
+#: that had passed in 42.4 minutes on the pull request (docs/verification.md,
+#: "The browser e2e job: its time limit and what it prints").
+E2E_LIMIT_THAT_CUT_MAIN_OFF_MINUTES = 60
+#: … and the most a browser test that never ends may hold a runner
+E2E_LIMIT_CEILING_MINUTES = 120
+
+
+def test_the_e2e_job_has_a_time_limit_with_room_for_a_slow_runner(full: dict[str, Any]) -> None:
+    """The e2e job is the one job with a limit, because it is the one whose
+    gate can wait on a browser for ever. No limit is GitHub's six hours; the
+    limit that was there left a slow runner three minutes less than the suite
+    needed. Not a statement about the suite: the gate is judged on its tests."""
+    limit = full["jobs"]["full-e2e"].get("timeout-minutes")
+    assert isinstance(limit, int) and not isinstance(limit, bool), (
+        f"the e2e job has no whole-minute time limit ({limit!r}): a browser test that "
+        "never ends would hold the runner for six hours"
+    )
+    assert limit >= 1.5 * E2E_LIMIT_THAT_CUT_MAIN_OFF_MINUTES, (
+        f"{limit} minutes is too near the {E2E_LIMIT_THAT_CUT_MAIN_OFF_MINUTES} that cut "
+        "a passing suite off on a slow runner"
+    )
+    assert limit <= E2E_LIMIT_CEILING_MINUTES, f"{limit} minutes is no limit on a hung browser"
+    # a run that IS cut off still leaves its evidence: the upload runs always
+    assert _upload(full["jobs"]["full-e2e"], FULL_ARTIFACTS["full-e2e"]).get("if") == "always()"
+
+
+def test_only_the_e2e_job_is_cut_off_by_a_limit_of_its_own(full: dict[str, Any]) -> None:
+    """The backend component runs the unfiltered suite (54 to 89 minutes on
+    the last runs) under GitHub's default limit; a limit added there has to be
+    measured first, as this one was."""
+    limited = sorted(job_id for job_id, job in full["jobs"].items() if "timeout-minutes" in job)
+    assert limited == ["full-e2e"]
+
+
 # --------------------------------------------------------------------------- #
 # M1 — the pinned verification environment (reproducible gates)
 # --------------------------------------------------------------------------- #

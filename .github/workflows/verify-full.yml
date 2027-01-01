@@ -103,7 +103,17 @@ jobs:
   full-e2e:
     name: FULL e2e (guided-workflow browser test, required)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The limit is what stops a browser test that never ends from holding a
+    # runner for GitHub's default six hours; it is not a statement about how
+    # long the suite may take. It was 60 until the run on main after PR #71
+    # (debe0e4, run 52921881648) was cut off there: the gate had run 57.1
+    # minutes, printed nothing, and the same tree had passed in 42.4 minutes
+    # on the pull request. The same suite takes 30 to 57+ minutes depending
+    # on the runner (docs/verification.md, "The browser e2e job: its time
+    # limit and what it prints"), so the limit leaves that spread and a few
+    # more tests room. The gate now prints each test as it starts and ends
+    # (scripts/verify.py, LogEcho): a run that IS cut off says where.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
