@@ -20,6 +20,7 @@ import { LevelAccessLayer } from '@/scene/LevelAccessLayer'
 import { SmoothedDeclineLayer } from './SmoothedDeclineLayer'
 import { TunnelMeshLayer } from './TunnelMeshLayer'
 import { DevelopmentMeshLayer } from './DevelopmentMeshLayer'
+import { MeshAsset, type MeshAssetRef } from './MeshAsset'
 import { LevelDevelopmentLayer } from './LevelDevelopmentLayer'
 import { NetworkLayer } from './NetworkLayer'
 import { ShaftLayer } from './ShaftLayer'
@@ -107,6 +108,29 @@ export function MineScene() {
   const shaftMeshShown =
     scene?.shaftMesh?.status === 'SUCCESS' && !!scene.shaftMesh.meshUrl && visible.has('shaftMesh')
   const excavation4D = excavationPlan.mounted
+  // acceptance A1: the files the 4D reveal draws, for the load-state report
+  const excavationAssets: MeshAssetRef[] = []
+  if (excavationPlan.ramp && scene?.tunnelMesh?.meshUrl) {
+    excavationAssets.push({
+      slot: 'tunnelMesh',
+      url: `${API_BASE_URL}${scene.tunnelMesh.meshUrl}`,
+      expectedBytes: null,
+    })
+  }
+  if (excavationPlan.development && scene?.developmentMesh?.meshUrl) {
+    excavationAssets.push({
+      slot: 'developmentMesh',
+      url: `${API_BASE_URL}${scene.developmentMesh.meshUrl}`,
+      expectedBytes: scene.developmentMesh.glbBytes ?? null,
+    })
+  }
+  if (excavationPlan.shaft && scene?.shaftMesh?.meshUrl) {
+    excavationAssets.push({
+      slot: 'shaftMesh',
+      url: `${API_BASE_URL}${scene.shaftMesh.meshUrl}`,
+      expectedBytes: null,
+    })
+  }
   // rules 88/91: INFRASTRUCTURE mode only; routers are never shown as
   // time-valid installed assets in 4D (installation timing is not modeled)
   const communicationActive = communicationLayersActive(mode, scene?.communication ?? null)
@@ -183,9 +207,17 @@ export function MineScene() {
             </Suspense>
           ) : null
         ) : showStatic ? (
-          <Suspense fallback={null}>
+          <MeshAsset
+            assets={[
+              {
+                slot: 'tunnelMesh',
+                url: `${API_BASE_URL}${scene.tunnelMesh.meshUrl}`,
+                expectedBytes: null,
+              },
+            ]}
+          >
             <TunnelMeshLayer url={`${API_BASE_URL}${scene.tunnelMesh.meshUrl}`} />
-          </Suspense>
+          </MeshAsset>
         ) : null
       ) : null}
       {scene?.developmentMesh?.status === 'SUCCESS' &&
@@ -209,9 +241,17 @@ export function MineScene() {
             </Suspense>
           ) : null
         ) : showStatic ? (
-          <Suspense fallback={null}>
+          <MeshAsset
+            assets={[
+              {
+                slot: 'developmentMesh',
+                url: `${API_BASE_URL}${scene.developmentMesh.meshUrl}`,
+                expectedBytes: scene.developmentMesh.glbBytes ?? null,
+              },
+            ]}
+          >
             <DevelopmentMeshLayer url={`${API_BASE_URL}${scene.developmentMesh.meshUrl}`} />
-          </Suspense>
+          </MeshAsset>
         ) : null
       ) : null}
       {showStatic && scene?.levels && (visible.has('levels') || visible.has('crosscuts')) ? (
@@ -255,7 +295,7 @@ export function MineScene() {
         <SensorCoverageLayer sensors={scene.sensors} />
       ) : null}
       {excavation4D && scene?.timeline && scene.smoothedDecline ? (
-        <Suspense fallback={null}>
+        <MeshAsset assets={excavationAssets}>
           <TemporalExcavationLayer
             rampUrl={excavationPlan.ramp ? (scene.tunnelMesh?.meshUrl ?? null) : null}
             developmentUrl={
@@ -269,7 +309,7 @@ export function MineScene() {
             shafts={scene.shafts ?? null}
             onCoverage={onExcavationCoverage}
           />
-        </Suspense>
+        </MeshAsset>
       ) : null}
       {timelineActive && scene?.timeline && scene.smoothedDecline && scene.levels ? (
         <TimelineDevelopmentLayer

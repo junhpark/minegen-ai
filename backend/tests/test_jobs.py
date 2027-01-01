@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
@@ -9,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from minegen.design.cost_field import DesignCostEvaluator
 from minegen.design.mine_designer import ChainedDeclineGenerator
-from minegen.design.progress import ProgressEvent, ProgressStage
+from minegen.design.progress import ProgressEvent, ProgressStage, step_event
 from minegen.design.targets import generate_access_targets, resolve_portal
 from minegen.services.job_service import JobAlreadyRunningError, JobService
 from minegen.world.synthetic_world import generate_world
@@ -90,6 +91,55 @@ def test_job_registry_lifecycle_and_duplicate_protection() -> None:
         assert f.error["message"] == "boom" and f.error["exception"] == "ValueError"
         assert [j["jobId"] for j in svc.list("s1")] == [again.id, job.id]
     finally:
+        svc.shutdown()
+
+
+def test_a_job_record_tells_when_the_work_last_reported_and_on_which_clock() -> None:
+    """Acceptance A1: a reader can tell a live status check from advancing work —
+    ``progressAt`` moves with the work only, ``serverTime`` with every reading."""
+    steps = ("SWEEP", "JUNCTIONS", "PUBLISH")
+    svc = JobService(max_workers=1)
+    release = threading.Event()
+    reported = threading.Event()
+    try:
+
+        def work(on_progress):  # type: ignore[no-untyped-def]
+            on_progress(
+                step_event("DEVELOPMENT_MESH", steps, "JUNCTIONS", 3, 7, "JUNCTION:L01:S+02")
+            )
+            reported.set()
+            release.wait(5)
+            return {"status": "SUCCESS"}
+
+        queued = svc.submit("s1", "DEVELOPMENT_MESH", work)
+        assert reported.wait(5)
+        first = svc.snapshot(queued.id)
+        time.sleep(0.05)
+        second = svc.snapshot(queued.id)
+        assert first["status"] == "RUNNING"
+        # the work reported once: its time stands still while the record is read
+        assert first["progressAt"] == second["progressAt"] is not None
+        assert first["version"] == second["version"]
+        assert second["serverTime"] > first["serverTime"] >= first["progressAt"]
+        running = first["progress"]
+        assert (running["step"], running["step_index"], running["step_count"]) == (
+            "JUNCTIONS",
+            2,
+            3,
+        )
+        assert (running["step_done"], running["step_total"]) == (3, 7)
+        assert running["level_id"] == "JUNCTION:L01:S+02" and running["progress"] == 3 / 7
+        release.set()
+        done = svc.wait(queued.id, timeout=5).to_dict()
+        assert done["status"] == "SUCCEEDED" and done["progress"]["progress"] == 1.0
+        # ended: every unit of the step it ended in is done and none is in work
+        assert done["progress"]["step_done"] == done["progress"]["step_total"] == 7
+        assert done["progress"]["level_id"] == ""
+        # a job that never reported has no progress time
+        silent = svc.submit("s2", "DEVELOPMENT_MESH", lambda _: {"status": "SUCCESS"})
+        assert svc.wait(silent.id, timeout=5).to_dict()["progressAt"] is None
+    finally:
+        release.set()
         svc.shutdown()
 
 

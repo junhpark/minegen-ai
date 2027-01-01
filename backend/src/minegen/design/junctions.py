@@ -94,6 +94,7 @@ the derived mesh, reported per junction and never persisted as geometry.
 
 from __future__ import annotations
 
+from collections.abc import Generator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
@@ -624,6 +625,192 @@ class JunctionCut:
         return int(self.mask[:, self.floor_edge].sum()) if self.floor_edge >= 0 else 0
 
 
+# --------------------------------------------------------------------------- #
+# deferred judgements: the same queries, asked together
+# --------------------------------------------------------------------------- #
+#
+# A junction cut judges a few hundred quads against ONE envelope and ONE ring
+# window, and each judgement is a short conversation with that field: the
+# corners, the edge samples, forty bisection steps per crossing, the chord
+# samples. Asked one quad at a time that was 581,025 ``signed_distance`` calls
+# for the development mesh of the reference mine (247 junctions), 391,847 of
+# them with two points: the time was the cost of calling, not of computing
+# (measured: 50 of the build's 58 seconds).
+#
+# The judgements are therefore written as generators that YIELD what they ask
+# (``_Ask``) and receive the answer; ``_resolve`` runs the judgements of one
+# cut side by side and answers every round of questions with one call. The
+# decisions, their order and every operation on a point are the ones the
+# one-at-a-time form makes — that form is still there (``_ask_alone``), and the
+# plain functions below (``_edges_stay``, ``_floor_quad_kind``,
+# ``_clip_floor_quad``, ``_chord_loops``) are exactly it.
+#
+# WHY THE ANSWERS ARE THE SAME BITS. ``signed_distance`` works row by row, and
+# numpy evaluates a row with the same kernels whatever stands beside it —
+# EXCEPT a call with ONE row, which takes other kernels and differs from the
+# same point in a larger call in the last bit for about one point in eleven
+# (measured on the reference mine, AVX-512 and AVX2 kernel sets alike). So a
+# question keeps its kind: one that had a single row is still asked alone, and
+# rows are only ever put beside other rows. ``tests/test_mesh_exactness.py``
+# holds both halves on the envelopes of a real junction, in bits (rule 229 a).
+
+#: rows of one ``signed_distance`` call when questions are answered together:
+#: with the ~60 ring intervals of a junction window the (N, M, 3) temporaries
+#: stay in the cache. Not a sampling parameter — the rows are the same rows.
+QUERY_CHUNK_ROWS = 512
+
+
+@dataclass(frozen=True)
+class _Crossings:
+    """The question ``_boundary_crossings`` answers: where the segments
+    ``p_in → p_out`` cross the surface ``sd == level``."""
+
+    p_in: FloatArray
+    p_out: FloatArray
+    level: float
+
+
+#: what a deferred judgement asks: the signed distances of some points (N, 3),
+#: or the boundary crossings of some segments
+type _Ask = FloatArray | _Crossings
+type _Judgement[T] = Generator[_Ask, Any, T]
+
+
+def _rows_together(other: TubeEnvelope, points: FloatArray, window: tuple[int, int]) -> FloatArray:
+    """``signed_distance`` of at least two rows, in chunks of
+    ``QUERY_CHUNK_ROWS``; no chunk ever holds a single row."""
+    n = int(points.shape[0])
+    if n <= QUERY_CHUNK_ROWS + 1:
+        return other.signed_distance(points, window)
+    out = np.empty(n, dtype=np.float64)
+    start = 0
+    while start < n:
+        stop = min(start + QUERY_CHUNK_ROWS, n)
+        if n - stop == 1:
+            stop = n  # never leave one row for a call of its own
+        out[start:stop] = other.signed_distance(points[start:stop], window)
+        start = stop
+    return out
+
+
+def _crossings_together(
+    other: TubeEnvelope, window: tuple[int, int], asks: Sequence[_Crossings]
+) -> list[tuple[FloatArray, FloatArray]]:
+    """``_boundary_crossings`` of several questions at once: the same forty
+    bisection steps, every step one query for all the segments."""
+    sizes = [int(ask.p_in.shape[0]) for ask in asks]
+    p_in = np.concatenate([ask.p_in for ask in asks], axis=0)
+    p_out = np.concatenate([ask.p_out for ask in asks], axis=0)
+    lvl = np.concatenate([np.full(size, ask.level) for ask, size in zip(asks, sizes, strict=True)])
+    m = int(p_in.shape[0])
+    lo = np.zeros(m)
+    hi = np.ones(m)
+    span = p_out - p_in
+    for _ in range(CLIP_BISECTION_ITERATIONS):
+        mid = 0.5 * (lo + hi)
+        pts = p_in + mid[:, None] * span
+        inside = _rows_together(other, pts, window) <= lvl
+        lo = np.where(inside, mid, lo)
+        hi = np.where(inside, hi, mid)
+    t = hi
+    xs = p_in + t[:, None] * span
+    out: list[tuple[FloatArray, FloatArray]] = []
+    start = 0
+    for size in sizes:
+        out.append((xs[start : start + size], t[start : start + size]))
+        start += size
+    return out
+
+
+def _answer_alone(ask: _Ask, other: TubeEnvelope, window: tuple[int, int]) -> Any:
+    """One question, answered with the call it has always been."""
+    if isinstance(ask, _Crossings):
+        return _boundary_crossings(other, window, ask.p_in, ask.p_out, ask.level, ask.level)
+    return other.signed_distance(ask, window)
+
+
+def _ask_alone[T](judgement: _Judgement[T], other: TubeEnvelope, window: tuple[int, int]) -> T:
+    """Run ONE deferred judgement, answering each question as it is asked."""
+    try:
+        ask = next(judgement)
+        while True:
+            ask = judgement.send(_answer_alone(ask, other, window))
+    except StopIteration as stop:
+        value: T = stop.value
+        return value
+
+
+def _answer_together(
+    asks: Sequence[_Ask], other: TubeEnvelope, window: tuple[int, int]
+) -> list[Any]:
+    """One round of questions of several judgements. Point questions of two
+    or more rows are answered by one query over all their rows, crossing
+    questions of two or more segments by one bisection; a question of a
+    single row (or none) is asked alone, as it always was."""
+    answers: list[Any] = [None] * len(asks)
+    points: list[tuple[int, FloatArray]] = []
+    crossings: list[tuple[int, _Crossings]] = []
+    for i, ask in enumerate(asks):
+        if isinstance(ask, _Crossings):
+            if int(ask.p_in.shape[0]) >= 2:
+                crossings.append((i, ask))
+            else:
+                answers[i] = _answer_alone(ask, other, window)
+        elif int(ask.shape[0]) >= 2:
+            points.append((i, ask))
+        else:
+            answers[i] = _answer_alone(ask, other, window)
+    if len(points) == 1:
+        i, block = points[0]
+        answers[i] = other.signed_distance(block, window)
+    elif points:
+        sd = _rows_together(other, np.concatenate([block for _, block in points], axis=0), window)
+        start = 0
+        for i, block in points:
+            size = int(block.shape[0])
+            answers[i] = sd[start : start + size]
+            start += size
+    if len(crossings) == 1:
+        i, crossing = crossings[0]
+        answers[i] = _answer_alone(crossing, other, window)
+    elif crossings:
+        found = _crossings_together(other, window, [crossing for _, crossing in crossings])
+        for (i, _), answer in zip(crossings, found, strict=True):
+            answers[i] = answer
+    return answers
+
+
+def _resolve[T](
+    judgements: Sequence[_Judgement[T]], other: TubeEnvelope, window: tuple[int, int]
+) -> list[tuple[T | None, Exception | None]]:
+    """Run deferred judgements of ONE envelope and window side by side and
+    return, in their order, what each returned or the exception it raised.
+    Nothing is raised here: the caller reads the outcomes in the order it
+    would have made the judgements, so the first failure it meets is the one
+    the one-at-a-time loop would have met."""
+    outcomes: list[tuple[T | None, Exception | None]] = [(None, None)] * len(judgements)
+    waiting: list[tuple[int, _Judgement[T], _Ask]] = []
+    for i, judgement in enumerate(judgements):
+        try:
+            waiting.append((i, judgement, next(judgement)))
+        except StopIteration as stop:
+            outcomes[i] = (stop.value, None)
+        except Exception as exc:
+            outcomes[i] = (None, exc)
+    while waiting:
+        answers = _answer_together([ask for _, _, ask in waiting], other, window)
+        still: list[tuple[int, _Judgement[T], _Ask]] = []
+        for (i, judgement, _), answer in zip(waiting, answers, strict=True):
+            try:
+                still.append((i, judgement, judgement.send(answer)))
+            except StopIteration as stop:
+                outcomes[i] = (stop.value, None)
+            except Exception as exc:
+                outcomes[i] = (None, exc)
+        waiting = still
+    return outcomes
+
+
 def _boundary_crossings(
     other: TubeEnvelope,
     window: tuple[int, int],
@@ -727,6 +914,17 @@ def _chord_loops(
     tol: float,
     level: float | None = None,
 ) -> list[tuple[list[FloatArray], list[FloatArray], list[bool]]] | None:
+    """``_chord_loops_q`` against ``other`` / ``window``, one question at a time."""
+    return _ask_alone(_chord_loops_q(pts, par, out, tol, level), other, window)
+
+
+def _chord_loops_q(
+    pts: FloatArray,
+    par: FloatArray,
+    out: BoolArray,
+    tol: float,
+    level: float | None = None,
+) -> _Judgement[list[tuple[list[FloatArray], list[FloatArray], list[bool]]] | None]:
     """Outside-parent loops of one (sub-)quad whose corners ``pts`` (4, 3) /
     ``par`` (4, 2) are in perimeter orientation order with ``out`` flags:
     marching-squares on the corners, crossings by bisection on the quad's
@@ -751,7 +949,7 @@ def _chord_loops(
         q_out = np.stack(
             [par[edges[m][0]] if out[edges[m][0]] else par[edges[m][1]] for m in mixed]
         )
-        xs, ts = _boundary_crossings(other, window, p_in, p_out, tol, lvl)
+        xs, ts = yield _Crossings(p_in, p_out, lvl)
         for n, m in enumerate(mixed):
             cross_pt[m] = xs[n]
             cross_par[m] = q_in[n] + ts[n] * (q_out[n] - q_in[n])
@@ -759,7 +957,8 @@ def _chord_loops(
     diagonal = int(out.sum()) == 2 and bool(out[0] == out[2])
     if diagonal:
         center = pts.mean(axis=0)
-        center_out = bool(other.signed_distance(center[None, :], window)[0] > lvl)
+        # ONE row: asked alone, as it always was (see ``_answer_together``)
+        center_out = bool((yield center[None, :])[0] > lvl)
         if not center_out:
             for m in range(4):
                 if out[m]:
@@ -787,7 +986,7 @@ def _chord_loops(
         loops.append((poly, pp, crossing))
     # chord fidelity: every loop edge must stay outside-or-on the parent
     for poly, _, _ in loops:
-        if not _edges_stay(np.stack(poly), other, window, tol, outside=True, level=lvl):
+        if not (yield from _edges_stay_q(np.stack(poly), tol, outside=True, level=lvl)):
             return None
     return loops
 
@@ -801,6 +1000,17 @@ def _edges_stay(
     outside: bool,
     level: float | None = None,
 ) -> bool:
+    """``_edges_stay_q`` against ``other`` / ``window``, one question at a time."""
+    return _ask_alone(_edges_stay_q(loop, tol, outside=outside, level=level), other, window)
+
+
+def _edges_stay_q(
+    loop: FloatArray,
+    tol: float,
+    *,
+    outside: bool,
+    level: float | None = None,
+) -> _Judgement[bool]:
     """Interior samples of every edge of ``loop`` (n, 3) — and of both
     diagonals for a quad — are all outside-or-on (``outside=True``:
     sd ≥ level − 2·tol, the clip band below the surface) or all
@@ -817,7 +1027,7 @@ def _edges_stay(
         b = np.vstack([b, loop[[2, 3]]])
     samples = (a[:, None, :] + fr[None, :, :] * (b - a)[:, None, :]).reshape(-1, 3)
     lvl = tol if level is None else level
-    sd = other.signed_distance(samples, window)
+    sd = yield samples
     ok = (sd >= lvl - 2.0 * tol) if outside else (sd <= lvl)
     if not bool(ok.all()):
         # hardening PR-5 round 2: a sample ON a jump of the judging field (the
@@ -833,7 +1043,7 @@ def _edges_stay(
         toward = loop.mean(axis=0)[None, :] - samples[bad]
         norm = np.linalg.norm(toward, axis=1, keepdims=True)
         nudged = samples[bad] + toward / np.maximum(norm, 1e-18) * CLIP_VERTEX_MERGE_DISTANCE
-        sd2 = other.signed_distance(nudged, window)
+        sd2 = yield nudged
         ok[bad] = (sd2 >= lvl - 2.0 * tol) if outside else (sd2 <= lvl)
     return bool(ok.all())
 
@@ -845,6 +1055,16 @@ def _floor_quad_kind(
     tol: float,
     level: float | None = None,
 ) -> str:
+    """``_floor_quad_kind_q`` against ``other`` / ``window``, one question at a time."""
+    return _ask_alone(_floor_quad_kind_q(corners, tol, level), other, window)
+
+
+def _floor_quad_kind_q(
+    corners: FloatArray,
+    tol: float,
+    level: float | None = None,
+    corner_sd: FloatArray | None = None,
+) -> _Judgement[str]:
     """'INSIDE' (omit whole), 'OUTSIDE' (keep unchanged) or 'MIXED' (clip) for
     one child floor quad given as [P00, P01, P10, P11]: the four corners AND
     interior samples of the quad's edges / diagonals must agree — a quad
@@ -852,17 +1072,18 @@ def _floor_quad_kind(
     wall / terminal-plane corner, and one whose corners all lie inside-or-on
     can hide an outside pocket."""
     lvl = tol if level is None else level
-    sd = other.signed_distance(corners, window)
+    # ``corner_sd``: the four corners as the caller already has them from a
+    # query of this envelope and window (the cut judges every corner of its
+    # window in one query first); absent, they are asked for
+    sd = corner_sd if corner_sd is not None else (yield corners)
     inside = sd <= lvl
     loop = corners[[0, 2, 3, 1]]  # perimeter orientation order
     if bool(inside.all()):
-        return (
-            "INSIDE" if _edges_stay(loop, other, window, tol, outside=False, level=lvl) else "MIXED"
-        )
+        stays = yield from _edges_stay_q(loop, tol, outside=False, level=lvl)
+        return "INSIDE" if stays else "MIXED"
     if not bool(inside.any()):
-        return (
-            "OUTSIDE" if _edges_stay(loop, other, window, tol, outside=True, level=lvl) else "MIXED"
-        )
+        stays = yield from _edges_stay_q(loop, tol, outside=True, level=lvl)
+        return "OUTSIDE" if stays else "MIXED"
     return "MIXED"
 
 
@@ -879,6 +1100,25 @@ def _clip_floor_quad(
     floor: bool = True,
     level: float | None = None,
 ) -> FloorClip | None:
+    """``_clip_floor_quad_q`` against ``other`` / ``window``, one question at a time."""
+    return _ask_alone(
+        _clip_floor_quad_q(corners, inside, tol, interval, edge, node_id, floor=floor, level=level),
+        other,
+        window,
+    )
+
+
+def _clip_floor_quad_q(
+    corners: FloatArray,
+    inside: BoolArray,
+    tol: float,
+    interval: int,
+    edge: int,
+    node_id: str,
+    *,
+    floor: bool = True,
+    level: float | None = None,
+) -> _Judgement[FloorClip | None]:
     """The outside-``other`` remainder of ONE straddling floor quad (or, with
     ``floor=False`` — hardening PR-2 — of a straddling WALL / ROOF quad,
     the same bilinear clip; with ``level`` — hardening PR-5 — against the
@@ -906,29 +1146,29 @@ def _clip_floor_quad(
         s0, s1, u0, u1, depth = stack.pop()
         par = np.array([[s0, u0], [s1, u0], [s1, u1], [s0, u1]], dtype=np.float64)
         pts = np.stack([_sub_quad_point(corners, float(sv), float(uv)) for sv, uv in par])
-        out = other.signed_distance(pts, window) > lvl
+        out = (yield pts) > lvl
         faithful = True
         loops: list[tuple[list[FloatArray], list[FloatArray], list[bool]]] = []
         if not out.any():
             # all corners inside-or-on: nothing to keep — unless the boundary
             # crosses the quad interior (an outside pocket)
-            if _edges_stay(pts, other, window, tol, outside=False, level=lvl):
+            if (yield from _edges_stay_q(pts, tol, outside=False, level=lvl)):
                 continue
             faithful = False
         elif out.all():
-            if _edges_stay(pts, other, window, tol, outside=True, level=lvl):
+            if (yield from _edges_stay_q(pts, tol, outside=True, level=lvl)):
                 loops = [([*pts], [*par], [False] * 4)]
             else:
                 faithful = False
         else:
-            chord_loops = _chord_loops(pts, par, out, other, window, tol, lvl)
+            chord_loops = yield from _chord_loops_q(pts, par, out, tol, lvl)
             if chord_loops is None:
                 faithful = False
             else:
                 loops = chord_loops
         if not faithful:
             if depth >= CLIP_MAX_SUBDIVISION_DEPTH:
-                sd_c = other.signed_distance(pts, window)
+                sd_c = yield pts
                 raise JunctionClipTopologyError(
                     f"{node_id}: floor quad ({interval}, {edge}) boundary not representable "
                     f"after {CLIP_MAX_SUBDIVISION_DEPTH} subdivisions (sub-quad s∈[{s0:.4f},"
@@ -978,6 +1218,30 @@ def _clip_floor_quad(
         chord_params=tuple(chord_params),
         floor=floor,
     )
+
+
+def _judge_quad_q(
+    corners: FloatArray,
+    corner_sd: FloatArray,
+    tol: float,
+    level: float,
+    interval: int,
+    edge: int,
+    node_id: str,
+    *,
+    floor: bool,
+) -> _Judgement[tuple[str, FloorClip | None]]:
+    """ONE quad of a junction cut: its kind and, when it straddles the judging
+    surface, its clip — ``_floor_quad_kind`` then ``_clip_floor_quad``, the
+    two steps every cut loop makes per quad. ``corner_sd`` are the quad's four
+    corners from the cut's own corner query."""
+    kind = yield from _floor_quad_kind_q(corners, tol, level, corner_sd)
+    if kind != "MIXED":
+        return kind, None
+    clip = yield from _clip_floor_quad_q(
+        corners, corner_sd <= level, tol, interval, edge, node_id, floor=floor, level=level
+    )
+    return kind, clip
 
 
 # --------------------------------------------------------------------------- #
@@ -1621,10 +1885,18 @@ def cut_tube(
         )
         level = -tol
         omit = np.zeros((len(intervals), k), dtype=bool)
-        for idx in range(len(intervals)):
-            row, row_clips, n_unclipped = _judge_parent_interval(
-                v[idx], judge, other_window, tol, level, floor_edge, int(intervals[idx]), junction
-            )
+        # every interval of the window is judged against the same envelope
+        # and ring window: their quads are judged side by side
+        judged_rows = _judge_parent_intervals(
+            [(v[idx], int(intervals[idx])) for idx in range(len(intervals))],
+            judge,
+            other_window,
+            tol,
+            level,
+            floor_edge,
+            junction,
+        )
+        for idx, (row, row_clips, n_unclipped) in enumerate(judged_rows):
             omit[idx] = row
             wall_clips.extend(row_clips)
             unclipped_walls += n_unclipped
@@ -1663,41 +1935,48 @@ def cut_tube(
         )
         level = CHILD_JUDGE_LEVEL
         sd = child_judge.signed_distance(v.reshape(-1, 3), other_window)
-        inside_v = sd.reshape(len(intervals), k, 4) <= level
+        sd_v = sd.reshape(len(intervals), k, 4)
         omit = np.zeros((len(intervals), k), dtype=bool)
-        for idx in range(len(intervals)):
-            for e in range(k):
-                corners = v[idx, e]
-                kind = _floor_quad_kind(corners, child_judge, other_window, tol, level=level)
-                if kind == "INSIDE":
-                    omit[idx, e] = True
-                    continue
-                if kind == "OUTSIDE":
-                    continue
-                try:
-                    clip = _clip_floor_quad(
-                        corners,
-                        inside_v[idx, e],
-                        child_judge,
-                        other_window,
-                        tol,
-                        int(intervals[idx]),
-                        e,
-                        junction.node_id,
-                        floor=e == floor_edge,
-                        level=level,
-                    )
-                except JunctionClipTopologyError:
-                    if e == floor_edge:
-                        raise
+        # every quad of the window is judged against the same envelope and
+        # ring window: side by side (``_resolve``), then read in the order the
+        # loop over intervals and edges has always had
+        quads = [(idx, e) for idx in range(len(intervals)) for e in range(k)]
+        outcomes = _resolve(
+            [
+                _judge_quad_q(
+                    v[idx, e],
+                    sd_v[idx, e],
+                    tol,
+                    level,
+                    int(intervals[idx]),
+                    e,
+                    junction.node_id,
+                    floor=e == floor_edge,
+                )
+                for idx, e in quads
+            ],
+            child_judge,
+            other_window,
+        )
+        for (idx, e), (judged, error) in zip(quads, outcomes, strict=True):
+            if error is not None:
+                if isinstance(error, JunctionClipTopologyError) and e != floor_edge:
                     unclipped_walls += 1
                     continue
-                if clip is None:
-                    omit[idx, e] = True  # measure-zero remainder: nothing to keep
-                elif e == floor_edge:
-                    clips.append(clip)
-                else:
-                    wall_clips.append(clip)
+                raise error
+            assert judged is not None
+            kind, clip = judged
+            if kind == "INSIDE":
+                omit[idx, e] = True
+                continue
+            if kind == "OUTSIDE":
+                continue
+            if clip is None:
+                omit[idx, e] = True  # measure-zero remainder: nothing to keep
+            elif e == floor_edge:
+                clips.append(clip)
+            else:
+                wall_clips.append(clip)
         mask[intervals] = omit
         _extend_child_floor_pass(
             own,
@@ -1777,47 +2056,72 @@ def _judge_parent_interval(
     is never judged. Quads whose four corners are all farther outside the
     surface than their own size cannot be crossed by it (the signed distance
     is 1-Lipschitz) and are kept without edge sampling."""
-    k = int(corners.shape[0])
-    omit = np.zeros(k, dtype=bool)
-    clips: list[FloorClip] = []
-    unclipped = 0
-    sd = judge.signed_distance(corners.reshape(-1, 3), window).reshape(k, 4)
-    size = np.maximum(
-        np.linalg.norm(corners[:, 3] - corners[:, 0], axis=1),
-        np.linalg.norm(corners[:, 2] - corners[:, 1], axis=1),
-    )
-    for e in range(k):
-        if e == floor_edge:
-            continue
-        if bool(np.all(sd[e] > level + size[e])):
-            continue
-        kind = _floor_quad_kind(corners[e], judge, window, tol, level=level)
+    return _judge_parent_intervals(
+        [(corners, interval)], judge, window, tol, level, floor_edge, junction
+    )[0]
+
+
+def _judge_parent_intervals(
+    rows: Sequence[tuple[FloatArray, int]],
+    judge: TubeEnvelope,
+    window: tuple[int, int],
+    tol: float,
+    level: float,
+    floor_edge: int,
+    junction: Junction,
+) -> list[tuple[BoolArray, list[FloorClip], int]]:
+    """``_judge_parent_interval`` for several ring intervals ``(corners
+    (K, 4, 3), interval index)`` judged against the SAME envelope and ring
+    window: the corners of all of them in one query, their quads side by side
+    (``_resolve``), each interval's result read in the order of its edges."""
+    if not rows:
+        return []
+    k = int(rows[0][0].shape[0])
+    sd_all = _rows_together(
+        judge, np.concatenate([corners.reshape(-1, 3) for corners, _ in rows], axis=0), window
+    ).reshape(len(rows), k, 4)
+    asked: list[tuple[int, int]] = []
+    judgements: list[_Judgement[tuple[str, FloorClip | None]]] = []
+    for r, (corners, interval) in enumerate(rows):
+        sd = sd_all[r]
+        size = np.maximum(
+            np.linalg.norm(corners[:, 3] - corners[:, 0], axis=1),
+            np.linalg.norm(corners[:, 2] - corners[:, 1], axis=1),
+        )
+        for e in range(k):
+            if e == floor_edge:
+                continue
+            if bool(np.all(sd[e] > level + size[e])):
+                continue
+            asked.append((r, e))
+            judgements.append(
+                _judge_quad_q(
+                    corners[e], sd[e], tol, level, interval, e, junction.node_id, floor=False
+                )
+            )
+    out: list[tuple[BoolArray, list[FloorClip], int]] = [
+        (np.zeros(k, dtype=bool), [], 0) for _ in rows
+    ]
+    unclipped = [0] * len(rows)
+    for (r, e), (judged, error) in zip(asked, _resolve(judgements, judge, window), strict=True):
+        omit, clips, _ = out[r]
+        if error is not None:
+            if isinstance(error, JunctionClipTopologyError):
+                unclipped[r] += 1  # kept whole and counted, never approximated
+                continue
+            raise error
+        assert judged is not None
+        kind, clip = judged
         if kind == "INSIDE":
             omit[e] = True
             continue
         if kind == "OUTSIDE":
             continue
-        try:
-            clip = _clip_floor_quad(
-                corners[e],
-                sd[e] <= level,
-                judge,
-                window,
-                tol,
-                interval,
-                e,
-                junction.node_id,
-                floor=False,
-                level=level,
-            )
-        except JunctionClipTopologyError:
-            unclipped += 1  # kept whole and counted, never approximated
-            continue
         if clip is None:
             omit[e] = True  # measure-zero remainder
         else:
             clips.append(clip)
-    return omit, clips, unclipped
+    return [(omit, clips, unclipped[r]) for r, (omit, clips, _) in enumerate(out)]
 
 
 def _extend_parent_pass(

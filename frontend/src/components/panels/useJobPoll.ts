@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { api } from '@/api/client'
+import { api, ApiError } from '@/api/client'
 import type { DesignJobKind } from '@/stores/scenarioStore'
 
 /**
@@ -29,9 +29,19 @@ export function useJobPoll(
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
+    // acceptance A1: a job the server no longer knows (404 — it was
+    // restarted) is an ANSWER, not a failed request: it is not retried and
+    // not asked for again. Any other failure is retried, and the interval
+    // keeps asking: a status check that does not answer says nothing about
+    // the job.
+    retry: (failures, error) =>
+      !(error instanceof ApiError && error.code === 'JOB_NOT_FOUND') && failures < 3,
     refetchInterval: (q) => {
       const s = q.state.data?.status
-      return s === 'SUCCEEDED' || s === 'FAILED' ? false : intervalMs
+      if (s === 'SUCCEEDED' || s === 'FAILED') return false
+      const e = q.state.error
+      if (e instanceof ApiError && e.code === 'JOB_NOT_FOUND') return false
+      return intervalMs
     },
   })
 }

@@ -58,12 +58,14 @@ from minegen.design.progress import (
     ProgressCallback,
     ProgressEvent,
     ProgressStage,
+    mesh_completed_event,
     no_progress,
+    step_event,
 )
 from minegen.design.shaft_mesh import ShaftMeshBuilder
 from minegen.design.smoothing import DeclineSmoother
 from minegen.design.targets import AccessTargetSet, generate_access_targets, resolve_portal
-from minegen.design.tunnel_mesh import TunnelMeshBuilder
+from minegen.design.tunnel_mesh import MESH_STEPS, TunnelMeshBuilder
 from minegen.layout.certification import (
     CandidateCertification,
     ClearancePolicyReconstructionError,
@@ -1787,20 +1789,8 @@ class DesignService:
         )
         builder = TunnelMeshBuilder(ev, scenario.ramp, scenario.tunnel_profile)
 
-        def progress(i: int, n: int, label: str, stage: str) -> None:
-            on_progress(
-                ProgressEvent(
-                    stage=ProgressStage(stage),
-                    phase="TUNNEL_MESH",
-                    level=min(i + 1, n) if n else 1,
-                    total_levels=max(n, 1),
-                    candidate=0,
-                    total_candidates=0,
-                    progress=min(i, n) / n if n else 1.0,
-                    expanded_states=0,
-                    level_id=label,
-                )
-            )
+        def progress(step: str, done: int = 0, total: int = 0, label: str = "") -> None:
+            on_progress(step_event("TUNNEL_MESH", MESH_STEPS, step, done, total, label))
 
         # Phase 20D.1: the level accesses the ACTIVE ramp is co-published
         # with (already a fingerprint input of the tunnel mesh) declare the
@@ -1820,6 +1810,9 @@ class DesignService:
         else:
             payload["artifactRevision"] = None
             payload["meshUrl"] = None
+        # the inputs are checked again and the files published: the job
+        # is not finished while this is running
+        progress("PUBLISH")
         with self.store.lock(scenario_id):
             if self.tunnel_fingerprint(scenario_id) != fingerprint:
                 raise StaleInputsError(scenario_id)
@@ -1858,6 +1851,7 @@ class DesignService:
                 _commit_mesh(commit_path, report_revision, None)
                 if glb_path.exists():
                     glb_path.unlink()  # never leave a stale GLB beside a FAILED report
+        on_progress(mesh_completed_event("TUNNEL_MESH", MESH_STEPS))
         return payload
 
     # -- development mesh (Phase 20B closeout v3 §4) ------------------------- #
@@ -1917,20 +1911,8 @@ class DesignService:
             drift_ev, crosscut_ev, scenario.ramp, scenario.tunnel_profile
         )
 
-        def progress(i: int, n: int, label: str, stage: str) -> None:
-            on_progress(
-                ProgressEvent(
-                    stage=ProgressStage(stage),
-                    phase="DEVELOPMENT_MESH",
-                    level=min(i + 1, n) if n else 1,
-                    total_levels=max(n, 1),
-                    candidate=0,
-                    total_candidates=0,
-                    progress=min(i, n) / n if n else 1.0,
-                    expanded_states=0,
-                    level_id=label,
-                )
-            )
+        def progress(step: str, done: int = 0, total: int = 0, label: str = "") -> None:
+            on_progress(step_event("DEVELOPMENT_MESH", MESH_STEPS, step, done, total, label))
 
         t0 = time.perf_counter()
         # Phase 20D.1: the active Effective Ramp (a fingerprint input already)
@@ -1963,6 +1945,7 @@ class DesignService:
             payload["artifactRevision"] = None
             payload["glbBytes"] = 0
             payload["meshUrl"] = None
+        progress("PUBLISH")
         with self.store.lock(scenario_id):
             if self.development_mesh_fingerprint(scenario_id) != fingerprint:
                 raise StaleInputsError(scenario_id)
@@ -1984,6 +1967,7 @@ class DesignService:
                 _commit_mesh(commit_path, report_revision, None)
                 if glb_path.exists():
                     glb_path.unlink()
+        on_progress(mesh_completed_event("DEVELOPMENT_MESH", MESH_STEPS))
         return payload
 
     def development_mesh(self, scenario_id: str) -> dict[str, Any]:

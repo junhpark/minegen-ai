@@ -66,6 +66,7 @@ from minegen.design.profile import (
     build_profile,
     secondary_profile,
 )
+from minegen.design.progress import StepCallback
 from minegen.design.tunnel_mesh import (
     LogicalMesh,
     RenderMesh,
@@ -539,7 +540,7 @@ class DevelopmentMeshBuilder:
         self,
         accesses_payload: dict[str, Any] | None,
         levels_payload: dict[str, Any] | None,
-        on_progress: Any = None,
+        on_progress: StepCallback | None = None,
         *,
         ramp_payload: dict[str, Any] | None = None,
     ) -> DevelopmentMeshResult:
@@ -572,7 +573,7 @@ class DevelopmentMeshBuilder:
         n = len(specs)
         for i, spec in enumerate(specs):
             if on_progress is not None:
-                on_progress(i, n, spec.development_id, "SEGMENT_STARTED")
+                on_progress("SWEEP", i, n, spec.development_id)
             near = junction_points.get(spec.development_id)
             try:
                 sw = self.sweep(spec, shape, np.asarray(near, dtype=np.float64) if near else None)
@@ -588,7 +589,9 @@ class DevelopmentMeshBuilder:
                 )
             swept.append(sw)
         try:
-            cuts, cap_cuts, mouth_caps = self._open_junctions(junctions, swept, shape, ramp_payload)
+            cuts, cap_cuts, mouth_caps = self._open_junctions(
+                junctions, swept, shape, ramp_payload, on_progress
+            )
         except JunctionClipConflictError as exc:
             problems.append(f"JUNCTION_CLIP_CONFLICT: {exc}")
             cuts, cap_cuts, mouth_caps = [], [], []
@@ -615,11 +618,11 @@ class DevelopmentMeshBuilder:
             }
             for p in render.primitives
         ]
+        if on_progress is not None:
+            on_progress("GLB", 0, 0, "")
         glb = write_glb(render, generator="minegen-phase20b-development", name="developments")
         report["status"] = "SUCCESS"
         report["failureReason"] = None
-        if on_progress is not None:
-            on_progress(n, n, "", "MESH_COMPLETED")
         return DevelopmentMeshResult("SUCCESS", report, glb)
 
     def _open_junctions(
@@ -628,6 +631,7 @@ class DevelopmentMeshBuilder:
         swept: list[_Swept],
         shape: ProfileShape,
         ramp_payload: dict[str, Any] | None,
+        on_progress: StepCallback | None = None,
     ) -> tuple[list[JunctionCut], list[CapCut], list[CapCut]]:
         """Apply every declared junction to the tubes this builder owns:
         the child side of RAMP_ACCESS (the parent ramp is cut by the tunnel
@@ -666,7 +670,9 @@ class DevelopmentMeshBuilder:
         cap_cuts: list[CapCut] = []
         mouth_caps: list[CapCut] = []
         touched: set[str] = set()
-        for j in junctions:
+        for index, j in enumerate(junctions):
+            if on_progress is not None:
+                on_progress("JUNCTIONS", index, len(junctions), j.node_id)
             parent_env = envelopes.get(j.parent_id)
             child_env = envelopes.get(j.child_id)
             if parent_env is None or child_env is None:
@@ -716,7 +722,9 @@ class DevelopmentMeshBuilder:
                             )
                         child.mouth_caps[j.child_end] = mouth
                         mouth_caps.append(mouth)
-        for dev_id in sorted(touched):
+        for index, dev_id in enumerate(sorted(touched)):
+            if on_progress is not None:
+                on_progress("RENDER", index, len(touched), dev_id)
             self.render(by_id[dev_id], shape)
         return cuts, cap_cuts, mouth_caps
 

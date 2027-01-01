@@ -30,6 +30,7 @@ from minegen.core.coordinates import gravity_aligned_frame
 from minegen.core.models import RampConstraints, TunnelProfile
 from minegen.design.constraints import RejectionReason
 from minegen.design.cost_field import DesignCostEvaluator
+from minegen.design.progress import StepCallback
 
 if TYPE_CHECKING:
     from minegen.design.junctions import (
@@ -1060,6 +1061,11 @@ class TunnelMeshResult:
     glb: bytes | None
 
 
+#: the steps of one ramp mesh job, in order (acceptance A1); PUBLISH — the
+#: input recheck and the publication of the files — is the service's
+MESH_STEPS: tuple[str, ...] = ("SWEEP", "JUNCTIONS", "RENDER", "GLB", "PUBLISH")
+
+
 class TunnelMeshBuilder:
     """Builds the excavation mesh from the Phase 05 artifact (rule 64/65).
 
@@ -1081,7 +1087,7 @@ class TunnelMeshBuilder:
     def build(
         self,
         smoothed_payload: dict[str, Any],
-        on_progress: Any = None,
+        on_progress: StepCallback | None = None,
         *,
         accesses_payload: dict[str, Any] | None = None,
     ) -> TunnelMeshResult:
@@ -1100,16 +1106,18 @@ class TunnelMeshBuilder:
         )
         from minegen.design.profile import secondary_profile
 
-        def progress(i: int, n: int, label: str, stage: str) -> None:
+        def progress(step: str, done: int = 0, total: int = 0, label: str = "") -> None:
             if on_progress is not None:
-                on_progress(i, n, label, stage)
+                on_progress(step, done, total, label)
 
         if smoothed_payload.get("status") == "FAILED":
             return self._failed("Phase 05 artifact status is FAILED", {})
         segments = smoothed_payload["segments"]
         if not segments:
             return self._failed("Phase 05 artifact has no segments", {})
-        progress(0, len(segments), "", "SEGMENT_STARTED")
+        # the sweep of the whole centerline is one vectorized pass: a step
+        # that cannot be counted
+        progress("SWEEP")
         width = float(self.ramp.tunnel_width)
         try:
             sweep = ramp_logical_sweep(smoothed_payload, accesses_payload, self.ramp, self.profile)
@@ -1125,7 +1133,6 @@ class TunnelMeshBuilder:
         cap_groups = (mesh.n_segments, mesh.n_segments + 1)
         topo = validate_topology(mesh, cap_groups)
         envelope = validate_envelope(self.ev, mesh)
-        progress(len(segments) // 2, len(segments), "", "SEGMENT_COMPLETED")
 
         length_3d = float(chain.chainage[-1])
         # rule 67 (blocker 2): engineering nominal volume uses the EXACT
@@ -1195,7 +1202,6 @@ class TunnelMeshBuilder:
         if problems:
             report["status"] = "FAILED"
             report["failureReason"] = "; ".join(problems)
-            progress(len(segments), len(segments), "", "MESH_COMPLETED")
             return TunnelMeshResult(status="FAILED", report=report, glb=None)
 
         # Phase 20D.1: open the turnouts — the ramp is the PARENT of every
@@ -1218,7 +1224,8 @@ class TunnelMeshBuilder:
                 for a in accesses_payload.get("accesses", [])
                 if a.get("status") == "OK" and a.get("centerline")
             }
-            for j in junctions:
+            for index, j in enumerate(junctions):
+                progress("JUNCTIONS", index, len(junctions), j.node_id)
                 access = by_level[j.level_id]
                 child_chain = build_ring_chain(
                     [_envelope_segment(access["centerline"]["points"])],
@@ -1266,6 +1273,7 @@ class TunnelMeshBuilder:
                         report["status"] = "FAILED"
                         report["failureReason"] = f"JUNCTION_CLIP_CONFLICT: {exc}"
                         return TunnelMeshResult(status="FAILED", report=report, glb=None)
+        progress("RENDER")
         render = build_render_mesh(
             mesh,
             chain,
@@ -1297,10 +1305,10 @@ class TunnelMeshBuilder:
                 f"(geometricallyClosed={render.geometrically_closed}, removedTriangles={removed})"
             )
             return TunnelMeshResult(status="FAILED", report=report, glb=None)
+        progress("GLB")
         glb = write_glb(render)
         report["status"] = "SUCCESS"
         report["failureReason"] = None
-        progress(len(segments), len(segments), "", "MESH_COMPLETED")
         return TunnelMeshResult(status="SUCCESS", report=report, glb=glb)
 
     def _failed(self, reason: str, extra: dict[str, Any]) -> TunnelMeshResult:

@@ -87,12 +87,26 @@ describe('the mine-development endpoints are unchanged', () => {
       ['onGenerateShafts', 'api.generateShafts'],
       ['onGenerateShaftMesh', 'api.generateShaftMesh'],
       ['onGenerateCapabilityGraph', 'api.generateCapabilityGraph'],
-      ['onGenerateDevelopmentMesh', 'api.submitDevelopmentMesh'],
-      ['onGenerateTunnel', 'api.submitTunnel'],
     ] as const) {
       const mutation = handler.replace('onG', 'g')
       expect(designPanel).toContain(`${handler}={() => ${mutation}.mutate()}`)
       expect(designPanel).toContain(call)
+    }
+    // acceptance A1: the two asynchronous mesh jobs are submitted and followed
+    // by `useMeshJob` (a running job is adopted instead of submitted twice) —
+    // each still with its own endpoint and its own job kind
+    const meshJob = read(join(HERE, 'useMeshJob.ts'))
+    expect(meshJob).toContain('await submit(scenarioId)')
+    for (const [handler, hook, wiring] of [
+      [
+        'onGenerateDevelopmentMesh',
+        'devMeshJob',
+        "useMeshJob('developmentMesh', 'DEVELOPMENT_MESH', api.submitDevelopmentMesh)",
+      ],
+      ['onGenerateTunnel', 'tunnelMeshJob', "useMeshJob('tunnel', 'MESH', api.submitTunnel)"],
+    ] as const) {
+      expect(designPanel).toContain(`${handler}={${hook}.start}`)
+      expect(designPanel).toContain(`const ${hook} = ${wiring}`)
     }
   })
 })

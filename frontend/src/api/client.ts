@@ -248,6 +248,11 @@ export const api = {
       { method: 'POST' },
     ),
   getJob: (jobId: string) => request<JobRecord>(`/jobs/${jobId}`),
+  /** acceptance A1: the jobs the server knows for a mine, newest first
+   * (records without their result) — a panel that lost a job id finds the
+   * job that is still running instead of submitting a second one */
+  listJobs: (scenarioId: string) =>
+    request<JobRecord[]>(`/jobs?scenario_id=${encodeURIComponent(scenarioId)}`),
   jobSocketUrl: (jobId: string) => `${API_BASE_URL.replace(/^http/, 'ws')}/ws/jobs/${jobId}`,
   getDecline: (id: string) => request<DeclinePayload>(`/scenarios/${id}/design/decline`),
   /** Submits an asynchronous smoothing job (202, kind SMOOTH). */

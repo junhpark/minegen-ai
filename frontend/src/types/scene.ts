@@ -1948,6 +1948,16 @@ export interface JobProgress {
   level_id: string
   candidate_id: string
   candidate_status: string
+  /** acceptance A1 — a phase made of named steps (the excavation meshes):
+   * the step, its place among the phase's steps and how many of ITS units
+   * are done out of how many (`step_total` 0: a step that cannot be
+   * counted). `level_id` names the unit in work; `progress` is the fraction
+   * of this step, never of the job. */
+  step: string
+  step_index: number
+  step_count: number
+  step_done: number
+  step_total: number
 }
 
 export interface JobRecord {
@@ -1961,6 +1971,11 @@ export interface JobRecord {
   progress: Partial<JobProgress>
   error: { code: string; message: string } | null
   version: number
+  /** acceptance A1 — when the WORK last reported (server clock, seconds);
+   * null when it never did */
+  progressAt?: number | null
+  /** the server's clock when this record was read (seconds) */
+  serverTime?: number
   result?:
     | DeclinePayload
     | SmoothedDeclinePayload

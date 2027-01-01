@@ -25,7 +25,13 @@ from minegen.design.development_mesh import (
 )
 from minegen.design.glb_writer import read_glb
 from minegen.design.profile import build_profile
-from minegen.design.tunnel_mesh import build_logical_mesh, build_ring_chain, validate_topology
+from minegen.design.progress import ProgressStage, step_event
+from minegen.design.tunnel_mesh import (
+    MESH_STEPS,
+    build_logical_mesh,
+    build_ring_chain,
+    validate_topology,
+)
 from minegen.layout.search import (
     LayoutV2Search,
     materialize_effective_ramp,
@@ -44,7 +50,9 @@ def tabular() -> tuple[Scenario, SyntheticWorld]:
 
 
 @pytest.fixture(scope="module")
-def artifacts(tabular: tuple[Scenario, SyntheticWorld]):  # type: ignore[no-untyped-def]
+def designed(tabular: tuple[Scenario, SyntheticWorld]):  # type: ignore[no-untyped-def]
+    """The effective ramp, its level accesses and the level development of the
+    small TABULAR scenario, with the two evaluators the builder needs."""
     sc, world = tabular
     s = LayoutV2Search(sc, world)
     res = s.run()
@@ -59,7 +67,13 @@ def artifacts(tabular: tuple[Scenario, SyntheticWorld]):  # type: ignore[no-unty
         ramp, "r", entries=entries_from_level_accesses(accesses)
     )
     assert levels.status == "SUCCESS", levels.failure_reason
-    return accesses, levels.model_dump(mode="json", by_alias=True), drift, cross
+    return ramp, accesses, levels.model_dump(mode="json", by_alias=True), drift, cross
+
+
+@pytest.fixture(scope="module")
+def artifacts(designed):  # type: ignore[no-untyped-def]
+    _, accesses, levels, drift, cross = designed
+    return accesses, levels, drift, cross
 
 
 def _straight_spec(policy: tuple[str, str], length: float = 40.0) -> DevelopmentSpec:
@@ -253,3 +267,73 @@ def test_builder_is_deterministic_and_fails_without_developments(
     assert legacy_only.status == "SUCCESS"
     assert legacy_only.report["byKind"]["LEVEL_ACCESS"]["developmentCount"] == 0
     assert legacy_only.report["byKind"]["DRIFT"]["developmentCount"] > 0
+
+
+# --------------------------------------------------------------------------- #
+# acceptance A1: the build says which step it is in, and what is done
+# --------------------------------------------------------------------------- #
+
+
+def test_the_build_reports_each_step_with_its_own_count_and_nothing_done_early(
+    tabular: tuple[Scenario, SyntheticWorld],
+    designed,  # type: ignore[no-untyped-def]
+) -> None:
+    sc, _ = tabular
+    ramp, accesses, levels, drift, cross = designed
+    reports: list[tuple[str, int, int, str]] = []
+    builder = DevelopmentMeshBuilder(drift, cross, sc.ramp, sc.tunnel_profile)
+    result = builder.build(
+        accesses, levels, lambda *report: reports.append(report), ramp_payload=ramp
+    )
+    assert result.status == "SUCCESS", result.report.get("failureReason")
+    steps = [step for step, _, _, _ in reports]
+    # the steps come in their declared order and none is returned to
+    assert [s for i, s in enumerate(steps) if i == 0 or steps[i - 1] != s] == [
+        "SWEEP",
+        "JUNCTIONS",
+        "RENDER",
+        "GLB",
+    ]
+    assert set(steps) <= set(MESH_STEPS)
+    sweep = [r for r in reports if r[0] == "SWEEP"]
+    junctions = [r for r in reports if r[0] == "JUNCTIONS"]
+    render = [r for r in reports if r[0] == "RENDER"]
+    # every step counts its OWN units: developments, junctions, cut tubes
+    assert {total for _, _, total, _ in sweep} == {result.report["developmentCount"]}
+    assert {total for _, _, total, _ in junctions} == {result.report["junctions"]["count"]}
+    assert result.report["junctions"]["count"] > 0
+    assert 0 < render[0][2] <= result.report["developmentCount"]
+    for step_reports in (sweep, junctions, render):
+        # one report per unit, in order: ``done`` units finished, the next in work
+        assert [done for _, done, _, _ in step_reports] == list(range(len(step_reports)))
+        assert len(step_reports) == step_reports[0][2]
+        for _, done, total, label in step_reports:
+            assert label and done < total  # a unit in work is never counted done
+    assert sweep[0][3] == specs_from_artifacts(accesses, levels)[0].development_id
+    assert junctions[0][3] == result.report["junctions"]["openings"][0]["nodeId"]
+    # writing the file is a step that cannot be counted
+    assert reports[-1] == ("GLB", 0, 0, "")
+    # reporting changes nothing (rule 60)
+    silent = builder.build(accesses, levels, ramp_payload=ramp)
+    assert silent.glb == result.glb and silent.report == result.report
+
+
+def test_a_step_event_carries_the_step_its_place_and_its_own_fraction() -> None:
+    first = step_event("DEVELOPMENT_MESH", MESH_STEPS, "SWEEP", 0, 247, "LEVEL_ACCESS:L01")
+    assert (first.stage, first.phase) == (ProgressStage.STEP_STARTED, "DEVELOPMENT_MESH")
+    assert (first.step, first.step_index, first.step_count) == ("SWEEP", 1, len(MESH_STEPS))
+    assert (first.step_done, first.step_total, first.progress) == (0, 247, 0.0)
+    assert first.level_id == "LEVEL_ACCESS:L01"
+    # the LAST unit in work: 246 of 247 done — 99.6 %, and a reader that rounds
+    # has its own rule (the panel floors); nothing here says 247
+    last = step_event("DEVELOPMENT_MESH", MESH_STEPS, "SWEEP", 246, 247, "CROSSCUT:L13:S+08")
+    assert (last.stage, last.step_done, last.level) == (ProgressStage.STEP_ADVANCED, 246, 247)
+    assert last.progress == 246 / 247 < 1.0
+    # a step that cannot be counted has no fraction and no count
+    publish = step_event("DEVELOPMENT_MESH", MESH_STEPS, "PUBLISH", 0, 0, "")
+    assert (publish.step_index, publish.step_done, publish.step_total) == (5, 0, 0)
+    assert publish.progress == 0.0 and publish.level == 0
+    document = publish.to_dict()
+    assert document["step"] == "PUBLISH" and document["step_count"] == 5
+    with pytest.raises(ValueError):
+        step_event("DEVELOPMENT_MESH", MESH_STEPS, "UNKNOWN", 0, 0, "")
