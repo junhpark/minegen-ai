@@ -26,7 +26,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
-from minegen.core.enums import MiningMethodType, ObjectState, TaskType
+from minegen.core.enums import MiningMethodType, ObjectState, OrebodyType, TaskType
 from minegen.core.models import Scenario
 from minegen.design.cost_field import DesignCostEvaluator
 from minegen.levels.models import ProductionDevelopment
@@ -477,6 +477,8 @@ class LongholeOpenStopingPlan:
 
     method = MiningMethodType.LONGHOLE_OPEN_STOPING
     implementation_status: ImplementationStatus = "IMPLEMENTED"
+    #: the prisms live in the analytic TABULAR local frame (rule 75)
+    production_orebody_types: frozenset[OrebodyType] = frozenset({OrebodyType.TABULAR})
     display_name = "Longhole Open Stoping"
 
     def production_development(self, scenario: Scenario) -> ProductionDevelopment:

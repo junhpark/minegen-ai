@@ -1631,4 +1631,66 @@ export const KO: Record<string, string> = {
     '메시 파일은 온전하지만 이 브라우저에서 해석하거나 그리지 못했습니다.',
   'This mesh file is intact. It is not drawn because another mesh of the same view failed.':
     '이 메시 파일은 온전합니다. 같은 화면의 다른 메시가 실패해 그리지 않았습니다.',
+  'Load a scenario first': '먼저 시나리오를 여세요',
+  'Generate a successful tunnel mesh first': '먼저 램프 터널 메시를 생성하세요',
+  'Generate a smoothed decline first': '먼저 사갱 스무딩을 생성하세요',
+  'Smoothed decline geometry cannot host a walkthrough spawn':
+    '스무딩된 사갱 형상에 워크스루 시작 위치를 둘 수 없습니다',
+  'Generate a successful timeline first': '먼저 일정을 생성하세요',
+  'Scenario ramp dimensions are unavailable': '시나리오의 램프 단면 치수가 없습니다',
+  'Timeline does not map onto the decline segments': '타임라인이 사갱 구간과 대응하지 않습니다',
+  'No completed decline segment is available at this day.':
+    '이 날짜에는 완료된 사갱 구간이 없습니다.',
+  'Go to day {day}, the first day Walk can be entered':
+    '워크스루에 들어갈 수 있는 첫날인 {day}일로 이동',
+  'Loading the Walk runtime and the mesh files': '워크스루 실행 모듈과 메시 파일을 불러오는 중',
+  'Building the collision geometry': '충돌 형상을 만드는 중',
+  'Placing the body at the start point': '시작 위치에 이동체를 놓는 중',
+  'The Walk runtime could not be downloaded.': '워크스루 실행 모듈을 내려받지 못했습니다.',
+  'A mesh file Walk needs could not be loaded.':
+    '워크스루에 필요한 메시 파일을 불러오지 못했습니다.',
+  'The ramp mesh file does not have the structure Walk builds its collision from. Regenerate the ramp tunnel mesh.':
+    '램프 메시 파일이 워크스루의 충돌 형상을 만드는 데 필요한 구조가 아닙니다. 램프 터널 메시를 재생성하세요.',
+  'The level development mesh file does not have the structure Walk builds its collision from. Regenerate the development mesh.':
+    '레벨 갱도 메시 파일이 워크스루의 충돌 형상을 만드는 데 필요한 구조가 아닙니다. 레벨 갱도 메시를 재생성하세요.',
+  'The ramp centerline has no usable start point for the body.':
+    '램프 중심선에 이동체를 놓을 수 있는 시작 위치가 없습니다.',
+  'The schedule of this day does not map onto the ramp and development meshes, so the excavated part cannot be told from the rest.':
+    '이 날짜의 일정이 램프·레벨 갱도 메시와 대응하지 않아 굴착된 구간을 나머지와 구별할 수 없습니다.',
+  'The ramp has openings onto level accesses that have no walkable mesh, and they could not be closed. Generate the level development mesh.':
+    '램프에 레벨 진입 갱도로 통하는 개구부가 있지만 그 뒤에 걸을 수 있는 메시가 없고, 개구부를 막지 못했습니다. 레벨 갱도 메시를 생성하세요.',
+  'The mine changed while Walk was open: what Walk was entered on is no longer there.':
+    '워크스루가 열려 있는 동안 광산이 바뀌어, 들어올 때의 대상이 더 이상 없습니다.',
+  'Preparing Walk': '워크스루 준비 중',
+  'No position yet': '아직 위치 없음',
+  'There is no position yet. Keys pressed now are not acted on.':
+    '아직 위치가 없습니다. 지금 누른 키는 반영되지 않습니다.',
+  'Walk is ready. Release the key and press it again to move.':
+    '워크스루 준비가 끝났습니다. 키를 놓았다가 다시 눌러 이동하세요.',
+  'Ramp only: there is no level development mesh here, so the openings onto the levels are closed.':
+    '램프만 이동할 수 있습니다. 레벨 갱도 메시가 없어 레벨로 통하는 개구부는 막혀 있습니다.',
+  'Walk was closed': '워크스루가 닫혔습니다',
+  'Walk could not be started': '워크스루를 시작하지 못했습니다',
+  'It stopped at this step:': '멈춘 단계:',
+  'The view is back in 4D, at the day Walk was entered from.':
+    '화면은 워크스루에 들어갔던 날짜의 4D로 돌아왔습니다.',
+  'The view is back where Walk was entered from.':
+    '화면은 워크스루에 들어가기 전의 보기로 돌아왔습니다.',
+  'This orebody ({orebody}) supports the layout and the level design. {method} production geometry can be generated for {supported} orebodies only.':
+    '현재 이 광체({orebody})는 배치와 레벨 설계를 지원합니다. {method}의 생산 형상은 {supported} 광체에서만 생성할 수 있습니다.',
+  '{method} production is not implemented in this version: no production geometry is generated and nothing is substituted from another method.':
+    '{method}의 생산은 이 버전에서 구현되지 않았습니다. 생산 형상을 생성하지 않으며 다른 채광법의 형상으로 대체하지도 않습니다.',
+  'The schedule is built from the production plan, and {method} has none for this orebody ({orebody}).':
+    '일정은 생산 계획으로 만드는데, 이 광체({orebody})에는 {method}의 생산 계획이 없습니다.',
+  'To plan production, create a mine from a preset with such an orebody: {presets}.':
+    '생산을 계획하려면 해당 광체를 만드는 프리셋으로 광산을 생성하세요: {presets}.',
+  'An orebody of this type ({orebody}) supports the layout, the level design, the network and the excavation. Production and the schedule are not available for it: every mining method of this version generates production geometry for {supported} orebodies only.':
+    '이 유형의 광체({orebody})는 배치, 레벨 설계, 네트워크, 굴착을 지원합니다. 생산과 일정은 사용할 수 없습니다. 이 버전의 모든 채광법은 {supported} 광체에서만 생산 형상을 생성합니다.',
+  'An orebody of this type ({orebody}) supports the layout, the level design, the network and the excavation. Production and the schedule are available with these mining methods only: {methods}.':
+    '이 유형의 광체({orebody})는 배치, 레벨 설계, 네트워크, 굴착을 지원합니다. 생산과 일정은 다음 채광법에서만 사용할 수 있습니다: {methods}.',
+  'Not available for this orebody': '이 광체에서는 사용할 수 없음',
+  'Baseline (fixed reference mine)': '기준 광산(고정 기준 모델)',
+  'Randomized · tabular orebody': '무작위 · 판상 광체',
+  'Randomized · ellipsoid (geometric reference shape)': '무작위 · 타원체(기하 기준 형상)',
+  'Randomized · irregular warped vein': '무작위 · 불규칙 굴곡 맥상',
 }

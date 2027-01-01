@@ -94,6 +94,8 @@ export function WalkthroughPlayer({
   eyeRef,
   lampRef,
   cameraView,
+  onSpawned,
+  onFirstFrame,
 }: {
   mode: WalkthroughNavigationMode
   vehiclePresetId: VehiclePresetId
@@ -112,6 +114,11 @@ export function WalkthroughPlayer({
   /** PR-6: the body's lamp point (truck headlights, cap lamp, drone front)
    * in Three coordinates, updated every frame — the headlamp beam origin */
   lampRef: { current: Vector3 }
+  /** acceptance A2: the body is in the physics world at its spawn */
+  onSpawned?: () => void
+  /** acceptance A2: the physics world has stepped with the body in it and a
+   * frame was drawn from the body's own position — the entry is walkable */
+  onFirstFrame?: () => void
 }) {
   const body = useRef<RapierRigidBody>(null)
   const colliderRef = useRef<RapierCollider>(null)
@@ -146,6 +153,15 @@ export function WalkthroughPlayer({
   }, [world, locomotion])
   useEffect(() => () => world.removeCharacterController(controller), [world, controller])
 
+  // acceptance A2: physics steps taken with this body placed at its spawn.
+  // Readiness is what HAPPENED (the world stepped), never a waiting time
+  const stepsAtSpawn = useRef(0)
+  const announcedFirstFrame = useRef(false)
+  useEffect(() => {
+    onSpawned?.()
+    // reported once per mount of the body
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const appliedReset = useRef(-1)
   const heading = useRef(spawn.yaw)
   const orbit = useRef<OrbitState>({ yaw: spawn.yaw, pitch: defaultPitch })
@@ -279,9 +295,20 @@ export function WalkthroughPlayer({
       rb.setNextKinematicRotation({ x: qx, y: qy, z: qz, w: qw })
     }
     speed.current = Math.hypot(mv.x, mv.y, mv.z) / dt
+    stepsAtSpawn.current += 1
     void prevYaw
   })
 
+  // acceptance A2: the first frame drawn from the body's own position AFTER the
+  // physics world stepped with it (two steps: the spawn pose is applied in
+  // the first). A finite position is the only thing asked of the
+  // coordinates — the origin is a valid place.
+  const announceFirstFrame = (at: { x: number; y: number; z: number }) => {
+    if (announcedFirstFrame.current || stepsAtSpawn.current < 2) return
+    if (!Number.isFinite(at.x) || !Number.isFinite(at.y) || !Number.isFinite(at.z)) return
+    announcedFirstFrame.current = true
+    onFirstFrame?.()
+  }
   // camera, avatar facing, eye point and telemetry follow the body each frame
   const anchor = useMemo(() => new Vector3(), [])
   const lookTarget = useMemo(() => new Vector3(), [])
@@ -307,6 +334,7 @@ export function WalkthroughPlayer({
       lookTarget.set(pose.lookAt[0], pose.lookAt[1], pose.lookAt[2])
       camera.lookAt(lookTarget)
       telemetry.write(t.x, t.y, t.z, heading.current, speed.current, mode)
+      announceFirstFrame(t)
       return
     }
     anchor.set(t.x, t.y + eyeOffset, t.z)
@@ -341,6 +369,7 @@ export function WalkthroughPlayer({
     lookTarget.set(pose.lookAt[0], pose.lookAt[1], pose.lookAt[2])
     camera.lookAt(lookTarget)
     telemetry.write(t.x, t.y, t.z, heading.current, speed.current, mode)
+    announceFirstFrame(t)
   })
 
   const halfHeight = Math.max(nav.bodyHeightM / 2 - nav.bodyRadiusM, 0.01)

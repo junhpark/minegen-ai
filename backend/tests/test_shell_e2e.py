@@ -4576,3 +4576,507 @@ def test_review_71_a_bound_as_it_is_typed_and_a_mine_without_assumptions_in_a_br
     for of, before_tree in mines_before.items():
         assert _tree(data_dir / "scenarios" / of) == before_tree, f"asking changed mine {of}"
     assert _tree(data_dir / "experiments") == store_before, "asking changed the experiment store"
+
+
+# --------------------------------------------------------------------------- #
+# acceptance A2 — Walk: ready before it shows a place or moves, and the way back
+# --------------------------------------------------------------------------- #
+
+WALK_HUD = '[data-testid="walk-hud"]'
+WALK_IS_READY = f'{WALK_HUD}[data-walk-ready="true"]'
+WALK_NOT_READY = f'{WALK_HUD}[data-walk-ready="false"]'
+WALK_PREPARING = '[data-testid="walk-preparing"]'
+WALK_POSITION = '[data-testid="walk-position"]'
+WALK_HELD_KEYS = '[data-testid="walk-held-keys"]'
+WALK_SCOPE = '[data-testid="walk-scope"]'
+WALK_BLOCKED = '[data-testid="walk-blocked"]'
+WALK_FAILED = '[data-testid="walk-failed"]'
+WALK_GO_TO_DAY = '[data-action="go-to-walkable-day"]'
+WALK_TELEPORT = 'select[aria-label="Teleport to level"]'
+#: the 4D day readout ("day 317.5 / 1095")
+DAY_JS = """() => {
+    const m = document.body.innerText.match(/day (\\d+\\.\\d) \\/ \\d+/)
+    return m === null ? null : Number(m[1])
+}"""
+#: a keyboard's auto-repeat, as Playwright sends it: a key-down of a key that is down
+KEY_REPEAT_MS = 80
+
+
+def _walk_place(page: Any) -> dict[str, int] | None:
+    """The place the Walk readout states, or None while it states none."""
+    text = page.locator(WALK_POSITION).inner_text()
+    m = re.search(r"E ([+-]?\d+) m\s+N ([+-]?\d+) m\s+RL (-?\d+) m\s+CH (\d+) m", text)
+    if m is None:
+        return None
+    return {"E": int(m[1]), "N": int(m[2]), "RL": int(m[3]), "CH": int(m[4])}
+
+
+def _wait_walk_ready(page: Any) -> dict[str, int]:
+    """Until the entry says it is ready AND its readout states a place."""
+    page.wait_for_selector(WALK_IS_READY, timeout=JOB_TIMEOUT_MS)
+    page.wait_for_function(WALK_READOUT_JS)
+    place = _walk_place(page)
+    assert place is not None
+    return place
+
+
+def _walk_at_rest(page: Any) -> dict[str, int]:
+    """The place once two readings half a second apart agree."""
+    previous = _walk_place(page)
+    for _ in range(20):
+        page.wait_for_timeout(500)
+        now = _walk_place(page)
+        if now == previous and now is not None:
+            return now
+        previous = now
+    raise AssertionError(f"the body never came to rest; last reading {previous}")
+
+
+def _hold_key(page: Any, code: str, ms: int, *, press: bool = True) -> None:
+    """Hold a key as a keyboard does: one key-down, then auto-repeats, for
+    ``ms``. ``press=False`` continues a hold that is already down. The key is
+    left DOWN — the caller releases it."""
+    if press:
+        page.keyboard.down(code)
+    for _ in range(max(1, ms // KEY_REPEAT_MS)):
+        page.wait_for_timeout(KEY_REPEAT_MS)
+        page.keyboard.down(code)  # a key that is down: repeat = true
+
+
+def _walk_forward(page: Any, ms: int = 2000) -> tuple[dict[str, int], dict[str, int]]:
+    """A NEW press of W for ``ms``: the place before it and at rest after it."""
+    before = _walk_at_rest(page)
+    _hold_key(page, "KeyW", ms)
+    page.keyboard.up("KeyW")
+    return before, _walk_at_rest(page)
+
+
+def _minimal_glb() -> bytes:
+    """A valid binary glTF of one triangle — a mesh file, but not one with the
+    structure the Walk collision is built from (no named ramp segments)."""
+    import struct
+
+    positions = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+    indices = struct.pack("<3H", 0, 1, 2) + b"\x00\x00"
+    binary = positions + indices
+    document = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0, "name": "not-a-ramp"}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+        "buffers": [{"byteLength": len(binary)}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": 36, "target": 34962},
+            {"buffer": 0, "byteOffset": 36, "byteLength": 6, "target": 34963},
+        ],
+        "accessors": [
+            {
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": 3,
+                "type": "VEC3",
+                "min": [0, 0, 0],
+                "max": [1, 1, 0],
+            },
+            {"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"},
+        ],
+    }
+    text = json.dumps(document).encode()
+    text += b" " * (-len(text) % 4)
+    total = 12 + 8 + len(text) + 8 + len(binary)
+    return (
+        struct.pack("<4sII", b"glTF", 2, total)
+        + struct.pack("<I4s", len(text), b"JSON")
+        + text
+        + struct.pack("<I4s", len(binary), b"BIN\x00")
+        + binary
+    )
+
+
+@pytest.fixture(scope="module")
+def walk_mine(stack: dict[str, Any]) -> dict[str, Any]:
+    """A small scheduled mine with its RAMP tunnel mesh and NO level
+    development mesh: the ramp has its turnout openings, and nothing is
+    walkable behind them. The Walk tests read it and never change it."""
+    name = "Acceptance Walk mine"
+    sid = _planned_mine(stack, name, economics=False)
+    status, report = _api_call(stack, "POST", f"/scenarios/{sid}/design/tunnel?sync=true")
+    assert status == 200 and report["status"] == "SUCCESS", report
+    turnouts = report["junctions"]["byType"].get("RAMP_ACCESS", 0)
+    assert turnouts > 0, report["junctions"]
+    return {"name": name, "sid": sid, "turnouts": turnouts}
+
+
+def test_a2_a_walk_entry_prepares_then_moves_on_a_new_key_and_stays_in_the_ramp(
+    chromium: Any, production: dict[str, Any], walk_mine: dict[str, Any]
+) -> None:
+    """Acceptance A2 (I03) in a real browser — WebGL and the physics engine:
+    while the entry prepares (its runtime chunk HELD) there is a stage, no
+    place, and no key is acted on; a key held since then moves nothing after
+    the entry is ready; a new press moves the body and a release stops it; a
+    ramp without a level development mesh says so and keeps the body in the
+    ramp at a turnout; three more entries each start from nothing."""
+    with _fresh_page(chromium, production) as (page, errors):
+        gate = _ChunkGate(page, production["chunks"]["walk"], "hold")
+        _open_saved(page, production["web"], walk_mine["name"], "SCHEDULE", "DONE")
+        page.wait_for_selector(f"{VIEW.format('WALK')}:enabled")
+        assert page.locator(WALK_BLOCKED).count() == 0  # nothing blocks a static entry
+        # the runtime is asked for as soon as the mine is walkable, and is held:
+        # the entry below waits for that same answer
+        gate.wait_requested(page)
+        page.click(VIEW.format("WALK"))
+        # -- preparing: a stage, no place, nothing to go to -------------------------- #
+        page.wait_for_selector(WALK_NOT_READY)
+        preparing = page.locator(WALK_PREPARING)
+        preparing.wait_for()
+        assert preparing.get_attribute("data-walk-stage") == "LOADING"
+        assert "Loading the Walk runtime and the mesh files" in preparing.inner_text()
+        assert "Keys pressed now are not acted on" in preparing.inner_text()
+        assert page.locator(WALK_POSITION).inner_text() == "No position yet"
+        assert page.evaluate(WALK_READOUT_JS) is False  # no "RL … CH …" anywhere on the page
+        if page.locator(WALK_TELEPORT).count():
+            assert page.locator(WALK_TELEPORT).is_disabled()
+        # -- a key pressed now, and held --------------------------------------------- #
+        _hold_key(page, "KeyW", SETTLE_MS)
+        assert page.locator(WALK_NOT_READY).count() == 1
+        assert page.locator(WALK_POSITION).inner_text() == "No position yet"
+        # -- the chunk arrives: ready, at the start point, and the held key moves nothing
+        gate.allow()
+        spawn = _wait_walk_ready(page)
+        assert page.locator(WALK_PREPARING).count() == 0
+        _hold_key(page, "KeyW", SETTLE_MS, press=False)
+        assert _walk_place(page) == spawn, "a key held from before the entry was ready moved it"
+        held = page.locator(WALK_HELD_KEYS)
+        held.wait_for()
+        assert "Release the key and press it again to move" in held.inner_text()
+        page.keyboard.up("KeyW")
+        held.wait_for(state="detached")
+        assert _walk_at_rest(page) == spawn
+        # -- a new press moves, a release stops ------------------------------------- #
+        start, walked = _walk_forward(page)
+        assert start == spawn
+        assert walked["CH"] >= start["CH"] + 3, (start, walked)
+        page.wait_for_timeout(SETTLE_MS)
+        assert _walk_place(page) == walked, "the body kept moving after the key was released"
+        # -- only the ramp: said, and true at a turnout ------------------------------ #
+        scope = page.locator(WALK_SCOPE)
+        assert scope.get_attribute("data-walk-scope") == "RAMP_ONLY"
+        assert "the openings onto the levels are closed" in scope.inner_text()
+        teleport = page.locator(WALK_TELEPORT)
+        turnout = teleport.locator("option", has_text="Turnout").first.get_attribute("value")
+        assert turnout is not None
+        for side in ("KeyA", "KeyD"):
+            teleport.select_option(turnout)
+            # a focused select keeps its keys: the keyboard goes back to the page
+            page.evaluate("document.activeElement && document.activeElement.blur()")
+            at_turnout = _walk_at_rest(page)
+            # into the turnout window, then sideways against its opening
+            _hold_key(page, "KeyW", 2500)
+            page.keyboard.up("KeyW")
+            inside = _walk_at_rest(page)
+            assert inside["CH"] > at_turnout["CH"], (at_turnout, inside)
+            _hold_key(page, side, 5000)
+            page.keyboard.up(side)
+            after = _walk_at_rest(page)
+            # through an opening with nothing behind it the body FELL (RL dropped without end)
+            assert abs(after["RL"] - inside["RL"]) <= 3, (side, inside, after)
+            assert abs(after["CH"] - inside["CH"]) <= 40, (side, inside, after)
+        # -- three more entries: each prepares, is ready at the start point and moves - #
+        for _ in range(3):
+            page.click(VIEW.format("3D"))
+            page.wait_for_selector(f"{VIEW.format('3D')}[aria-pressed='true']")
+            assert page.locator(WALK_HUD).count() == 0
+            page.keyboard.press("KeyW")  # outside Walk the key is nobody's
+            page.click(VIEW.format("WALK"))
+            again = _wait_walk_ready(page)
+            assert again == spawn, (again, spawn)
+            start, walked = _walk_forward(page, 1200)
+            assert walked["CH"] > start["CH"], (start, walked)
+        page.click(VIEW.format("3D"))
+        page.wait_for_selector(f"{VIEW.format('3D')}[aria-pressed='true']")
+        assert page.locator(WALK_FAILED).count() == 0
+        _assert_shell_alive_with_mine(page, "after four Walk entries")
+        assert errors == [], errors
+
+
+def test_a2_walk_from_4d_opens_at_a_walkable_day_and_returns_to_the_day_it_left(
+    chromium: Any, production: dict[str, Any], walk_mine: dict[str, Any]
+) -> None:
+    """Acceptance A2 (I01) — from 4D: a day before the first complete ramp
+    segment says why Walk is closed, as text, and offers the first day it
+    opens; the snapshot is ONE day — playback stops at it, and leaving Walk
+    returns to that day (the geometry, the figures and the readout of it),
+    at the first, a middle and the last day."""
+    with _fresh_page(chromium, production) as (page, errors):
+        _open_saved(page, production["web"], walk_mine["name"], "SCHEDULE", "DONE")
+        page.click(VIEW.format("4D"))
+        page.wait_for_selector('[data-testid="timeline-day"]')
+        assert page.evaluate(DAY_JS) == 0
+        # -- the first day: closed, with the reason and the way in -------------------- #
+        blocked = page.locator(WALK_BLOCKED)
+        blocked.wait_for()
+        assert page.locator(VIEW.format("WALK")).is_disabled()
+        assert blocked.get_attribute("data-reason") == "NO_COMPLETED_SEGMENT"
+        assert "No completed decline segment is available at this day." in blocked.inner_text()
+        go = page.locator(WALK_GO_TO_DAY)
+        first = float(str(go.get_attribute("data-day")))
+        assert first > 0
+        # the button's lettering is upper-cased by its style
+        assert (
+            f"GO TO DAY {first:.1f}, THE FIRST DAY WALK CAN BE ENTERED" in go.inner_text().upper()
+        )
+        go.click()
+        page.wait_for_selector(f"{VIEW.format('WALK')}:enabled")
+        blocked.wait_for(state="detached")
+        assert page.evaluate(DAY_JS) == round(first, 1)
+
+        def walk_and_return(expected_day: float) -> None:
+            page.click(VIEW.format("WALK"))
+            spawn = _wait_walk_ready(page)
+            # the snapshot the HUD names is the day that was left
+            assert f"Day {expected_day:.1f}" in page.locator(WALK_HUD).inner_text()
+            start, walked = _walk_forward(page, 1200)
+            assert start == spawn and walked["CH"] > start["CH"], (spawn, start, walked)
+            page.click(VIEW.format("4D"))
+            page.wait_for_selector('[data-testid="timeline-day"]')
+            assert page.evaluate(DAY_JS) == expected_day
+            # and it stays there: nothing plays on, nothing restarts
+            page.wait_for_timeout(SETTLE_MS)
+            assert page.evaluate(DAY_JS) == expected_day
+
+        walk_and_return(round(first, 1))
+        # -- a middle day, entered WHILE the schedule plays ---------------------------- #
+        end = float(str(page.locator('[data-testid="timeline-day"]').get_attribute("max")))
+        page.evaluate(SET_DAY_JS, (first + end) / 2)
+        page.click('[data-testid="timeline-play"]')
+        page.wait_for_function(f"() => ({DAY_JS})() > {(first + end) / 2 + 0.2}")
+        page.click(VIEW.format("WALK"))
+        _wait_walk_ready(page)
+        snapshot = re.search(r"Day (\d+\.\d)", page.locator(WALK_HUD).inner_text())
+        assert snapshot is not None
+        middle = float(snapshot[1])
+        page.click(VIEW.format("4D"))
+        page.wait_for_selector('[data-testid="timeline-day"]')
+        assert page.evaluate(DAY_JS) == middle
+        page.wait_for_timeout(SETTLE_MS)
+        assert page.evaluate(DAY_JS) == middle, "the schedule played on after Walk"
+        # -- the last day ------------------------------------------------------------ #
+        _scrub_to_last_day(page)
+        last = page.evaluate(DAY_JS)
+        assert last == round(end, 1)
+        walk_and_return(last)
+        # the day belongs to the schedule, not to the control: 3D and back keeps it
+        page.click(VIEW.format("3D"))
+        page.wait_for_selector(f"{VIEW.format('3D')}[aria-pressed='true']")
+        page.click(VIEW.format("4D"))
+        page.wait_for_selector('[data-testid="timeline-day"]')
+        assert page.evaluate(DAY_JS) == last
+        assert errors == [], errors
+
+
+@pytest.mark.parametrize("fault", ["refused", "not-a-ramp"])
+def test_a2_a_walk_entry_whose_mesh_cannot_be_used_says_why_and_returns(
+    chromium: Any, production: dict[str, Any], walk_mine: dict[str, Any], fault: str
+) -> None:
+    """Acceptance A2 (I03) — the ramp mesh file REFUSED, or answered with a
+    mesh that is not a ramp: the entry ends where it stopped with the reason,
+    the view returns to 3D with its canvas and shell, every entry is a new
+    attempt; with the file back the same entry is walked."""
+    state = {"fault": True}
+
+    def answer(route: Any) -> None:
+        if not state["fault"]:
+            route.continue_()
+        elif fault == "refused":
+            route.abort()
+        else:
+            route.fulfill(status=200, content_type="model/gltf-binary", body=_minimal_glb())
+
+    with _fresh_page(chromium, production) as (page, errors):
+        page.route("**/design/tunnel/mesh.glb*", answer)
+        _open_saved(page, production["web"], walk_mine["name"], "SCHEDULE", "DONE")
+        page.wait_for_selector(f"{VIEW.format('WALK')}:enabled")
+        failed = page.locator(WALK_FAILED)
+        reason = "MESH_NOT_LOADED" if fault == "refused" else "RAMP_MESH_INVALID"
+        entries: list[str] = []
+        for _ in range(2):
+            page.click(VIEW.format("WALK"))
+            failed.wait_for(timeout=JOB_TIMEOUT_MS)
+            assert failed.get_attribute("data-reason") == reason
+            assert failed.get_attribute("data-stage") == "LOADING"
+            entries.append(str(failed.get_attribute("data-entry")))
+            said = failed.inner_text()
+            assert "WALK COULD NOT BE STARTED" in said.upper()
+            assert "It stopped at this step: Loading the Walk runtime and the mesh files" in said
+            assert "The view is back where Walk was entered from." in said
+            # back in 3D, with its canvas, and nothing of Walk left over
+            assert _pressed_view(page) == "3D"
+            assert page.locator("canvas").count() == 1
+            assert page.locator(WALK_HUD).count() == 0
+            _assert_shell_alive_with_mine(page, f"after a failed Walk entry ({fault})")
+            # the notice can be closed; the next entry is a new one
+            failed.locator('[data-action="dismiss"]').click()
+            failed.wait_for(state="detached")
+        assert entries[0] != entries[1], entries
+        page.click(VIEW.format("WALK"))
+        failed.wait_for(timeout=JOB_TIMEOUT_MS)
+        if fault == "refused":
+            # the connection is back: the entry the notice offers is walked
+            state["fault"] = False
+            failed.locator('[data-action="retry"]').click()
+            spawn = _wait_walk_ready(page)
+            assert failed.count() == 0
+            start, walked = _walk_forward(page, 1200)
+            assert start == spawn and walked["CH"] > start["CH"], (spawn, start, walked)
+            # a refused file is reported by the loader; nothing else went wrong
+            assert errors and all("Could not load" in e for e in errors), errors
+        else:
+            # a file that is not a ramp stays one (its address names its content):
+            # the notice names the remedy, and nothing was thrown
+            assert "Regenerate the ramp tunnel mesh" in failed.inner_text()
+            assert errors == [], errors
+
+
+# --------------------------------------------------------------------------- #
+# acceptance A3 — production support is told before production is asked for
+# --------------------------------------------------------------------------- #
+
+PRODUCTION_SUPPORT = '[data-testid="production-support-notice"]'
+SCHEDULE_SUPPORT = '[data-testid="schedule-support-notice"]'
+METHOD_SUPPORT = '[data-testid="method-production-support"]'
+PRESET_SCOPE = '[data-testid="preset-production-scope"]'
+
+
+@pytest.fixture(scope="module")
+def warped_mine(stack: dict[str, Any]) -> dict[str, Any]:
+    """RANDOM_WARPED_VEIN seed 301 with one fault under Cut & Fill, designed
+    through everything that IS supported for it: world, mine layout, level
+    development, network and capability graph."""
+    status, document = _api_call(
+        stack,
+        "POST",
+        "/scenarios/realize",
+        {"preset": "RANDOM_WARPED_VEIN", "seed": 301, "faultCount": 1},
+    )
+    assert status == 200, document
+    name = "Acceptance warped vein"
+    document["name"] = name
+    document["mining"]["method"] = "CUT_AND_FILL"
+    document["mining"]["methodParameters"] = None
+    status, created = _api_call(stack, "POST", "/scenarios", document)
+    assert status == 201, created
+    sid = str(created["id"])
+    assert _api_call(stack, "POST", f"/scenarios/{sid}/world/generate")[0] == 200
+    _to_levels(stack, sid)
+    for step in ("network/generate", "design/capability-graph"):
+        status, out = _api_call(stack, "POST", f"/scenarios/{sid}/{step}")
+        assert status == 200 and out["status"] == "SUCCESS", (step, out)
+    return {"name": name, "sid": sid, "dir": stack["data_dir"] / "scenarios" / sid}
+
+
+def test_a3_a_warped_vein_mine_keeps_its_design_and_is_told_why_production_is_closed(
+    chromium: Any, production: dict[str, Any], stack: dict[str, Any], warped_mine: dict[str, Any]
+) -> None:
+    """Acceptance A3 (I04) — a mine whose orebody the method generates no
+    production for: a direct production request answers the PRODUCTION
+    stage's own refusal and writes nothing; in the browser the design it has
+    stays done and usable, and the Production card, the Schedule card and the
+    method card say — before anything is asked for, in English and in Korean
+    — why production is closed. Choosing such a preset says it beforehand."""
+    sid = warped_mine["sid"]
+    before = _tree(warped_mine["dir"])
+    status, body = _api_call(stack, "POST", f"/scenarios/{sid}/design/production")
+    assert status == 422, body
+    detail = body["detail"]
+    assert detail["code"] == "PRODUCTION_UNSUPPORTED_FOR_OREBODY", detail
+    assert detail["stage"] == "PRODUCTION"
+    assert detail["support"]["orebodyType"] == "WARPED_VEIN"
+    assert detail["support"]["method"] == "CUT_AND_FILL"
+    assert detail["support"]["supportedOrebodyTypes"] == ["TABULAR"]
+    assert detail["support"]["blockedStages"] == ["PRODUCTION", "SCHEDULE"]
+    assert "legacy" not in detail["message"].lower() and "Phase" not in detail["message"]
+    # the refusal wrote nothing: layout, levels, network and capability graph are what they were
+    assert _tree(warped_mine["dir"]) == before
+    status, table = _api_call(stack, "GET", "/mining/production-support")
+    assert status == 200 and table["presetOrebodyTypes"]["RANDOM_WARPED_VEIN"] == "WARPED_VEIN"
+
+    with _fresh_page(chromium, production) as (page, errors):
+        asked: list[str] = []
+        page.on(
+            "request",
+            lambda r: asked.append(r.url) if r.method == "POST" and "/design/" in r.url else None,
+        )
+        _open_saved(page, production["web"], warped_mine["name"], "CAPABILITY", "DONE")
+        glyphs = _glyphs(page)
+        for stage in ("SCENARIO", "LAYOUT", "LEVELS", "NETWORK", "CAPABILITY"):
+            assert glyphs[stage] == "DONE", (stage, glyphs)
+        # -- the Production card: closed, with the reason and the choice -------------- #
+        _click_stage(page, "PRODUCTION")
+        notice = page.locator(PRODUCTION_SUPPORT)
+        notice.wait_for()
+        assert notice.get_attribute("data-code") == "PRODUCTION_UNSUPPORTED_FOR_OREBODY"
+        said = notice.inner_text()
+        assert (
+            "This orebody (WARPED_VEIN) supports the layout and the level design. Cut & Fill "
+            "production geometry can be generated for TABULAR orebodies only." in said
+        )
+        page.wait_for_function(
+            "selector => document.querySelector(selector).innerText.includes('To plan production')",
+            arg=PRODUCTION_SUPPORT,
+        )
+        said = notice.inner_text()
+        assert "Baseline (fixed reference mine)" in said and "Randomized · tabular orebody" in said
+        button = _controls(page, "Not available for this orebody")
+        assert button.count() == 1 and button.is_disabled()
+        assert _controls(page, "Generate Cut & Fill").count() == 0
+        assert _primaries(page) == 0  # nothing to do here is offered as the next step
+        # -- the Schedule card, and the method card ----------------------------------- #
+        _click_stage(page, "SCHEDULE")
+        schedule = page.locator(SCHEDULE_SUPPORT)
+        schedule.wait_for()
+        assert (
+            "The schedule is built from the production plan, and Cut & Fill has none for this "
+            "orebody (WARPED_VEIN)." in schedule.inner_text()
+        )
+        assert _controls(page, "Schedule development").is_disabled()
+        _click_stage(page, "METHOD")
+        method = page.locator(METHOD_SUPPORT)
+        method.wait_for()
+        assert method.get_attribute("data-code") == "PRODUCTION_UNSUPPORTED_FOR_OREBODY"
+        # the method can still be chosen: the selector is not closed with the production
+        assert page.locator('[data-testid="mining-method-select"]').is_enabled()
+        # -- in Korean ---------------------------------------------------------------- #
+        page.click('[data-testid="locale-switch"] [data-locale="ko"]')
+        _click_stage(page, "PRODUCTION")
+        korean = page.locator(PRODUCTION_SUPPORT).inner_text()
+        assert (
+            "현재 이 광체(굴곡 맥상)는 배치와 레벨 설계를 지원합니다." in korean
+            and "생산 형상은 판상 광체에서만 생성할 수 있습니다." in korean
+        ), korean
+        assert _controls(page, "이 광체에서는 사용할 수 없음").is_disabled()
+        page.click('[data-testid="locale-switch"] [data-locale="en"]')
+        # -- the design that IS supported still works: the ramp can be walked --------- #
+        status, report = _api_call(stack, "POST", f"/scenarios/{sid}/design/tunnel?sync=true")
+        assert status == 200 and report["status"] == "SUCCESS", report
+        # -- choosing such a preset says it before a mine exists ---------------------- #
+        _click_stage(page, "SCENARIO")
+        form = page.locator('[data-testid="setup-form"]')
+        preset = form.locator("select").first
+        scope = page.locator(PRESET_SCOPE)
+        preset.select_option("BASELINE")
+        assert scope.count() == 0
+        preset.select_option("RANDOM_WARPED_VEIN")
+        scope.wait_for()
+        assert (
+            "An orebody of this type (WARPED_VEIN) supports the layout, the level design, the "
+            "network and the excavation. Production and the schedule are not available for it"
+            in scope.inner_text()
+        )
+        preset.select_option("RANDOM_TABULAR")
+        scope.wait_for(state="detached")
+        # nothing in this walk asked the server to generate anything
+        assert asked == [], asked
+        assert errors == [], errors
+    after = _tree(warped_mine["dir"])
+    assert {k: v for k, v in after.items() if "tunnel_mesh" not in k} == before

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from minegen.core.enums import MiningMethodType
+from minegen.core.enums import MiningMethodType, OrebodyType
 from minegen.levels.models import ProductionDevelopment
 from minegen.mining.methods.contracts import (
     ImplementationStatus,
@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 
 class UnsupportedMethodPlan:
     implementation_status: ImplementationStatus = "UNSUPPORTED_METHOD"
+    #: a reserved method generates production for no orebody
+    production_orebody_types: frozenset[OrebodyType] = frozenset()
 
     def __init__(self, method: MiningMethodType, display_name: str) -> None:
         self.method = method

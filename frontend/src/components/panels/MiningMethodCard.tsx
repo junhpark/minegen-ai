@@ -24,6 +24,7 @@ import {
   withFillCycleMode,
   withFillCycleValue,
 } from './miningDraft'
+import { productionSupportNotice, wordedText } from '@/components/panels/productionSupport'
 import { tr } from '@/i18n/t'
 
 const STOPING_DIRECTION_LABEL: Record<StopingDirection, string> = {
@@ -74,6 +75,13 @@ export function MiningMethodCard({ summary, identity, pending, enabled, onApply 
   const implemented =
     (selected?.implementationStatus ?? summary.implementationStatus) === 'IMPLEMENTED'
   const activeImplemented = summary.implementationStatus === 'IMPLEMENTED'
+  // acceptance A3: the backend's verdict for the method in the selector on
+  // this scenario's orebody (an implemented method that generates no
+  // production for it); a reserved method has its own line above
+  const selectedClosed =
+    implemented && selected?.productionSupport?.code === 'PRODUCTION_UNSUPPORTED_FOR_OREBODY'
+      ? productionSupportNotice(selected.productionSupport)
+      : null
   const dirty = miningDraftIsDirty(draft, persisted)
   const num = (label: string, value: number, set: (v: number) => void, step = 1) => (
     <label key={label} className="block">
@@ -170,6 +178,16 @@ export function MiningMethodCard({ summary, identity, pending, enabled, onApply 
             <p className="text-[10px] text-mute">
               {selected.displayName} is not implemented: applying it designs level access and the
               generic drift only — it has no production parameters.
+            </p>
+          ) : null}
+          {selectedClosed ? (
+            // acceptance A3: said when the method is CHOSEN, before it is applied
+            <p
+              className="text-[10px] leading-relaxed text-warn"
+              data-testid="method-production-support"
+              data-code={selected?.productionSupport?.code}
+            >
+              {wordedText(selectedClosed, tr)}
             </p>
           ) : null}
           <div className="grid grid-cols-2 gap-1.5" data-testid="mining-parameters">

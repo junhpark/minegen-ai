@@ -55,6 +55,7 @@ import type {
   ResetResult,
   SensorPayload,
   ShaftsPayload,
+  ProductionSupportTable,
   ShaftMeshReport,
   CollarSuggestion,
   SliceAxis,
@@ -213,6 +214,9 @@ async function requestNoContent(path: string, init: RequestInit): Promise<void> 
 export const api = {
   health: () => request<HealthResponse>('/health'),
   listScenarios: () => request<ScenarioSummary[]>('/scenarios'),
+  /** acceptance A3: which mining methods generate production for which
+   * orebody types, and the orebody type of every preset (read-only) */
+  getProductionSupport: () => request<ProductionSupportTable>('/mining/production-support'),
   /** hardening PR-2 H4: the baked demo catalogue (a demo is then OPENED
    * through the ordinary scenario routes, read-only in place) */
   listDemos: () => request<DemoCatalog>('/demos'),

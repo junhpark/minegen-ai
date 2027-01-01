@@ -21,6 +21,7 @@ from minegen.config import CANONICAL_COORDINATE_SYSTEM
 from minegen.core.enums import MiningMethodType
 from minegen.core.models import METHOD_PARAMETER_CLASSES, Scenario
 from minegen.mining.methods.registry import all_plans, plan_for
+from minegen.mining.methods.support import production_support
 from minegen.mining.models import (
     CutFillPayload,
     RoomPillarPayload,
@@ -180,10 +181,15 @@ def mining_method_summary(scenario: Scenario) -> dict[str, Any]:
     mining = scenario.mining
     plan = plan_for(mining.method)
     mp = mining.method_parameters
+    orebody_type = scenario.orebody.orebody_type
     return {
         "method": mining.method.value,
         "displayName": plan.display_name,
         "implementationStatus": plan.implementation_status,
+        # acceptance A3: whether THIS method generates production for THIS
+        # orebody type — the registry's verdict, read by the production and
+        # schedule controls before anything is asked for
+        "productionSupport": production_support(orebody_type, mining.method).to_payload(),
         "sublevelInterval": float(mining.sublevel_interval),
         "stopeLength": float(mining.stope_length),
         "minimumPillar": float(mining.minimum_pillar),
@@ -196,6 +202,9 @@ def mining_method_summary(scenario: Scenario) -> dict[str, Any]:
                 "implementationStatus": p.implementation_status,
                 "productionKind": _production_kind(m),
                 "defaultParameters": _default_parameters(m),
+                # … and the same verdict for every method a user may switch to,
+                # for the orebody of this scenario
+                "productionSupport": production_support(orebody_type, m).to_payload(),
             }
             for m, p in all_plans().items()
         ],

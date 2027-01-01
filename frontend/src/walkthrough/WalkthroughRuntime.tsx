@@ -48,6 +48,7 @@ import { resolveWalkthroughAssets } from './interactableAssets'
 import { WalkthroughAssetLayer } from './WalkthroughAssetLayer'
 import { WalkthroughInteraction } from './WalkthroughInteraction'
 import { WalkthroughDiagnostics } from './WalkthroughDiagnostics'
+import { isWalkReady, useWalkReadiness } from './walkReadiness'
 
 /** a level-entry teleport lands this far back inside the access, facing the
  * drift (clear of the entry's temporal plug and the drift wall) */
@@ -80,15 +81,19 @@ function DevelopmentRuntime(props: WalkthroughRuntimeProps & { developmentMeshUr
     props.scene.developmentMesh,
     developmentGeometry ? 'VALID' : 'MALFORMED',
   )
-  const { onGeometryError } = props
+  const { onGeometryError, entry } = props
   useEffect(() => {
-    if (composition.failClosed) onGeometryError()
-  }, [composition.failClosed, onGeometryError])
+    if (!composition.failClosed) return
+    useWalkReadiness.getState().fail(entry, 'DEVELOPMENT_MESH_INVALID')
+    onGeometryError()
+  }, [composition.failClosed, onGeometryError, entry])
   if (composition.failClosed || !developmentGeometry) return null
   return <WalkthroughRuntimeCore {...props} developmentGeometry={developmentGeometry} />
 }
 
 export interface WalkthroughRuntimeProps {
+  /** acceptance A2: the Walk entry this mount belongs to (`walkReadiness.ts`) */
+  entry: number
   meshUrl: string
   /** Phase 20D.2: STATIC_FINAL development GLB (null = ramp-only walkthrough) */
   developmentMeshUrl: string | null
@@ -125,6 +130,7 @@ export function WalkthroughRuntime(props: WalkthroughRuntimeProps) {
  * ephemeral and unmounts cleanly with the physics world.
  */
 function WalkthroughRuntimeCore({
+  entry,
   meshUrl,
   scene,
   context,
@@ -323,10 +329,18 @@ function WalkthroughRuntimeCore({
     ramp.tunnelHeight > 0
   // Phase 20D.2 (rule 187): every RAMP_ACCESS aperture the ramp GLB carries
   // is closed on the active segments by ephemeral wall-line barriers; an
-  // aperture that cannot be located fails the temporal session closed
+  // aperture that cannot be located fails the temporal session closed.
+  // Acceptance A2: a STATIC_FINAL walk WITHOUT the development mesh (none
+  // generated yet, being generated, failed) is the same situation — the ramp
+  // GLB has its turnout apertures and nothing is collided behind them, so a
+  // body stepped through a wall into uncollided void. The same barriers
+  // close them; with the development mesh mounted nothing changes (the
+  // apertures are real doorways, rule 187)
+  const rampOnlyStatic = !temporal && developmentGeometry === null
+  const declaredApertures = planJunctions?.byType?.RAMP_ACCESS ?? 0
   const containment = useMemo(
     () =>
-      temporal && policy && rampUsable
+      (temporal || (rampOnlyStatic && declaredApertures > 0)) && policy && rampUsable
         ? resolveApertureContainment(
             planJunctions,
             planAccesses,
@@ -336,7 +350,18 @@ function WalkthroughRuntimeCore({
             openLevelIds,
           )
         : null,
-    [temporal, policy, rampUsable, planJunctions, planAccesses, planSmoothed, ramp, openLevelIds],
+    [
+      temporal,
+      rampOnlyStatic,
+      declaredApertures,
+      policy,
+      rampUsable,
+      planJunctions,
+      planAccesses,
+      planSmoothed,
+      ramp,
+      openLevelIds,
+    ],
   )
   const temporalInvalid =
     temporal &&
@@ -345,9 +370,54 @@ function WalkthroughRuntimeCore({
       (plan !== null && plan.status !== 'VALID') ||
       (containment !== null && containment.status === 'INVALID') ||
       (devPlan !== null && devPlan.status === 'INVALID'))
+  // a ramp-only static walk whose declared openings cannot be closed (no
+  // usable ramp dimensions, a turnout that is not on the centerline) is not
+  // walked with holes in its walls
+  const openingsUnclosed =
+    rampOnlyStatic &&
+    declaredApertures > 0 &&
+    (!rampUsable || containment === null || containment.status === 'INVALID')
+  // acceptance A2: WHY the entry cannot be walked is recorded before Walk is
+  // left; a geometry that is valid moves the entry on to its physics world
+  const failure =
+    runtime === null
+      ? ('RAMP_MESH_INVALID' as const)
+      : spawn === null
+        ? ('SPAWN_UNAVAILABLE' as const)
+        : temporalInvalid
+          ? ('SNAPSHOT_INVALID' as const)
+          : openingsUnclosed
+            ? ('OPENINGS_NOT_CLOSED' as const)
+            : null
+  const failureDetail =
+    temporalInvalid || openingsUnclosed
+      ? ((plan && plan.status !== 'VALID' ? plan.reason : null) ??
+        (temporal && snapshotDay === null ? 'no snapshot day' : null) ??
+        (!rampUsable ? 'scenario ramp dimensions are unavailable' : null) ??
+        (containment && containment.status === 'INVALID' ? containment.reason : null) ??
+        (devPlan && devPlan.status === 'INVALID' ? devPlan.reason : null))
+      : null
   useEffect(() => {
-    if (runtime === null || spawn === null || temporalInvalid) onGeometryError()
-  }, [runtime, spawn, temporalInvalid, onGeometryError])
+    if (failure === null) {
+      useWalkReadiness.getState().reach(entry, context, 'PHYSICS', performance.now())
+      return
+    }
+    useWalkReadiness.getState().fail(entry, failure, failureDetail)
+    onGeometryError()
+  }, [failure, failureDetail, entry, context, onGeometryError])
+  const ready = useWalkReadiness((s) => isWalkReady(s.state, entry))
+  const onHeldKeys = useCallback(
+    (held: boolean) => useWalkReadiness.getState().setHeldKeys(entry, held),
+    [entry],
+  )
+  const onSpawned = useCallback(
+    () => useWalkReadiness.getState().reach(entry, context, 'SPAWN', performance.now()),
+    [entry, context],
+  )
+  const onFirstFrame = useCallback(
+    () => useWalkReadiness.getState().ready(entry, context, performance.now()),
+    [entry, context],
+  )
 
   useEffect(
     () => () => {
@@ -407,13 +477,15 @@ function WalkthroughRuntimeCore({
     [focusById, onFocusChange],
   )
 
-  if (!runtime || !spawn || !policy || temporalInvalid) return null
+  if (!runtime || !spawn || !policy || temporalInvalid || openingsUnclosed) return null
   return (
     <>
       <WalkthroughControls
         keyState={keyState}
         inspectTrigger={inspectTrigger}
         allowInspect={!temporal}
+        ready={ready}
+        onHeldKeys={onHeldKeys}
         onReset={reset}
         onInspect={inspect}
         onNavigationMode={setNavigationMode}
@@ -443,7 +515,7 @@ function WalkthroughRuntimeCore({
         {developmentGeometry && temporal && devSelection ? (
           <DevelopmentColliderSet geometry={developmentGeometry} selection={devSelection} />
         ) : null}
-        {temporal && containment && containment.pieces.length > 0 ? (
+        {containment && containment.pieces.length > 0 ? (
           <ApertureBarrierSet pieces={containment.pieces} />
         ) : null}
         {temporal && devPlan && devPlan.status === 'VALID' && devPlan.plugs.length > 0 ? (
@@ -469,6 +541,8 @@ function WalkthroughRuntimeCore({
           eyeRef={eyeRef}
           lampRef={lampRef}
           cameraView={cameraView}
+          onSpawned={onSpawned}
+          onFirstFrame={onFirstFrame}
         />
       </Physics>
     </>

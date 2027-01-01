@@ -49,6 +49,7 @@ export function MinimapOverlay({
   activeSegmentIds,
   activePieceIds,
   telemetry,
+  ready = true,
 }: {
   scene: WorldScene
   /** TIMELINE_SNAPSHOT: the ACTIVE ramp prefix; null = every segment */
@@ -56,6 +57,10 @@ export function MinimapOverlay({
   /** TIMELINE_SNAPSHOT: the ACTIVE development pieces; null = every piece */
   activePieceIds: ReadonlySet<string> | null
   telemetry: WalkthroughTelemetry
+  /** acceptance A2: the Walk entry is ready. Before that — and before the
+   * player has written a position of this entry — there is no place to
+   * show: the telemetry's initial zero vector read as "RL 0 m · CH 2491 m" */
+  ready?: boolean
 }) {
   const levels = useMemo(() => collectLevels(scene), [scene])
   const halfBand = useMemo(() => levelHalfBand(levels), [levels])
@@ -88,7 +93,20 @@ export function MinimapOverlay({
   const ladder = useMemo(() => buildLadderModel(levels, bandRl, surface), [levels, bandRl, surface])
 
   useEffect(() => {
+    /** no position of this entry exists yet: none is shown */
+    const showNoPosition = () => {
+      arrow.current?.setAttribute('opacity', '0')
+      if (levelLine.current) levelLine.current.textContent = tr('Preparing Walk')
+      if (modeLine.current) modeLine.current.textContent = ''
+      if (readout.current) readout.current.textContent = tr('No position yet')
+    }
+    // said at once, not at the first sample: the readout is never empty
+    if (!ready || !telemetry.valid) showNoPosition()
     const id = window.setInterval(() => {
+      if (!ready || !telemetry.valid) {
+        showNoPosition()
+        return
+      }
       const [e, n, rl] = telemetry.mine()
       const picked = pickLevel(rl, levels, halfBand)
       setLevel((prev) => (prev?.levelId === picked?.levelId ? prev : picked))
@@ -124,7 +142,7 @@ export function MinimapOverlay({
       }
     }, 125)
     return () => window.clearInterval(id)
-  }, [telemetry, levels, halfBand, model, ramp, ladder])
+  }, [telemetry, levels, halfBand, model, ramp, ladder, ready])
 
   const path = (xy: number[]) => {
     const d: string[] = []
@@ -253,6 +271,8 @@ export function MinimapOverlay({
       />
       <div
         ref={readout}
+        data-testid="walk-position"
+        data-walk-position={ready ? 'shown' : 'none'}
         className="readout whitespace-pre rounded-sm bg-rock-900/70 px-2 py-1 text-[10px] text-chalk-dim"
       />
     </div>

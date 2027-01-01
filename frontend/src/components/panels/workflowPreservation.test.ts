@@ -26,7 +26,10 @@ describe('the mine-development endpoints are unchanged', () => {
   it('calls exactly the declared generation endpoints — no more, no fewer', () => {
     // Phase 21B/C: the Longhole-only stopes route is replaced by the
     // method-generic production route, and the method card's apply action is
-    // the scenario PUT followed by world regeneration + a scene reload
+    // the scenario PUT followed by world regeneration + a scene reload.
+    // Acceptance A3: one READ is added — the registry's production-support
+    // table (which presets a closed production can be planned with); no
+    // generation endpoint is added or removed
     expect(unique(designPanel, /api\.[a-zA-Z0-9]+/g)).toEqual([
       'api.generateCapabilityGraph',
       'api.generateLevels',
@@ -36,6 +39,7 @@ describe('the mine-development endpoints are unchanged', () => {
       'api.generateShafts',
       'api.generateTimeline',
       'api.generateWorld',
+      'api.getProductionSupport',
       'api.getScene',
       'api.replaceScenario',
       'api.submitDevelopmentMesh',

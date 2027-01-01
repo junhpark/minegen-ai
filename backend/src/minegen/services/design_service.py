@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, ClassVar, TypeVar
 
 import numpy as np
 
@@ -78,6 +78,7 @@ from minegen.layout.search import LayoutV2Search
 from minegen.levels.builder import LevelDevelopmentBuilder, entries_from_level_accesses
 from minegen.levels.models import LevelsPayload
 from minegen.mining.methods.registry import plan_for
+from minegen.mining.methods.support import ProductionSupport, production_support
 from minegen.mining.models import (
     CutFillPayload,
     ProductionPayload,
@@ -174,6 +175,25 @@ class UnsupportedOrebodyError(RuntimeError):
     scenarios are valid for world generation/visualization; generalized
     layout is deferred to Phase 20 — Parametric Layout Family Search
     (rule 123, docs/roadmap.md)."""
+
+
+class ProductionUnsupportedForOrebodyError(RuntimeError):
+    """Acceptance A3: the scenario's mining method generates no production
+    geometry for the scenario's orebody type (``mining/methods/support.py``,
+    the registry's own declaration). Raised BEFORE the legacy evaluator and
+    before anything is generated or written; the refusal is the production
+    stage's own and carries the verdict."""
+
+    code: ClassVar[str] = "PRODUCTION_UNSUPPORTED_FOR_OREBODY"
+    http_status: ClassVar[int] = 422
+
+    def __init__(self, scenario_id: str, support: ProductionSupport) -> None:
+        super().__init__(f"scenario '{scenario_id}': {support.message}")
+        self.scenario_id = scenario_id
+        self.support = support
+
+    def wire_extras(self) -> dict[str, Any]:
+        return {"stage": "PRODUCTION", "support": self.support.to_payload()}
 
 
 class UnknownNetworkNodeError(LookupError):
@@ -1235,6 +1255,12 @@ class DesignService:
     def stopes_fingerprint(self, scenario_id: str) -> InputFingerprint:
         return self._fingerprint_of(scenario_id, STOPES_ARTIFACT)
 
+    def production_support(self, scenario_id: str) -> ProductionSupport:
+        """The registry's verdict for the STORED scenario's orebody type ×
+        mining method (acceptance A3). Reads the scenario document only."""
+        scenario = self.store.get(scenario_id)
+        return production_support(scenario.orebody.orebody_type, scenario.mining.method)
+
     def generate_production(self, scenario_id: str) -> ProductionPayload:
         """Synchronous production generation into the ONE active production
         artifact (Phase 09 rules 75–80, Phase 21B/C): consumes the validated
@@ -1243,6 +1269,14 @@ class DesignService:
         never silently substitute) and leaves tunnel / network untouched
         (rule 79). The persisted path stays ``derived/stopes.json``; the
         payload is the method's typed one."""
+        # acceptance A3: whether this method generates production for this
+        # orebody type is decided FIRST, from the registry's own declaration —
+        # before the prerequisite check, before the world is loaded and before
+        # anything is generated or written. (A reserved method keeps its typed
+        # FAILED payload below, rule 78 / 192.)
+        support = self.production_support(scenario_id)
+        if support.code == "PRODUCTION_UNSUPPORTED_FOR_OREBODY":
+            raise ProductionUnsupportedForOrebodyError(scenario_id, support)
         fingerprint = self.stopes_fingerprint(scenario_id)
         levels_payload = self.levels(scenario_id)  # 409 if not generated
         scenario, world, _ = self.evaluator(scenario_id)

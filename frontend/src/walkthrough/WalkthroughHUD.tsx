@@ -2,6 +2,7 @@ import { cabViewLabel, cabViewLegend, toggleCameraView, type WalkCameraView } fr
 import { NAVIGATION_MODES, type WalkthroughNavigationMode } from './navigation'
 import type { TeleportTarget } from './teleport'
 import { VEHICLE_PRESETS, isVehiclePresetId, type VehiclePresetId } from './vehicle'
+import { WALK_STAGES, WALK_STAGE_TEXT, type WalkStage } from './walkReadiness'
 import { tr } from '@/i18n/t'
 
 /**
@@ -55,6 +56,10 @@ export function WalkthroughHUD({
   teleportTargets = [],
   onTeleport,
   perfRef,
+  ready = true,
+  preparingStage = null,
+  heldKeys = false,
+  rampOnly = false,
 }: {
   focusedKind: 'MESH_ROUTER' | 'GAS_SENSOR' | null
   snapshotDay?: number | null
@@ -70,6 +75,16 @@ export function WalkthroughHUD({
   teleportTargets?: readonly TeleportTarget[]
   onTeleport?: (target: TeleportTarget) => void
   perfRef?: { current: HTMLDivElement | null }
+  /** acceptance A2: this Walk entry is ready — there is a position, and
+   * input is acted on */
+  ready?: boolean
+  /** the stage the entry is preparing in; null when it is not preparing */
+  preparingStage?: WalkStage | null
+  /** a movement key is held that went down before the entry was ready */
+  heldKeys?: boolean
+  /** no level development is collided in this walk: only the ramp is walked,
+   * and its openings onto the levels are closed */
+  rampOnly?: boolean
 }) {
   const temporal = snapshotDay !== null
   const cross = focusedKind ? 'bg-lamp' : 'bg-chalk/50'
@@ -80,8 +95,57 @@ export function WalkthroughHUD({
     legend.push(row)
     if (row[0] === 'IJKL') legend.push(['F', cabViewLegend(navigationMode)])
   }
+  const reached = preparingStage === null ? -1 : WALK_STAGES.indexOf(preparingStage)
   return (
-    <div className="pointer-events-none absolute inset-0">
+    <div
+      className="pointer-events-none absolute inset-0"
+      data-testid="walk-hud"
+      data-walk-ready={ready ? 'true' : 'false'}
+    >
+      {preparingStage !== null ? (
+        <div
+          className="readout absolute left-1/2 top-1/2 w-[300px] -translate-x-1/2 -translate-y-[calc(50%+56px)] rounded-sm bg-rock-900/90 px-3 py-2 text-[11px] leading-relaxed"
+          role="status"
+          aria-live="polite"
+          data-testid="walk-preparing"
+          data-walk-stage={preparingStage}
+        >
+          <div className="plate text-lamp">{tr('Preparing Walk')}</div>
+          <ol className="mt-1">
+            {WALK_STAGES.map((stage, i) => (
+              <li
+                key={stage}
+                className={i < reached ? 'text-ore' : i === reached ? 'text-chalk' : 'text-mute'}
+              >
+                {i < reached ? '✓' : i === reached ? '▸' : '·'} {tr(WALK_STAGE_TEXT[stage])}
+              </li>
+            ))}
+          </ol>
+          <div className="mt-1 text-mute">
+            {tr('There is no position yet. Keys pressed now are not acted on.')}
+          </div>
+        </div>
+      ) : null}
+      {ready && heldKeys ? (
+        <div
+          className="readout absolute bottom-16 left-1/2 -translate-x-1/2 rounded-sm bg-rock-900/90 px-3 py-1 text-[11px] text-warn"
+          role="status"
+          data-testid="walk-held-keys"
+        >
+          {tr('Walk is ready. Release the key and press it again to move.')}
+        </div>
+      ) : null}
+      {rampOnly ? (
+        <div
+          className="readout absolute left-1/2 top-3 max-w-[min(420px,60%)] -translate-x-1/2 rounded-sm bg-rock-900/80 px-3 py-1 text-center text-[11px] leading-snug text-chalk-dim"
+          data-testid="walk-scope"
+          data-walk-scope="RAMP_ONLY"
+        >
+          {tr(
+            'Ramp only: there is no level development mesh here, so the openings onto the levels are closed.',
+          )}
+        </div>
+      ) : null}
       <div className="absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2">
         <div className={`absolute left-1/2 top-0 h-full w-px -translate-x-1/2 ${cross}`} />
         <div className={`absolute left-0 top-1/2 h-px w-full -translate-y-1/2 ${cross}`} />
@@ -96,8 +160,9 @@ export function WalkthroughHUD({
         {teleportTargets.length > 0 && onTeleport ? (
           <select
             aria-label={tr('Teleport to level')}
-            className="plate rounded-sm bg-rock-900/80 px-1.5 py-0.5 text-[11px] text-chalk-dim"
+            className="plate rounded-sm bg-rock-900/80 px-1.5 py-0.5 text-[11px] text-chalk-dim disabled:opacity-40"
             value=""
+            disabled={!ready}
             onChange={(e) => {
               const t = teleportTargets.find((x) => x.id === e.target.value)
               if (t) onTeleport(t)

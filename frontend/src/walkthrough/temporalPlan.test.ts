@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { SmoothedDeclinePayload, TimelinePayload } from '@/types/scene'
 import type { TunnelRuntimeGeometry } from './tunnelRuntimeGeometry'
-import { resolveActiveRampIndices, resolveTemporalWalkthroughPlan } from './temporalPlan'
+import {
+  firstWalkableDay,
+  resolveActiveRampIndices,
+  resolveTemporalWalkthroughPlan,
+} from './temporalPlan'
 
 /** 3-segment decline: ramps complete at days 100 / 200 / 300. */
 function timeline(over: Partial<Record<number, unknown>> = {}): TimelinePayload {
@@ -169,5 +173,50 @@ describe('temporal RAMP resolver (rules 113/114/117, §29)', () => {
   it('shared index resolver reports identical mapping for readiness use', () => {
     const r = resolveActiveRampIndices(timeline(), smoothed(), 250)
     expect(r).toEqual({ indices: [0, 1], total: 3 })
+  })
+})
+
+describe('the first day Walk can be entered from 4D (acceptance A2)', () => {
+  it('is the day the portal segment becomes ACTIVE', () => {
+    const day = firstWalkableDay(timeline(), smoothed())
+    expect(day).toBe(100)
+    // the gate agrees: nothing before it, segment 0 at it
+    expect(resolveActiveRampIndices(timeline(), smoothed(), 99.999)).toEqual({
+      indices: [],
+      total: 3,
+    })
+    expect(resolveActiveRampIndices(timeline(), smoothed(), day!)).toEqual({
+      indices: [0],
+      total: 3,
+    })
+  })
+
+  it('follows the owning artifact of the ramp', () => {
+    const v2 = {
+      ...smoothed(),
+      owningArtifact: 'layout_v2_selected.json',
+      sourceKind: 'PARAMETRIC_V2',
+    } as SmoothedDeclinePayload
+    expect(firstWalkableDay(timeline(), v2)).toBeNull()
+    const refs = timeline({
+      0: { geometryRef: { artifact: 'layout_v2_selected.json', segmentIndex: 0 } },
+      1: { geometryRef: { artifact: 'layout_v2_selected.json', segmentIndex: 1 } },
+      2: { geometryRef: { artifact: 'layout_v2_selected.json', segmentIndex: 2 } },
+    })
+    expect(firstWalkableDay(refs, v2)).toBe(100)
+  })
+
+  it('is unknown without a schedule, a ramp, or a mapping that validates', () => {
+    expect(firstWalkableDay(null, smoothed())).toBeNull()
+    expect(firstWalkableDay(timeline(), null)).toBeNull()
+    expect(firstWalkableDay({ ...timeline(), status: 'FAILED' }, smoothed())).toBeNull()
+    // the portal segment never becomes ACTIVE
+    const never = timeline({ 0: { transitions: [{ day: 0, state: 'DEVELOPING' }] } })
+    expect(firstWalkableDay(never, smoothed())).toBeNull()
+    // a duplicated segment index fails the mapping closed: no day is offered
+    const dup = timeline({
+      1: { geometryRef: { artifact: 'decline_smoothed.json', segmentIndex: 0 } },
+    })
+    expect(firstWalkableDay(dup, smoothed())).toBeNull()
   })
 })

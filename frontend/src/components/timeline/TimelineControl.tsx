@@ -17,6 +17,7 @@ export function TimelineControl() {
   const { currentDay, startDay, endDay, playing, speed } = useTimelineStore()
   const setCurrentDay = useTimelineStore((s) => s.setCurrentDay)
   const setRange = useTimelineStore((s) => s.setRange)
+  const hydrate = useTimelineStore((s) => s.hydrate)
   const play = useTimelineStore((s) => s.play)
   const pause = useTimelineStore((s) => s.pause)
   const restart = useTimelineStore((s) => s.restart)
@@ -24,16 +25,18 @@ export function TimelineControl() {
   const setLoop = useTimelineStore((s) => s.setLoop)
   const setSpeed = useTimelineStore((s) => s.setSpeed)
 
-  // hydrate/reset the range from the backend timeline (§20/§25)
+  // hydrate/reset the range from the backend timeline (§20/§25). Acceptance
+  // A2: the day belongs to the timeline ARTIFACT — this control mounting
+  // again for the same artifact (back from Walk, back from 3D) keeps the day
   const active = timeline?.status === 'SUCCESS'
   useEffect(() => {
     if (active && timeline) {
-      setRange(timeline.startDay, timeline.endDay)
+      hydrate(timeline.sourceRevision, timeline.startDay, timeline.endDay)
     } else {
       pause()
       setRange(0, 0)
     }
-  }, [active, timeline, setRange, pause])
+  }, [active, timeline, setRange, hydrate, pause])
 
   const frame = useRef<number | null>(null)
   const last = useRef<number | null>(null)

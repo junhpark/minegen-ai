@@ -109,6 +109,29 @@ export function resolveActiveRampIndices(
   return { indices: active, total: segments.length }
 }
 
+/**
+ * Acceptance A2: the first timeline day on which Walk can be entered from 4D —
+ * the day the PORTAL segment of the ramp becomes ACTIVE — or null when the
+ * schedule does not map onto the ramp (the entry is then refused for that
+ * reason on every day). Read from the backend's own state transitions; no
+ * day is computed.
+ */
+export function firstWalkableDay(
+  timeline: TimelinePayload | null | undefined,
+  smoothed: SmoothedDeclinePayload | null | undefined,
+): number | null {
+  if (!timeline || timeline.status !== 'SUCCESS' || !smoothed?.segments.length) return null
+  const owner = rampOwningArtifact(smoothed)
+  const portal = timeline.developments.find(
+    (d) =>
+      d.edgeType === 'RAMP' && d.geometryRef.artifact === owner && d.geometryRef.segmentIndex === 0,
+  )
+  const day = portal?.transitions.find((t) => t.state === 'ACTIVE')?.day
+  if (day === undefined || !Number.isFinite(day)) return null
+  const mapped = resolveActiveRampIndices(timeline, smoothed, day)
+  return typeof mapped === 'string' || mapped.indices.length === 0 ? null : day
+}
+
 /** Active segment IDS (levelId) without needing the loaded GLB — used by
  * the temporal VISUAL layer; runtime identity is validated separately. */
 export function temporalActiveSegmentIds(

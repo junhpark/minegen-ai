@@ -285,6 +285,10 @@ export const useViewerStore = create<ViewerState>()((set, get) => ({
         // rule 111: entering Walk from 4D captures the timeline day ONCE;
         // every other entry path is the static final-layout walkthrough
         const temporal = s.mode === '4D'
+        // acceptance A2: the snapshot is ONE day. Playback stops at it, so the
+        // 4D view Walk returns to shows the day that was walked — with the
+        // clock still running it would have moved on the moment it came back
+        if (temporal) useTimelineStore.getState().pause()
         return {
           mode,
           cameraMode: 'walkthrough' as CameraMode,

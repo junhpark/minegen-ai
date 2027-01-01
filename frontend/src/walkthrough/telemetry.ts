@@ -16,6 +16,12 @@ export interface WalkthroughTelemetry {
   /** speed magnitude, m/s */
   speed: number
   mode: WalkthroughNavigationMode
+  /** acceptance A2: false until the player has written a position of THIS
+   * entry. The fields above are meaningless while it is false — the zero
+   * vector they start with is not a place the body has been. */
+  valid: boolean
+  /** a new entry starts: nothing written before it is a position of it */
+  reset: () => void
   write: (
     x: number,
     y: number,
@@ -36,7 +42,17 @@ export function createTelemetry(): WalkthroughTelemetry {
     headingYaw: 0,
     speed: 0,
     mode: 'PERSON',
+    valid: false,
+    reset() {
+      t.valid = false
+      t.x = 0
+      t.y = 0
+      t.z = 0
+      t.headingYaw = 0
+      t.speed = 0
+    },
     write(x, y, z, headingYaw, speed, mode) {
+      t.valid = true
       t.x = x
       t.y = y
       t.z = z

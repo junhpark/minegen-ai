@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { JobProgress } from '@/components/panels/JobProgress'
 import { api, API_BASE_URL, ApiError } from '@/api/client'
@@ -14,6 +14,13 @@ import { StageSlot, WorkflowCard } from '@/components/ui/WorkflowCard'
 import { MethodChangeDialog } from '@/components/panels/MethodChangeDialog'
 import { MiningMethodCard } from '@/components/panels/MiningMethodCard'
 import { FILL_CYCLE_LABEL } from '@/components/panels/miningDraft'
+import {
+  dependentStageNotice,
+  productionSupportChoice,
+  productionSupportNotice,
+  wordedText,
+} from '@/components/panels/productionSupport'
+import { presetLabel } from '@/scenario/builder'
 import {
   PRODUCTION_ACTION,
   PRODUCTION_UNIT_NOUN,
@@ -34,7 +41,7 @@ import {
 } from '@/scene/invalidation'
 import { useScenarioStore } from '@/stores/scenarioStore'
 import { useViewerStore } from '@/stores/viewerStore'
-import type { MiningConfig, ScenarioCreate } from '@/types/api'
+import type { MiningConfig, ScenarioCreate, ScenarioPreset } from '@/types/api'
 import type {
   CapabilityGraphPayload,
   DevelopmentMeshReport,
@@ -44,6 +51,7 @@ import type {
   NetworkPayload,
   ProductionKind,
   ProductionPayload,
+  ProductionSupportTable,
   ShaftMeshReport,
   ShaftsPayload,
   TimelinePayload,
@@ -128,6 +136,14 @@ export function DesignPanel({ view }: { view: DesignTab }) {
   // generated through the method-generic route (rules 75–80).
   const production = scene?.stopes ?? null
   const miningMethod = scene?.miningMethod ?? null
+  // acceptance A3: the presets a closed production can be planned with — read
+  // only when the scene says production is closed for this orebody and method
+  const supportTable = useQuery({
+    queryKey: ['mining', 'production-support'],
+    queryFn: api.getProductionSupport,
+    staleTime: Infinity,
+    enabled: scene?.miningMethod?.productionSupport?.supported === false,
+  })
   const generateProduction = useMutation({
     mutationFn: async () => {
       if (!scene) throw new Error('generate levels first')
@@ -404,10 +420,13 @@ export function DesignPanel({ view }: { view: DesignTab }) {
         methodEnabled={scenarioDoc !== null && scene !== null && !applyMethod.isPending}
         onApplyMethod={(mining) => (scene ? openMethodChange(mining) : applyMethod.mutate(mining))}
         production={production}
+        productionSupportTable={supportTable.data}
         productionPending={generateProduction.isPending}
         productionEnabled={
           levelsReady &&
           miningMethod?.implementationStatus === 'IMPLEMENTED' &&
+          // acceptance A3: the backend's verdict for this orebody and method
+          miningMethod.productionSupport?.supported !== false &&
           !generateProduction.isPending &&
           !generateLevels.isPending &&
           !applyMethod.isPending
@@ -589,6 +608,9 @@ export interface DesignPanelBodyProps {
   onApplyMethod: (mining: MiningConfig) => void
   /** the ACTIVE production artifact, typed by method */
   production: ProductionPayload | null
+  /** acceptance A3: the registry's production-support table (the presets a
+   * closed production can be planned with); absent until it is needed */
+  productionSupportTable?: ProductionSupportTable | null | undefined
   productionPending: boolean
   productionEnabled: boolean
   onGenerateProduction: () => void
@@ -1169,6 +1191,15 @@ function MiningView(p: DesignPanelBodyProps) {
   const implemented = miningMethod?.implementationStatus === 'IMPLEMENTED'
   const summary =
     production && production.status === 'SUCCESS' ? productionSummary(production) : null
+  // acceptance A3: whether this method generates production for this orebody
+  // is the backend's verdict; the cards say it BEFORE anything is asked for
+  const support = miningMethod?.productionSupport ?? null
+  const productionClosed = support !== null && !support.supported
+  const closedNotice = productionSupportNotice(support)
+  const choice = productionSupportChoice(support, p.productionSupportTable, (preset) =>
+    presetLabel(preset as ScenarioPreset),
+  )
+  const scheduleNotice = dependentStageNotice(support, 'SCHEDULE')
   return (
     <>
       <StageSlot stages={['METHOD', 'PRODUCTION', 'SCHEDULE']}>
@@ -1193,21 +1224,28 @@ function MiningView(p: DesignPanelBodyProps) {
         summary={summary}
         failure={production && production.status !== 'SUCCESS' ? production.failureReason : null}
         notice={
-          miningMethod && !implemented
-            ? `${miningMethod.displayName} production is not implemented in this version: no production geometry is generated and nothing is substituted from another method.`
-            : null
+          closedNotice ? (
+            <span data-testid="production-support-notice" data-code={support?.code}>
+              {wordedText(closedNotice, tr)}
+              {choice ? ` ${wordedText(choice, tr)}` : null}
+            </span>
+          ) : miningMethod && !implemented ? (
+            `${miningMethod.displayName} production is not implemented in this version: no production geometry is generated and nothing is substituted from another method.`
+          ) : null
         }
         action={
           <ActionButton
             variant={nextActionVariant(production !== null, p.productionEnabled)}
-            disabled={!p.productionEnabled || !implemented || kind === null}
+            disabled={!p.productionEnabled || !implemented || kind === null || productionClosed}
             onClick={p.onGenerateProduction}
           >
             {p.productionPending
               ? 'Generating…'
-              : implemented && kind !== null
-                ? PRODUCTION_ACTION[kind]
-                : 'Not implemented'}
+              : !implemented || kind === null
+                ? 'Not implemented'
+                : productionClosed
+                  ? 'Not available for this orebody'
+                  : PRODUCTION_ACTION[kind]}
           </ActionButton>
         }
         details={production ? <Metrics rows={productionRows(production)} /> : null}
@@ -1228,6 +1266,11 @@ function MiningView(p: DesignPanelBodyProps) {
           ) : null
         }
         failure={timeline && timeline.status !== 'SUCCESS' ? timeline.failureReason : null}
+        notice={
+          scheduleNotice ? (
+            <span data-testid="schedule-support-notice">{wordedText(scheduleNotice, tr)}</span>
+          ) : null
+        }
         action={
           <ActionButton
             variant={nextActionVariant(timeline !== null, p.timelineEnabled)}
