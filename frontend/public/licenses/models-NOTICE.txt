@@ -1,0 +1,20 @@
+MineGen-AI — 3D models shipped with the application
+===================================================
+
+The walkthrough avatars are served from the application's own origin.
+
+1. miner.glb — the miner
+   Made for MineGen-AI. The clothing, helmet, boots, belt equipment, textures,
+   rig and animation clips are the project's own work. The head and the hands
+   are derived from the MakeHuman base mesh, its morph targets and its skinning
+   weights.
+   Source:  https://github.com/makehumancommunity/makehuman
+            (makehuman/data/3dobjs, targets, rigs)
+   Licence: Creative Commons CC0 1.0 Universal (public domain dedication) —
+            section C of that repository's LICENSE.md. No attribution is
+            required; it is given here for provenance.
+
+2. ug-adt-45t.glb, ug-adt-60t.glb, rdt-40t.glb — the dump trucks
+   Made for MineGen-AI from scratch on the representative planning dimensions
+   of `vehicle.ts`. Generic designs: no manufacturer's product, drawing or
+   trademark is reproduced.

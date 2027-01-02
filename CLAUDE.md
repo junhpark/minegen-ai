@@ -3013,10 +3013,20 @@ code, the code and the rule win and the map is corrected.
          rotation is not collision-checked by the character controller and
          must never clip a wall. A mode or
          preset change remounts the body at the deterministic spawn (§29).
-         Avatars are procedural primitives (no asset, rule 15) whose visual
+         The miner and the trucks are GLB MODELS (`avatarModels.tsx`,
+         `walkthrough/models/*.glb`; the drone stays procedural): project
+         assets on the preset dimensions, never a product model, +Y up /
+         −Z forward with the origin on the floor, self-contained (no
+         decoder, no other host) and fetched with the Walk runtime only.
+         The procedural primitives of `avatars.tsx` remain the fallback
+         while a file loads or when it cannot. In either form the visual
          envelope never exceeds the collider box (the truck's bin and cab
          top ARE the preset height: measured on tour 6, a bin 0.5 m above
-         the box put the chase anchor below the bin and filled the frame).
+         the box put the chase anchor below the bin and filled the frame) —
+         `avatarModels.test.ts` measures the files. Gait clips and wheel
+         spin follow the body's own speed (`avatarMotion.ts`) and feed
+         nothing back. The avatar's materials skip spot lights: the body's
+         own beam never lights the body that carries it.
          Hardening PR-6 (rule 228) adds the CAB view and the translucent
          chased truck ON TOP of this contract without changing it.
      (d) LEVEL-AWARE MINIMAP (`walkthrough/levelMap.ts`, `MinimapOverlay.tsx`).
@@ -3141,10 +3151,11 @@ code, the code and the rule win and the map is corrected.
      unchanged PR-4 body / physics / spawn / chase-resolution rules (101 /
      102 / 226 c); nothing is persisted (rule 99):
      (a) GHOST BODY — in the CHASE view the VEHICLE avatar is drawn
-         translucent (`cameraView.ts::GHOST_OPACITY` 0.32, depth write off
-         so overlapping parts never punch holes in each other) with its
-         planning-box edges outlined (`avatars.tsx`), so the drive ahead is
-         read through the truck while its envelope stays legible; person
+         translucent (`cameraView.ts::GHOST_OPACITY` 0.32): the model's
+         nearest surface once, behind a depth-only pass, with grazing faces
+         denser so its silhouette stays legible (`avatarModels.tsx`; the
+         procedural fallback outlines its planning boxes, depth write off),
+         so the drive ahead is read through the truck; person
          and drone stay solid. Measured BEFORE the change
          (`cameraView.test.ts`, the frame-coverage instrument: 320 × 190
          pixel-centre rays through the 45° / 1600 × 950 camera at the

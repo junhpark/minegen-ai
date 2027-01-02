@@ -1078,8 +1078,8 @@ body covers 18.0 % of the frame, 24.9 % of its central third and 50.9 % of
 the forward lane (60 t 21.3 / 27.6 / 58.3 %, RDT 22.3 / 31.7 / 61.9 %). Two
 presentation changes, both over the unchanged PR-4 body / physics / spawn /
 chase-resolution contracts: the chased VEHICLE avatar is a GHOST (translucent
-at `GHOST_OPACITY` 0.32, depth write off, planning-box edges outlined —
-`avatars.tsx`), and the F key / HUD toggle switches the ephemeral
+at `GHOST_OPACITY` 0.32, the nearest surface once behind a depth-only pass,
+denser at grazing angles — `avatarModels.tsx`), and the F key / HUD toggle switches the ephemeral
 `viewerStore.walkCameraView` to the CAB view, where the camera sits AT the
 body's first-person eye (`firstPersonEyeOffset`: the driver's seat inside the
 cab box of `vehicle.ts::truckLayout`, the one layout authority the avatar is
@@ -1153,9 +1153,13 @@ the rotated body would intersect the tunnel (`world.intersectionsWithShape`
 against every other non-sensor collider) — the character controller checks
 translations only, so a kinematic rotation must never clip a wall. The eye
 point feeds the interaction ray (rule 107 amended) and the headlamp beam.
-Avatars (`avatars.tsx`) are procedural primitives whose visual envelope
-never exceeds the collider box (the truck's bin and cab top are exactly the
-preset height). V / the HUD select cycle the truck class; a mode or preset
+The miner and the three trucks are GLB models (`avatarModels.tsx`,
+`walkthrough/models/`): generic designs on the preset dimensions, a rigged
+miner whose idle / walk / run clips follow the body speed and trucks whose
+wheels roll with it. The procedural primitives of `avatars.tsx` are drawn
+while a model loads or when it cannot, and remain the drone. The visual
+envelope never exceeds the collider box (the truck's bin and cab top are
+exactly the preset height; `avatarModels.test.ts` measures the files). V / the HUD select cycle the truck class; a mode or preset
 change remounts at the spawn (§29).
 
 **Level-aware minimap (W3, `levelMap.ts`).** The avatar's RL picks the

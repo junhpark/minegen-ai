@@ -12,7 +12,9 @@ import { GHOST_OPACITY } from './cameraView'
 import { truckLayout, type VehiclePreset } from './vehicle'
 
 /**
- * Procedural third-person avatars (hardening PR-4 W2, PR-6 ghost / cab).
+ * Procedural third-person avatars (hardening PR-4 W2, PR-6 ghost / cab). The
+ * miner and the trucks are drawn from GLB models (`avatarModels.tsx`); these
+ * are their fallback while a file loads or when it cannot, and the drone.
  * Low-poly primitives assembled from three.js geometries — no external
  * asset, no animation rig, no physics of their own (the kinematic body /
  * collider is the player's). Every avatar is authored in the body frame of

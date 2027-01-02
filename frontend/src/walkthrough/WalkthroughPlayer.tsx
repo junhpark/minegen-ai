@@ -11,7 +11,9 @@ import {
   type RapierRigidBody,
 } from '@react-three/rapier'
 import { Group, Vector3 } from 'three'
-import { DroneAvatar, PersonAvatar, TruckAvatar } from './avatars'
+import { approach, type AvatarMotion } from './avatarMotion'
+import { MinerAvatar, VehicleAvatar } from './avatarModels'
+import { DroneAvatar } from './avatars'
 import {
   avatarPresentation,
   cabPose,
@@ -22,7 +24,7 @@ import {
   rotateOffsetByYaw,
   type WalkCameraView,
 } from './cameraView'
-import { applyOrbit, resolveChase, type OrbitState, type Vec3 } from './chaseCamera'
+import { applyOrbit, lerpAngle, resolveChase, type OrbitState, type Vec3 } from './chaseCamera'
 import type { WalkthroughConfig } from './config'
 import { desiredHorizontalVelocity, yawForForward, type KeyState } from './movement'
 import {
@@ -51,6 +53,9 @@ const MAX_STEP_S = 1 / 30
 /** downward speed kept while grounded so the controller stays in contact */
 const GROUND_STICK_MPS = 1.0
 const TERMINAL_FALL_MPS = 30
+/** the walking miner turns to a new heading over this time constant, s
+ * (drawn facing only — the body heading and the telemetry stay immediate) */
+const FACING_TIME_CONSTANT_S = 0.08
 /** a camera-line hit closer than this is the line's own starting surface */
 const CAST_START_EPSILON_M = 0.05
 
@@ -151,6 +156,8 @@ export function WalkthroughPlayer({
   const orbit = useRef<OrbitState>({ yaw: spawn.yaw, pitch: defaultPitch })
   const verticalSpeed = useRef(0)
   const speed = useRef(0)
+  // what the avatar model shows (gait clip, wheel spin) — follows the body
+  const motion = useRef<AvatarMotion>({ speedMps: 0, forwardMps: 0 })
 
   // a NEW spawn re-aims heading and orbit; a view change (the default pitch
   // differs: the chase looks down at the avatar, the cab starts level)
@@ -279,17 +286,29 @@ export function WalkthroughPlayer({
       rb.setNextKinematicRotation({ x: qx, y: qy, z: qz, w: qw })
     }
     speed.current = Math.hypot(mv.x, mv.y, mv.z) / dt
+    motion.current.speedMps = Math.hypot(mv.x, mv.z) / dt
+    motion.current.forwardMps =
+      (-Math.sin(heading.current) * mv.x - Math.cos(heading.current) * mv.z) / dt
     void prevYaw
   })
 
   // camera, avatar facing, eye point and telemetry follow the body each frame
   const anchor = useMemo(() => new Vector3(), [])
   const lookTarget = useMemo(() => new Vector3(), [])
-  useFrame(() => {
+  useFrame((_, dt) => {
     const rb = body.current
     if (!rb) return
     const t = rb.translation()
-    if (avatar.current && mode !== 'VEHICLE') avatar.current.rotation.y = heading.current
+    if (avatar.current && mode !== 'VEHICLE') {
+      avatar.current.rotation.y =
+        mode === 'PERSON'
+          ? lerpAngle(
+              avatar.current.rotation.y,
+              heading.current,
+              approach(dt, FACING_TIME_CONSTANT_S),
+            )
+          : heading.current
+    }
     const { yaw, pitch } = orbit.current
     // the lamp point rides the body in either view (the truck's headlights
     // on its bumper, never the seat — a beam from the seat lit the own hood)
@@ -363,12 +382,13 @@ export function WalkthroughPlayer({
       )}
       <group ref={avatar} visible={presentation.visible}>
         {mode === 'PERSON' ? (
-          <PersonAvatar bodyHeightM={nav.bodyHeightM} />
+          <MinerAvatar bodyHeightM={nav.bodyHeightM} motion={motion} />
         ) : mode === 'VEHICLE' ? (
-          <TruckAvatar
+          <VehicleAvatar
             preset={preset}
             ghost={presentation.ghost}
             cabVisible={presentation.cabVisible}
+            motion={motion}
           />
         ) : (
           <DroneAvatar />
