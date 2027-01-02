@@ -31,6 +31,15 @@ export function walkthroughReadiness(scene: WorldScene | null | undefined): Walk
   return 'READY'
 }
 
+/**
+ * Why Walk cannot be entered, one sentence per reason. The sentences are the
+ * ENGLISH SOURCE STRINGS of the UI (rule 225): this module stays pure and
+ * returns them as they are, and whoever shows one passes it through `tr()`
+ * (the view switcher, the ribbon's Walk tool). Each sentence of this table
+ * and of `TEMPORAL_READINESS_MESSAGES` below therefore needs its entry in
+ * `i18n/ko.ts`; `ViewSwitcher.test.tsx` walks both tables and fails on a
+ * reason without one.
+ */
 export const READINESS_MESSAGES: Record<Exclude<WalkthroughReadiness, 'READY'>, string> = {
   NO_SCENE: 'Load a scenario first',
   TUNNEL_NOT_GENERATED: 'Generate a successful tunnel mesh first',

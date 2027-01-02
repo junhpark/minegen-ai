@@ -538,6 +538,9 @@ export const KO: Record<string, string> = {
   'Gas-sensor placement over the mine network: a deterministic greedy set-cover of monitoring demand along physical mine distance, never straight through rock. It is a monitoring-layout proxy — it does not represent gas transport, sensor response, detection probability or a calibrated sensing range, and communication, power and installation timing are not modelled.':
     '갱도 네트워크 위의 가스 센서 배치입니다: 암반을 직선으로 관통하지 않고 실제 갱도 거리를 따라 감시 수요를 덮는 결정론적 탐욕 집합 커버. 감시 배치의 대용 모델일 뿐 가스 이동 · 센서 응답 · 감지 확률 · 보정된 감지 거리를 나타내지 않으며 통신 · 전원 · 설치 시기는 모델링하지 않습니다.',
   Generate: '생성',
+  'Generate a smoothed decline first': '먼저 유효 램프를 생성하세요',
+  'Generate a successful timeline first': '먼저 타임라인을 성공적으로 생성하세요',
+  'Generate a successful tunnel mesh first': '먼저 램프 터널 메시를 성공적으로 생성하세요',
   'Generate a world first': '먼저 월드를 생성하세요',
   'Generate candidate ramp layouts, then select or activate one to make it the design. Works for every orebody type.':
     '램프 배치 후보를 생성한 뒤 하나를 선택하거나 활성화해 설계로 삼으세요. 모든 광체 유형에서 동작합니다.',
@@ -683,6 +686,7 @@ export const KO: Record<string, string> = {
   Lifts: '리프트',
   Limit: '한도',
   'Limit (units at once)': '한도(동시 투입 단위 수)',
+  'Load a scenario first': '먼저 시나리오를 여세요',
   'Load a scenario to analyse its mine plan.': '광산 계획을 분석하려면 시나리오를 여세요.',
   'Load example ({limits})': '예시 불러오기 ({limits})',
   'Loading analysis…': '분석 불러오는 중…',
@@ -782,6 +786,8 @@ export const KO: Record<string, string> = {
     '이 실행에는 이 비교에 필요한 수치를 모두 가진 케이스가 없어 표시할 점이 없습니다.',
   'No comparison has been run. Enter the four limits and compare.':
     '아직 비교를 실행하지 않았습니다. 네 가지 한도를 입력하고 비교하세요.',
+  'No completed decline segment is available at this day.':
+    '현재 일에는 완료된 램프 구간이 없습니다.',
   'no condition': '조건 없음',
   'No condition is set': '지정한 조건 없음',
   'No data': '자료 부족',
@@ -1117,6 +1123,7 @@ export const KO: Record<string, string> = {
   Scatter: '산점도',
   Scenario: '시나리오',
   'Scenario fault planes': '시나리오 단층면',
+  'Scenario ramp dimensions are unavailable': '시나리오의 램프 단면 치수를 사용할 수 없습니다',
   'Scenario revision': '시나리오 리비전',
   Schedule: '일정',
   'Schedule development': '일정 생성',
@@ -1187,6 +1194,8 @@ export const KO: Record<string, string> = {
   'Simulation Results': '시뮬레이션 결과',
   Slice: '단면',
   'slice index': '단면 인덱스',
+  'Smoothed decline geometry cannot host a walkthrough spawn':
+    '유효 램프 형상에 워크스루 시작 위치를 둘 수 없습니다',
   Snapshot: '스냅샷',
   'Some cases of this run have no result. The cases that have one are shown; the others say why.':
     '이 실행의 일부 케이스에는 결과가 없습니다. 결과가 있는 케이스는 표시하고, 나머지는 사유를 표시합니다.',
@@ -1386,6 +1395,7 @@ export const KO: Record<string, string> = {
     '이 실행은 현재 버전이 해석하지 못하는 계약으로 기록되어 목적 지표를 비교하지 않습니다. 실행 조회와 내보내기는 그대로 가능합니다.',
   'This stage owns no design artifact': '이 단계는 설계 산출물을 갖지 않습니다',
   Timeline: '타임라인',
+  'Timeline does not map onto the decline segments': '타임라인이 램프 구간과 대응되지 않습니다',
   'Timeline snapshot': '타임라인 스냅샷',
   'Timeline — schedule the mine development to enable 4D playback':
     '타임라인 — 광산 개발 일정을 생성하면 4D 재생이 가능합니다',
