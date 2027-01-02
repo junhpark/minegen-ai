@@ -59,6 +59,26 @@ describe('the failed-entry notice', () => {
     expect(html).not.toContain('It stopped at this step')
   })
 
+  it('a step of the body that threw is said with the step it stopped at and the first error', () => {
+    // PR #73 follow-up (A2): what the development server showed as an entry
+    // that never became ready, with an error in every physics step
+    const thrown =
+      "physics step: Cannot read properties of undefined (reading 'computeColliderMovement')"
+    const html = render(failure({ stage: 'SPAWN', reason: 'PHYSICS_FAILED', detail: thrown }))
+    expect(html).toMatch(/data-testid="walk-failed"[^>]*data-reason="PHYSICS_FAILED"/)
+    expect(html).toContain('data-stage="SPAWN"')
+    expect(html).toContain('Walk could not be started')
+    expect(html).toContain(WALK_FAILURE_TEXT.PHYSICS_FAILED)
+    expect(html).toContain('It stopped at this step: Placing the body at the start point')
+    expect(html).toContain('computeColliderMovement')
+    expect(html).toMatch(/<button[^>]*data-action="retry"[^>]*>Try Walk again/)
+    expect(html).toMatch(/<button[^>]*data-action="dismiss"[^>]*>Dismiss/)
+    // … and the same failure of a body that was being walked closed Walk
+    const later = render(failure({ stage: null, reason: 'PHYSICS_FAILED', detail: thrown }))
+    expect(later).toContain('Walk was closed')
+    expect(later).toContain('computeColliderMovement')
+  })
+
   it('offers the entry again and a way to close the notice — nothing reloads the page', () => {
     const html = render(failure())
     expect(html).toMatch(/<button[^>]*data-action="retry"[^>]*>Try Walk again/)

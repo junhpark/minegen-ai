@@ -204,6 +204,9 @@ function WalkthroughRuntimeCore({
   // owned here so EVERY lifecycle exit can reach it (PR #11 blocker 1)
   const inspectTrigger = useMemo(() => createInspectTrigger(), [])
   const resetSignal = useRef(0)
+  // follow-up A2: whether the key listeners of this entry are attached
+  // (`WalkthroughControls` writes it, the player reads it before "ready")
+  const inputAttached = useRef(false)
   const teleportRef = useRef<WalkthroughSpawn | null>(null)
   const focusedRef = useRef<string | null>(null)
   // mirror of focusedRef for rendering; updated ONLY when the id changes
@@ -418,6 +421,15 @@ function WalkthroughRuntimeCore({
     () => useWalkReadiness.getState().ready(entry, context, performance.now()),
     [entry, context],
   )
+  // follow-up A2: a step of the body threw — the entry fails with the first
+  // error (at the stage it was in) and Walk is left for the view it came from
+  const onPhysicsFailed = useCallback(
+    (detail: string) => {
+      useWalkReadiness.getState().fail(entry, 'PHYSICS_FAILED', detail)
+      onGeometryError()
+    },
+    [entry, onGeometryError],
+  )
 
   useEffect(
     () => () => {
@@ -485,6 +497,7 @@ function WalkthroughRuntimeCore({
         inspectTrigger={inspectTrigger}
         allowInspect={!temporal}
         ready={ready}
+        attached={inputAttached}
         onHeldKeys={onHeldKeys}
         onReset={reset}
         onInspect={inspect}
@@ -541,8 +554,10 @@ function WalkthroughRuntimeCore({
           eyeRef={eyeRef}
           lampRef={lampRef}
           cameraView={cameraView}
+          inputAttached={inputAttached}
           onSpawned={onSpawned}
           onFirstFrame={onFirstFrame}
+          onFailed={onPhysicsFailed}
         />
       </Physics>
     </>

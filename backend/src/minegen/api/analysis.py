@@ -5,7 +5,9 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+import anyio
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from starlette.concurrency import run_in_threadpool
 
 from minegen.analysis.capacity.models import (
     CapacityBaselinePayload,
@@ -27,6 +29,11 @@ from minegen.analysis.timeseries import TimeseriesPayload
 from minegen.api.deps import get_analysis_service, get_world_service
 from minegen.api.errors import ROUTER_DESIGN, error_response, guard
 from minegen.services.analysis_service import AnalysisService
+from minegen.services.shared_computation import (
+    ComputationBusyError,
+    ComputationCancelledError,
+    Interest,
+)
 from minegen.services.world_service import WorldService
 
 router = APIRouter(prefix="/scenarios/{scenario_id}/analysis", tags=["analysis"])
@@ -119,9 +126,17 @@ def get_schedule_facts(scenario_id: str, svc: Service) -> ScheduleFactsPayload:
         raise _mapped(scenario_id, exc) from exc
 
 
+#: how often a comparison that is waiting or being computed asks whether the
+#: client that asked for it is still connected, seconds
+CLIENT_GONE_POLL_S = 0.25
+#: the answer to a request whose own client went away before it was answered
+#: (nobody reads it): the conventional "client closed request"
+HTTP_CLIENT_CLOSED_REQUEST = 499
+
+
 @router.post("/fill-cycle-comparison")
-def post_fill_cycle_comparison(
-    scenario_id: str, choice: FillCycleChoice, svc: Service, worlds: Worlds
+async def post_fill_cycle_comparison(
+    scenario_id: str, choice: FillCycleChoice, request: Request, svc: Service, worlds: Worlds
 ) -> FillCycleComparisonPayload:
     """Acceptance B2: READ-ONLY comparison of the stored Cut & Fill schedule
     with the schedule of another fill cycle on the SAME mine — milestones,
@@ -132,15 +147,55 @@ def post_fill_cycle_comparison(
     ``PANEL_LIFT_V2`` needs both of its numbers stated. 422
     ``FILL_CYCLE_COMPARISON_INVALID`` for a mine that is not Cut & Fill or an
     alternative equal to the stored fill cycle; 409 ``READ_SNAPSHOT_CHANGED``
-    when a source moved while it was computed."""
-    try:
-        return svc.fill_cycle_comparison(scenario_id, choice, worlds)
-    except HTTPException:
-        raise
-    except FillCycleComparisonInvalidError as exc:
-        raise error_response(exc.http_status, exc.code, str(exc)) from exc
-    except Exception as exc:
-        raise _mapped(scenario_id, exc) from exc
+    when a source moved while it was waited for or computed.
+
+    A LIMITED path (PR #73 follow-up R3): requests for the same alternative
+    of the same files share one computation; different alternatives take
+    turns — one comparison of a mine at a time, two in the process — and the
+    request waits for its turn. 429 ``FILL_CYCLE_COMPARISON_BUSY`` when too
+    many are waiting already (nothing was queued: ask again later). A request
+    whose client goes away is taken off: its comparison gives its turn up, or
+    stops at its next stage, unless another request still waits for it."""
+    interest = Interest()
+
+    async def watch_the_client() -> None:
+        while not await request.is_disconnected():
+            await anyio.sleep(CLIENT_GONE_POLL_S)
+        interest.leave()
+
+    answer: FillCycleComparisonPayload | None = None
+    failure: Exception | None = None
+    async with anyio.create_task_group() as watching:
+        watching.start_soon(watch_the_client)
+        try:
+            answer = await run_in_threadpool(
+                svc.fill_cycle_comparison, scenario_id, choice, worlds, interest
+            )
+        except Exception as exc:
+            failure = exc
+        watching.cancel_scope.cancel()
+    if answer is not None:
+        return answer
+    assert failure is not None
+    if isinstance(failure, HTTPException):
+        raise failure
+    if isinstance(failure, ComputationBusyError):
+        raise error_response(
+            429,
+            "FILL_CYCLE_COMPARISON_BUSY",
+            f"fill-cycle comparisons are busy: {failure}",
+            running=failure.running,
+            waiting=failure.waiting,
+        ) from failure
+    if isinstance(failure, ComputationCancelledError):
+        raise error_response(
+            HTTP_CLIENT_CLOSED_REQUEST,
+            "FILL_CYCLE_COMPARISON_GIVEN_UP",
+            "the request went away before its comparison was answered",
+        ) from failure
+    if isinstance(failure, FillCycleComparisonInvalidError):
+        raise error_response(failure.http_status, failure.code, str(failure)) from failure
+    raise _mapped(scenario_id, failure) from failure
 
 
 @router.get("/sensitivity")

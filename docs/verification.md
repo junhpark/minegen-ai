@@ -373,6 +373,16 @@ code gave):
 | R3 | identical comparisons asked together reach the engine once [3 times] and are answered identically; a failure fails everyone who waited [the others were answered] and occupies nothing; another alternative and other files are computed for themselves, and the computation that was running when a file changed answers 409 | `backend/tests/test_fill_cycle_comparison.py::test_review73_r3_…` (three tests); `backend/tests/test_shared_computation.py` | e2e tier; FAST |
 | R4 | a `PANEL_LIFT_V2` number that is `true`, `false`, `null`, missing, `0`, negative or a text is 422 and the engine is not called [`true` and `"5"` were generated]; `5` / `60` and fractional numbers are taken as they are; `PER_CUT_V1` is unchanged | `backend/tests/test_fill_cycle_comparison.py::test_review73_r4_…`; `backend/tests/test_fill_cycle_choice.py` | e2e tier; FAST |
 
+**Manual acceptance follow-up** (PR #73, after `8ce132e`): the manual
+acceptance was held on a Walk entry that never became ready on the
+development server, and the review's R3 had a second half.
+
+| finding | what is proved | where | tier |
+| --- | --- | --- | --- |
+| A2 (follow-up) | on the DEVELOPMENT SERVER (React StrictMode) and on the production bundle: from 3D the entry becomes ready [never: stage SPAWN after 120 s, 7,155 page errors, the first "Cannot read properties of undefined (reading 'computeColliderMovement')"], a key held since before it moves nothing, a new press moves the body and a release stops it, each navigation mode is entered and moves, three more entries start at the start point and move, and Walk entered from a 4D day returns to that day; one character controller while a body is in Walk and none outside it; an error of the page alone fails the test | `test_shell_e2e.py::test_followup73_walk_…[dev]`, `…[production]` | e2e gate |
+| A2 (follow-up) | the controller lifecycle without a browser: a setup, a cleanup and a second setup leave one live controller that can be called [the first one cannot]; a late cleanup never empties a later mount's slot; a step that throws is reported once and nothing runs after it; a body is walkable only with controller, body, collider and input, real steps of that controller and a camera within the view's reach of the body; the failed entry says its stage and the first error and offers the entry again | `frontend/src/walkthrough/characterController.test.ts`, `WalkEntryNotice.test.tsx`, `walkReadiness.test.ts`, `chaseCamera.test.ts` | frontend |
+| R3 (follow-up) | preparation days 4, 5 and 6 of one mine asked together enter the engine ONE at a time, in the order asked, each answered with its own alternative [all three were in the engine at once]; two mines are compared beside each other and a third waits; a request that went away gives its turn up without reaching the engine, a running comparison nobody waits for stops at its next stage, and one that another request still waits for is computed to its end; too many waiting is 429 `FILL_CYCLE_COMPARISON_BUSY` with nothing queued or written | `backend/tests/test_fill_cycle_comparison.py::test_followup73_r3_…` (five tests); `backend/tests/test_shared_computation.py` (17) | e2e tier; FAST |
+
 ### The external check
 
 The reference values and their comparator are NOT in the repository

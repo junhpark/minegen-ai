@@ -4525,7 +4525,20 @@ code, the code and the rule win and the map is corrected.
          not acted on later either. A failed entry returns to the view it
          was entered from with its canvas. A static walk without a
          development mesh closes the ramp's turnout openings and says only
-         the ramp is walked. Rules 99 – 118 hold.
+         the ramp is walked. Rules 99 – 118 hold. The body's character
+         controller has ONE owner (`walkthrough/characterController.ts`): it
+         is made and given back by one effect, never while a component
+         renders — React's StrictMode (the development server) sets an
+         effect up, cleans it up and sets it up again, and must end with
+         one live controller. The physics step and the frame read it
+         through a ref, under one guard: the first exception is reported to
+         the entry (`PHYSICS_FAILED`, with its stage and the first error),
+         nothing is stepped after it, and Walk is left with the entry
+         offered again. Ready means the controller, the body, its collider
+         and the key listeners exist, THAT controller computed real steps,
+         and the frame put the camera where the body is. Walk is tested on
+         the development server AND on the production bundle; an error of
+         the page alone fails the test.
      (d) THE 4D DAY BELONGS TO THE TIMELINE, not to the control that shows
          it: the control mounting again keeps the day, entering Walk from
          4D stops playback at the snapshot day, and leaving Walk returns to
@@ -4577,7 +4590,15 @@ code, the code and the rule win and the map is corrected.
          (`services/shared_computation.py`): the others wait for its answer
          or its failure; nothing is kept when it ends, so a failure is
          retried by asking again and other files are never given a running
-         answer. In the panel ONE clean-up gives a request up, by its
+         answer. DIFFERENT questions take turns in the same registry: one
+         comparison of a mine at a time and two in the process (the size of
+         the design job pool), in the order of arrival, a bounded number
+         waiting — one more is refused at once (429
+         `FILL_CYCLE_COMPARISON_BUSY`, nothing queued). A request whose
+         client went away is taken off: a comparison nobody waits for gives
+         its turn up or stops between the engine's stages (a checkpoint
+         changes no number), and one that another request still waits for
+         goes on. In the panel ONE clean-up gives a request up, by its
          number and its mine — Cancel, leaving the tab or the mine, and the
          request's own aborted promise: the transport is aborted AND the
          store is told, a clean-up that arrives late clears nothing of a

@@ -53,6 +53,8 @@ export type WalkFailureReason =
   | 'SNAPSHOT_INVALID'
   | 'OPENINGS_NOT_CLOSED'
   | 'PREREQUISITE_LOST'
+  /** follow-up A2: a physics step or a frame of the body threw */
+  | 'PHYSICS_FAILED'
 
 /** English source strings (i18n keys) */
 export const WALK_FAILURE_TEXT: Record<WalkFailureReason, string> = {
@@ -69,6 +71,8 @@ export const WALK_FAILURE_TEXT: Record<WalkFailureReason, string> = {
     'The ramp has openings onto level accesses that have no walkable mesh, and they could not be closed. Generate the level development mesh.',
   PREREQUISITE_LOST:
     'The mine changed while Walk was open: what Walk was entered on is no longer there.',
+  PHYSICS_FAILED:
+    'The movement of the body could not be computed, so the body was stopped and Walk was left. The first error is written below.',
 }
 
 export type WalkReadiness =

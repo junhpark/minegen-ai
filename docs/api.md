@@ -1289,7 +1289,32 @@ answer, or that failure (two tabs, or a request sent again after its first
 was given up, used to start the engines twice). Nothing is kept once it is
 answered: the next request computes on what it reads then, and a failure is
 retried by asking again. Another alternative, or the same one after a file of
-the mine changed, is computed for itself. The answer:
+the mine changed, is computed for itself.
+
+It is computed for itself IN ITS TURN. The comparison is a limited path:
+**one comparison of a mine at a time, two in the process** (the size of the
+design job pool — it runs the same production and timeline engines, in
+memory). A request for a different alternative waits for its turn, in the
+order of arrival; the request simply takes longer, and what was read when it
+arrived is checked again when it is computed (409 `READ_SNAPSHOT_CHANGED` if
+a file moved while it waited). Three alternatives of one mine asked together
+used to be three computations in the engines at the same moment.
+
+* **429 `FILL_CYCLE_COMPARISON_BUSY`** — eight comparisons are already
+  waiting for their turn. Nothing was queued for this request; `running` and
+  `waiting` say how many there are. Ask again when one has ended.
+* **A request whose client goes away is taken off.** The server notices a
+  closed connection within a quarter of a second. A comparison that has not
+  started gives its turn up and never reaches the engines; one that is being
+  computed stops before its next stage (the world is loaded, then two
+  production plans and two timelines are generated — it is asked between
+  them). If another request still waits for the same comparison it goes on
+  and that request is answered. A proxy that keeps the connection to the
+  server open hides the client's going; the comparison then runs to its end
+  and frees its place as every other. The request that went away is answered
+  499 `FILL_CYCLE_COMPARISON_GIVEN_UP`, which nobody reads.
+
+The answer:
 
 * `baselineReproduced` — the stored fill cycle, generated through the same
   path, reproduces the stored production and timeline. When it does not,

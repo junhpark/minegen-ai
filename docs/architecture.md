@@ -3151,9 +3151,21 @@ analysis ledger entries ─┬─▶ analysis/timeseries.py ─▶ buckets (unch
   card is a store of its own that the comparison does not read back. On the
   server the same question asked while it is being answered is ONE
   computation (`services/shared_computation.py`: the others wait for its
-  answer or its failure, and nothing is kept when it ends — not a cache, a
-  queue or a job); in the panel a request is given up through one clean-up,
-  by its number and its mine, whoever gives it up.
+  answer or its failure, and nothing is kept when it ends — not a cache or a
+  job). Different questions take turns in the same registry: one comparison
+  of a mine at a time, two in the process, a bounded number waiting (one more
+  is 429), and a comparison whose every requester went away gives its turn
+  up or stops between the engine's stages — the engines are given a
+  checkpoint to call and are otherwise what they were. In the panel a
+  request is given up through one clean-up, by its number and its mine,
+  whoever gives it up.
+* **Walk body.** The character controller is an object of the physics engine
+  and has ONE owner: `walkthrough/characterController.ts` makes it and
+  returns what gives that one back, as the whole body of one effect of
+  `WalkthroughPlayer`. Nothing of the engine is made while a component
+  renders, so React's StrictMode (the development server) ends with one live
+  controller. The physics step and the frame read it through a ref, under one
+  guard that reports the first exception and steps nothing after it.
 * **Playback.** The same ledger entries the buckets are made of, kept at their
   change points. The frontend evaluates the backend's function at a day and
   performs no engineering calculation (rule 17). Its identity is the schedule

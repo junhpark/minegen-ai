@@ -6512,3 +6512,139 @@ def test_review73_r2_a_comparison_left_behind_is_cleared_and_can_be_asked_again(
         assert _writes(seen) == [post] * 5, _writes(seen)
         assert errors == [], errors
     assert _tree(fill_mine["dir"]) == before
+
+
+# --------------------------------------------------------------------------- #
+# PR #73 manual acceptance follow-up — Walk under React's StrictMode
+# --------------------------------------------------------------------------- #
+#: the character controllers that exist right now (`characterController.ts`):
+#: one while a body is in Walk, none outside it
+WALK_CONTROLLERS_JS = """() => Number(document
+    .querySelector('[data-testid="view-switcher"]').getAttribute('data-walk-controllers'))"""
+#: an entry that is not ready after this long is not slow, it is stuck
+WALK_ENTRY_LIMIT_MS = 120_000
+
+
+@pytest.mark.parametrize("bundle", ["dev", "production"])
+def test_followup73_walk_is_entered_and_moves_on_the_dev_server_and_in_the_production_bundle(
+    chromium: Any,
+    stack: dict[str, Any],
+    production: dict[str, Any],
+    walk_mine: dict[str, Any],
+    bundle: str,
+) -> None:
+    """PR #73 manual acceptance follow-up (A2) — in a real browser, on BOTH
+    ways the application is served. The development server runs React's
+    StrictMode, which sets up, cleans up and sets up again the effects of a
+    component that mounts: the Walk body's character controller was made
+    while rendering and given back by an effect's cleanup, so on the
+    development server every physics step called a controller that was gone
+    ("Cannot read properties of undefined (reading 'computeColliderMovement')")
+    and the entry stayed at "Placing the body at the start point" for good.
+    The production bundle has no such second pass and never showed it — which
+    is why the Walk tests, all on the production bundle, passed.
+
+    Held here, on each: from 3D the entry becomes ready and a key held since
+    before it moves nothing; a new press moves the body and a release stops
+    it; each navigation mode is entered and moves; three more entries each
+    start at the start point and move; from a day of the 4D schedule Walk is
+    entered, walked and left for the same day. At every point there is one
+    character controller while a body is in Walk and none outside it, and not
+    one error of the page — an error alone fails the test."""
+    web = stack["web"] if bundle == "dev" else production["web"]
+    context = chromium.new_context(viewport={"width": 1600, "height": 950})
+    guard = _ExternalGuard(context, (web, stack["api"]))
+    context.add_init_script("try { localStorage.setItem('minegen.locale', 'en') } catch (e) {}")
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on(
+        "console",
+        lambda m: errors.append(f"console: {m.text}") if "[walk]" in m.text else None,
+    )
+
+    def controllers() -> int:
+        return int(page.evaluate(WALK_CONTROLLERS_JS))
+
+    def enter_walk() -> dict[str, int]:
+        page.click(VIEW.format("WALK"))
+        try:
+            page.wait_for_selector(WALK_IS_READY, timeout=WALK_ENTRY_LIMIT_MS)
+        except playwright.TimeoutError as e:
+            stage = page.locator(WALK_PREPARING)
+            raise AssertionError(
+                f"Walk was not ready after {WALK_ENTRY_LIMIT_MS // 1000} s on the {bundle} "
+                f"bundle; stage = "
+                f"{stage.get_attribute('data-walk-stage') if stage.count() else None}; "
+                f"{len(errors)} page error(s), the first: {errors[:1]}"
+            ) from e
+        page.wait_for_function(WALK_READOUT_JS)
+        place = _walk_place(page)
+        assert place is not None
+        assert page.locator(WALK_FAILED).count() == 0
+        assert controllers() == 1, "a body in Walk has exactly one character controller"
+        return place
+
+    def leave_walk(view: str) -> None:
+        page.click(VIEW.format(view))
+        page.wait_for_selector(f"{VIEW.format(view)}[aria-pressed='true']")
+        assert page.locator(WALK_HUD).count() == 0
+        assert controllers() == 0, "a character controller outlived its Walk entry"
+
+    try:
+        _open_saved(page, web, walk_mine["name"], "SCHEDULE", "DONE")
+        page.wait_for_selector(f"{VIEW.format('WALK')}:enabled")
+        assert controllers() == 0
+        # -- from 3D: a key that is down before the entry is ready moves nothing -------- #
+        page.keyboard.down("KeyW")
+        spawn = enter_walk()
+        _hold_key(page, "KeyW", SETTLE_MS, press=False)
+        assert _walk_place(page) == spawn, "a key held from before the entry was ready moved it"
+        held = page.locator(WALK_HELD_KEYS)
+        held.wait_for()
+        page.keyboard.up("KeyW")
+        held.wait_for(state="detached")
+        assert _walk_at_rest(page) == spawn
+        # -- a new press moves the body, a release stops it ----------------------------- #
+        start, walked = _walk_forward(page)
+        assert start == spawn
+        assert walked["CH"] >= start["CH"] + 3, (start, walked)
+        page.wait_for_timeout(SETTLE_MS)
+        assert _walk_place(page) == walked, "the body kept moving after the key was released"
+        # -- every navigation mode: its own body and controller, and it moves ----------- #
+        for key, label in (("Digit2", "Vehicle"), ("Digit3", "Drone"), ("Digit1", "Person")):
+            page.keyboard.press(key)
+            page.locator(f'{WALK_HUD} button[aria-pressed="true"]', has_text=label).wait_for()
+            before = _walk_at_rest(page)
+            assert controllers() == 1, f"{label}: the controller of the body before it is left"
+            _hold_key(page, "KeyW", 1600)
+            page.keyboard.up("KeyW")
+            after = _walk_at_rest(page)
+            assert after["CH"] > before["CH"], (label, before, after)
+            assert page.locator(WALK_FAILED).count() == 0
+        # -- three more entries: each starts at the start point and moves ---------------- #
+        for _ in range(3):
+            leave_walk("3D")
+            again = enter_walk()
+            assert again == spawn, (again, spawn)
+            start, walked = _walk_forward(page, 1200)
+            assert walked["CH"] > start["CH"], (start, walked)
+        leave_walk("3D")
+        # -- from a day of the 4D schedule, and back to that day ------------------------- #
+        page.click(VIEW.format("4D"))
+        page.wait_for_selector('[data-testid="timeline-day"]')
+        _scrub_to_last_day(page)
+        last = page.evaluate(DAY_JS)
+        enter_walk()
+        assert f"Day {last:.1f}" in page.locator(WALK_HUD).inner_text()
+        start, walked = _walk_forward(page, 1200)
+        assert walked["CH"] > start["CH"], (start, walked)
+        leave_walk("4D")
+        page.wait_for_selector('[data-testid="timeline-day"]')
+        assert page.evaluate(DAY_JS) == last
+        page.wait_for_timeout(SETTLE_MS)
+        assert page.evaluate(DAY_JS) == last, "the day moved after Walk was left"
+        assert errors == [], (len(errors), errors[:3])
+        assert guard.problems() == []
+    finally:
+        context.close()

@@ -341,8 +341,100 @@ leniency R4 found in the comparison request — a scenario written with
 `"preparationDaysPerCycle": true` is stored as 1.0. It is a contract of
 stored documents on main and was left for a decision of its own.
 
+## The manual acceptance of `8ce132e` — held, and what was fixed (A2, R3)
+
+The manual acceptance did not pass: on the user's screen Walk stopped at
+"Placing the body at the start point". The independent reproduction named the
+cause, and the review's R3 had a second half. Both were reproduced here by a
+test on the code as it was before anything was changed.
+
+### A2 — Walk on the development server
+
+| | development server (`npm run dev`, React StrictMode) | production bundle |
+| --- | --- | --- |
+| before (`3edd53b`, E1 L, 3D → Walk) | not ready after 30 s, stage `SPAWN`, **1,624 page errors**, the first: `Cannot read properties of undefined (reading 'computeColliderMovement')` | ready, moves (this is what every Walk test ran on) |
+| before, the new browser test | `Walk was not ready after 120 s on the dev bundle; stage = SPAWN; 7155 page error(s)` | — |
+| after (E1 L, 3D → Walk, two runs / one run) | ready after 4.6 s and 4.8 s, **0 page errors**, W for 2.5 s: CH 10 → 43 m and 10 → 42 m | ready after 3.9 s, 0 page errors, CH 10 → 40 m |
+
+The cause is the one the follow-up report names. `WalkthroughPlayer` made the
+Rapier character controller while it rendered (`useMemo`) and gave it back in
+the cleanup of a separate effect. StrictMode sets up, cleans up and sets up
+again the effects of a component that mounts: the cleanup gave the controller
+back, the second setup made none, and every physics step called a controller
+that was gone. The step counter behind "ready" is advanced at the end of a
+step, so it never advanced. The production bundle has no second pass — and
+every Walk test ran on the production bundle, which is why the gate was green.
+
+What changed (`frontend/src/walkthrough/characterController.ts`,
+`WalkthroughPlayer.tsx`):
+
+* **One owner.** One function makes the controller and returns what gives
+  THAT controller back; it is the whole body of one effect. Nothing of the
+  physics engine is made while a component renders. StrictMode is kept.
+* **Ready by what exists and happened.** The controller of this mount, the
+  body, its collider and the key listeners exist; that controller computed
+  two real steps; the position is finite; and the frame put the camera
+  within the view's reach of the body's eye. Never a waiting time.
+* **A step that throws stops the body, once.** The physics step and the
+  frame run under one guard: the first exception is written to the console
+  with its stack and reported to the entry (`PHYSICS_FAILED`, with the stage
+  and the browser's own words), nothing is stepped after it, and Walk is left
+  for the view it came from with "Try Walk again" and "Dismiss". Checked by
+  making the step throw on the development server (a temporary edit, not
+  committed): the notice read "Walk could not be started … It stopped at this
+  step: Placing the body at the start point … physics step: injected …", with
+  0 page errors instead of an error per step.
+* **Counted.** The number of live controllers is shown on the view switcher
+  (`data-walk-controllers`): 1 while a body is in Walk — through every mode
+  change and re-entry — and 0 outside it.
+
+The browser test runs on BOTH the development server and the production
+bundle (92 s and 84 s on the development machine). It was run on the
+development server against the code before the fix first, and failed as
+quoted above.
+
+### R3 — different comparisons entered the engines together
+
+The first fix made IDENTICAL requests share one computation. Requests for
+different alternatives — preparation days 4, 5 and 6 of one mine — still all
+entered the engines at the same moment; the reproduction test failed on that
+code at "N different comparisons of one mine were in the engine at once".
+
+Now the comparison is a limited path (`services/shared_computation.py`): one
+comparison of a mine at a time and two in the process (the size of the design
+job pool), in the order of arrival; eight may wait, a ninth is refused at
+once (429 `FILL_CYCLE_COMPARISON_BUSY`). A request whose client went away is
+taken off: a comparison that has not started gives its turn up, one that is
+running stops before its next stage, and one that another request still
+waits for is computed to its end. The engines were given a checkpoint to call
+between their stages and nothing else: the numbers of a comparison that is
+not given up are what they were (the external check is unchanged).
+
+Measured over HTTP on the reference mine C1 (this environment; one comparison
+alone took 12.2 s):
+
+| asked | answered |
+| --- | --- |
+| preparation days 4, 5 and 6, within 0.6 s of each other | after 13.5 s, 24.1 s and 34.9 s — one after the other, each with its own answer (end day −19,005 / −18,585 / −18,165 days) |
+| one alternative whose client gave up after 2.0 s, then another alternative | the second after 12.6 s: it did not wait for the abandoned one to run to its end |
+
+Why not the design job service: a comparison writes nothing and has no
+record, and a mine's job slot is what a regeneration of that mine needs — a
+read-only comparison does not take it. The limit is the same size, and the
+path is its own.
+
+### Not part of this change
+
+The fill sequence (extraction order, fill order, curing and what may be
+opened meanwhile) and the 4D display of a cut's states are the subject of the
+follow-up report's sections 3 and 4. They are a later, independent PR;
+nothing of them is implemented here. The stored schedules are unchanged.
+
 ## Not verified
 
+* The development server on a Codespaces forwarded port (5173): the
+  development-server results above are of a local Vite server in this
+  environment, with headless Chromium and software GL.
 * The 2,156-cut mine of the manual acceptance (private; see B1).
 * A Codespaces browser session on the forwarded address (I09, and the final
   acceptance walk of the directive).

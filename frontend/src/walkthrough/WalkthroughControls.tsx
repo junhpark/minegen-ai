@@ -30,6 +30,7 @@ export function WalkthroughControls({
   inspectTrigger,
   allowInspect,
   ready = true,
+  attached,
   onHeldKeys,
   onReset,
   onInspect,
@@ -42,6 +43,9 @@ export function WalkthroughControls({
   allowInspect: boolean
   /** acceptance A2: this entry is ready to be walked */
   ready?: boolean
+  /** follow-up A2: true while the key listeners of this entry are attached —
+   * one of the things an entry needs before it is called ready */
+  attached?: { current: boolean }
   /** a movement key is (no longer) held that went down before the entry was ready */
   onHeldKeys?: (held: boolean) => void
   onReset: () => void
@@ -88,7 +92,9 @@ export function WalkthroughControls({
     window.addEventListener('keydown', handlers.down)
     window.addEventListener('keyup', handlers.up)
     window.addEventListener('blur', handlers.blur)
+    if (attached) attached.current = true
     return () => {
+      if (attached) attached.current = false
       window.removeEventListener('keydown', handlers.down)
       window.removeEventListener('keyup', handlers.up)
       window.removeEventListener('blur', handlers.blur)
@@ -96,6 +102,6 @@ export function WalkthroughControls({
       // or the runtime unmounted
       handlers.dispose()
     }
-  }, [inspectTrigger, keyState, gate, ready])
+  }, [inspectTrigger, keyState, gate, ready, attached])
   return null
 }

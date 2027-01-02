@@ -329,8 +329,8 @@ def test_b2_guard_1_stored_files_the_engine_does_not_reproduce_are_not_compared(
     real = module._generate
     calls: list[str] = []
 
-    def drifted(scenario: Any, world: Any, inputs: Any) -> Any:
-        production, timeline, failure = real(scenario, world, inputs)
+    def drifted(scenario: Any, world: Any, inputs: Any, *more: Any) -> Any:
+        production, timeline, failure = real(scenario, world, inputs, *more)
         calls.append("generate")
         assert production is not None
         return _move_one_tonne(production), timeline, failure
@@ -357,8 +357,8 @@ def test_b2_guard_2_equal_totals_over_other_cuts_are_not_the_same_mine(
     calls: list[str] = []
     totals: list[float] = []
 
-    def other_mine(scenario: Any, world: Any, inputs: Any) -> Any:
-        production, timeline, failure = real(scenario, world, inputs)
+    def other_mine(scenario: Any, world: Any, inputs: Any, *more: Any) -> Any:
+        production, timeline, failure = real(scenario, world, inputs, *more)
         calls.append("generate")
         if len(calls) == 1:  # the stored fill cycle: as the engine gives it
             return production, timeline, failure
@@ -396,9 +396,9 @@ def _captured(mine: Mine, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
     seen: dict[str, Any] = {}
     real = analysis_service.compare_fill_cycles
 
-    def spy(inputs: Any, load_world: Any, choice: Any) -> Any:
+    def spy(inputs: Any, load_world: Any, choice: Any, *more: Any) -> Any:
         seen["inputs"], seen["world"] = inputs, load_world()
-        return real(inputs, lambda: seen["world"], choice)
+        return real(inputs, lambda: seen["world"], choice, *more)
 
     monkeypatch.setattr(analysis_service, "compare_fill_cycles", spy)
     assert _compare(mine, V2).status_code == 200
@@ -577,20 +577,32 @@ class _GatedEngine:
         from minegen.services import analysis_service
 
         self.calls = 0
+        #: the alternatives in the order they reached the engine
+        self.order: list[Any] = []
+        #: calls inside the engine right now, and the most there ever were
+        self.inside = 0
+        self.most = 0
         self.entered = threading.Semaphore(0)
         self.release = threading.Event()
         self._lock = threading.Lock()
         real = analysis_service.compare_fill_cycles
 
-        def gated(inputs: Any, load_world: Any, choice: Any) -> Any:
+        def gated(inputs: Any, load_world: Any, choice: Any, *more: Any) -> Any:
             with self._lock:
                 self.calls += 1
                 number = self.calls
+                self.order.append(choice.key())
+                self.inside += 1
+                self.most = max(self.most, self.inside)
             self.entered.release()
-            assert self.release.wait(300), "the test never released the engine"
-            if number == 1 and first_fails is not None:
-                raise first_fails
-            return real(inputs, load_world, choice)
+            try:
+                assert self.release.wait(300), "the test never released the engine"
+                if number == 1 and first_fails is not None:
+                    raise first_fails
+                return real(inputs, load_world, choice, *more)
+            finally:
+                with self._lock:
+                    self.inside -= 1
 
         monkeypatch.setattr(analysis_service, "compare_fill_cycles", gated)
 
@@ -602,6 +614,23 @@ def _waiting() -> int:
 
     shared = getattr(analysis_service, "FILL_CYCLE_COMPARISONS", None)
     return 0 if shared is None else int(shared.waiting())
+
+
+def _registry() -> Any:
+    from minegen.services import analysis_service
+
+    return getattr(analysis_service, "FILL_CYCLE_COMPARISONS", None)
+
+
+def _queued() -> int:
+    """Computations waiting for their turn (a build without turns has none)."""
+    shared = _registry()
+    return int(shared.queued()) if shared is not None and hasattr(shared, "queued") else 0
+
+
+def _idle() -> bool:
+    shared = _registry()
+    return shared is None or (shared.running() == 0 and _queued() == 0 and shared.waiting() == 0)
 
 
 def _until(condition: Any, what: str, seconds: float = 120.0) -> None:
@@ -688,9 +717,11 @@ def test_review73_r3_another_alternative_and_other_files_are_never_given_this_an
     evaluation_mines: Mines, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """What is shared is ONE computation of ONE question: another alternative
-    asked meanwhile is computed for itself; so is the same alternative asked
-    after a file of the mine changed — and the computation that was running
-    when it changed is answered as every read of a moving mine is."""
+    asked meanwhile is computed for itself — in its turn, never handed this
+    answer (follow-up: it no longer enters the engine beside it); so is the
+    same alternative asked after a file of the mine changed — and the
+    computations that were asked for before it changed are answered as every
+    read of a moving mine is."""
     from minegen.analysis.economics import EconomicsConfig
     from minegen.services.artifact_errors import ReadSnapshotChangedError
     from tests import analysis_support as fx
@@ -699,28 +730,220 @@ def test_review73_r3_another_alternative_and_other_files_are_never_given_this_an
     try:
         engine = _GatedEngine(monkeypatch)
         service, worlds = _services(mine)
-        other = {**V2, "preparationDaysPerCycle": 4.0}
         with ThreadPoolExecutor(3) as pool:
             first = pool.submit(service.fill_cycle_comparison, mine.sid, _choice(V2), worlds)
             assert engine.entered.acquire(timeout=120)
-            # another alternative: a computation of its own
-            second = pool.submit(service.fill_cycle_comparison, mine.sid, _choice(other), worlds)
-            assert engine.entered.acquire(timeout=120), "another alternative waited for this one"
-            # the assumptions are saved again while both are computed …
+            # another alternative: a computation of its own. It waits for its
+            # TURN — not for the first one's answer
+            second = pool.submit(
+                service.fill_cycle_comparison, mine.sid, _choice(_days(4.0)), worlds
+            )
+            _until(lambda: _queued() == 1, "another alternative did not wait for its turn")
+            assert engine.calls == 1 and _waiting() == 0
+            # the assumptions are saved again while the first is computed …
             config = fx.config_doc()
             config["fixedOperatingCostPerDay"] += 1.0
             saved = service.put_economics_config(mine.sid, EconomicsConfig.model_validate(config))
-            # … and the first alternative is asked for again: other files, its own computation
+            # … and the first alternative is asked for again: other files, a
+            # question of its own — it is not handed the running answer
             third = pool.submit(service.fill_cycle_comparison, mine.sid, _choice(V2), worlds)
-            assert engine.entered.acquire(timeout=120), "other files were given a running answer"
-            assert engine.calls == 3 and _waiting() == 0
+            _until(lambda: _queued() == 2, "other files were given a running answer")
+            assert engine.calls == 1 and _waiting() == 0
             engine.release.set()
             for stale in (first, second):
                 with pytest.raises(ReadSnapshotChangedError):
-                    stale.result(timeout=300)
-            fresh = third.result(timeout=300)
+                    stale.result(timeout=900)
+            fresh = third.result(timeout=900)
+        assert engine.calls == 3 and engine.most == 1
         assert fresh.status == "SUCCESS"
         assert fresh.sources.economics_revision == saved.revision
-        assert _waiting() == 0
+        assert _idle()
     finally:
         mine.close()
+
+
+# --------------------------------------------------------------------------- #
+# PR #73 manual acceptance follow-up — R3: different comparisons, one at a time
+# --------------------------------------------------------------------------- #
+def _days(days: float) -> dict[str, Any]:
+    return {**V2, "preparationDaysPerCycle": days}
+
+
+def test_followup73_r3_different_alternatives_of_one_mine_enter_the_engine_one_at_a_time(
+    evaluation_mines: Mines, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Preparation days 4, 5 and 6 of ONE mine asked together. They are three
+    questions — none is handed another's answer — but they used to be three
+    computations in the engine at the same moment. Now the first computes and
+    the other two wait their turn, in the order they arrived; each is
+    answered with its own alternative, and nothing stays occupied."""
+    mine = evaluation_mines["cut_fill_v1"]
+    engine = _GatedEngine(monkeypatch)
+    asked_days = (4.0, 5.0, 6.0)
+    with unchanged(mine), ThreadPoolExecutor(3) as pool:
+        asked = []
+        for days in asked_days:
+            service, worlds = _services(mine)
+            asked.append(
+                pool.submit(service.fill_cycle_comparison, mine.sid, _choice(_days(days)), worlds)
+            )
+            # one after the other: the order of arrival is the order asked in
+            arrived = len(asked)
+            _until(
+                lambda arrived=arrived: engine.calls + _queued() >= arrived,
+                "a request neither reached the engine nor waited for its turn",
+            )
+        assert engine.entered.acquire(timeout=120), "no comparison reached the engine"
+        time.sleep(0.5)  # a second one that is NOT held back is given time to arrive
+        assert engine.calls == 1, (
+            f"{engine.calls} different comparisons of one mine were in the engine at once"
+        )
+        assert _queued() == 2
+        engine.release.set()
+        answers = [future.result(timeout=900) for future in asked]
+    assert engine.calls == 3 and engine.most == 1
+    assert [key[1] for key in engine.order] == list(asked_days)
+    for days, answer in zip(asked_days, answers, strict=True):
+        assert answer.status == "SUCCESS"
+        assert answer.alternative.fill_cycle.preparation_days_per_cycle == days
+    assert len({answer.alternative.facts.milestones.end_day for answer in answers}) == 3
+    assert _idle()
+
+
+def test_followup73_r3_two_mines_are_compared_at_once_and_a_third_waits(
+    evaluation_mines: Mines, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The limit of the process is two: the comparisons of two mines run
+    beside each other, and the comparison of a third mine waits for a place."""
+    first_mine, second_mine = evaluation_mines["cut_fill_v1"], evaluation_mines["cut_fill_v2"]
+    third_mine = copy_of(first_mine, tmp_path)
+    try:
+        engine = _GatedEngine(monkeypatch)
+        with ThreadPoolExecutor(3) as pool:
+            asked = []
+            for mine, body in ((first_mine, V2), (second_mine, V1), (third_mine, V2)):
+                service, worlds = _services(mine)
+                asked.append(
+                    pool.submit(service.fill_cycle_comparison, mine.sid, _choice(body), worlds)
+                )
+                arrived = len(asked)
+                _until(
+                    lambda arrived=arrived: engine.calls + _queued() >= arrived,
+                    "a request neither reached the engine nor waited for its turn",
+                )
+            assert engine.entered.acquire(timeout=120) and engine.entered.acquire(timeout=120)
+            time.sleep(0.5)  # a third one that is NOT held back is given time to arrive
+            assert (engine.calls, _queued()) == (2, 1), "the third mine was not made to wait"
+            engine.release.set()
+            answers = [future.result(timeout=900) for future in asked]
+        assert engine.calls == 3 and engine.most == 2
+        assert [answer.status for answer in answers] == ["SUCCESS"] * 3
+        assert _idle()
+    finally:
+        third_mine.close()
+
+
+def test_followup73_r3_a_request_that_went_away_is_taken_off_and_the_next_takes_its_place(
+    evaluation_mines: Mines, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Clean-up after a cancel. Three alternatives of one mine: the first is
+    being computed, the other two wait. The request of the SECOND goes away:
+    its comparison gives its turn up and never reaches the engine. Then the
+    request of the FIRST goes away too: nobody waits for what is being
+    computed, so it stops at its next stage. The third is computed and
+    answered; two computations reached the engine, not three."""
+    from minegen.services.shared_computation import ComputationCancelledError, Interest
+
+    mine = evaluation_mines["cut_fill_v1"]
+    engine = _GatedEngine(monkeypatch)
+    computing, waiting = Interest(), Interest()
+    with unchanged(mine), ThreadPoolExecutor(3) as pool:
+        service, worlds = _services(mine)
+        first = pool.submit(
+            service.fill_cycle_comparison, mine.sid, _choice(_days(4.0)), worlds, computing
+        )
+        assert engine.entered.acquire(timeout=120)
+        second = pool.submit(
+            service.fill_cycle_comparison, mine.sid, _choice(_days(5.0)), worlds, waiting
+        )
+        _until(lambda: _queued() == 1, "the second did not wait for its turn")
+        third = pool.submit(service.fill_cycle_comparison, mine.sid, _choice(_days(6.0)), worlds)
+        _until(lambda: _queued() == 2, "the third did not wait for its turn")
+        waiting.leave()
+        with pytest.raises(ComputationCancelledError):
+            second.result(timeout=120)
+        assert (engine.calls, _queued()) == (1, 1)
+        computing.leave()
+        engine.release.set()
+        with pytest.raises(ComputationCancelledError):
+            first.result(timeout=300)
+        answer = third.result(timeout=900)
+    assert answer.status == "SUCCESS"
+    assert answer.alternative.fill_cycle.preparation_days_per_cycle == 6.0
+    assert engine.calls == 2 and [key[1] for key in engine.order] == [4.0, 6.0]
+    assert _idle()
+
+
+def test_followup73_r3_a_comparison_somebody_still_waits_for_is_not_lost_when_another_leaves(
+    evaluation_mines: Mines, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two requests for the same alternative share one computation. The
+    request that STARTED it goes away; the other still waits — the comparison
+    is computed to its end and the one that stayed is answered."""
+    from minegen.services.shared_computation import Interest
+
+    mine = evaluation_mines["cut_fill_v1"]
+    engine = _GatedEngine(monkeypatch)
+    starter = Interest()
+    with unchanged(mine), ThreadPoolExecutor(2) as pool:
+        service, worlds = _services(mine)
+        first = pool.submit(service.fill_cycle_comparison, mine.sid, _choice(V2), worlds, starter)
+        assert engine.entered.acquire(timeout=120)
+        other_service, other_worlds = _services(mine)
+        second = pool.submit(
+            other_service.fill_cycle_comparison, mine.sid, _choice(V2_WHOLE), other_worlds
+        )
+        _until(lambda: _waiting() == 1, "the second request did not share the computation")
+        starter.leave()
+        engine.release.set()
+        answer = second.result(timeout=900)
+        assert first.result(timeout=900).model_dump() == answer.model_dump()
+    assert answer.status == "SUCCESS" and engine.calls == 1
+    assert _idle()
+
+
+def test_followup73_r3_too_many_waiting_is_answered_429_and_nothing_is_queued_or_written(
+    evaluation_mines: Mines, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through the API, with the waiting room made as small as it can be: one
+    comparison is being computed, and a DIFFERENT one is refused at once with
+    a typed 429 — it is not queued, the engine is not reached a second time
+    and no file is touched. The first one is answered as always."""
+    from minegen.services import analysis_service
+    from minegen.services.shared_computation import SharedComputations
+
+    mine = evaluation_mines["cut_fill_v1"]
+    monkeypatch.setattr(
+        analysis_service,
+        "FILL_CYCLE_COMPARISONS",
+        SharedComputations(limit=1, per_group=1, max_waiting=0),
+    )
+    engine = _GatedEngine(monkeypatch)
+    with unchanged(mine), ThreadPoolExecutor(1) as pool:
+        first = pool.submit(_compare, mine, _days(4.0))
+        assert engine.entered.acquire(timeout=120)
+        refused = _compare(mine, _days(5.0))
+        assert refused.status_code == 429, refused.text
+        detail = refused.json()["detail"]
+        assert detail["code"] == "FILL_CYCLE_COMPARISON_BUSY"
+        assert (detail["running"], detail["waiting"]) == (1, 0)
+        assert "busy" in detail["message"]
+        assert engine.calls == 1
+        engine.release.set()
+        answered = first.result(timeout=900)
+    assert answered.status_code == 200, answered.text
+    assert answered.json()["status"] == "SUCCESS"
+    # a place is free again: the one that was refused is answered when asked again
+    again = _compare(mine, _days(5.0))
+    assert again.status_code == 200 and engine.calls == 2
+    assert _idle()

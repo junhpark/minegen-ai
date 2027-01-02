@@ -1659,6 +1659,8 @@ export const KO: Record<string, string> = {
     '램프에 레벨 진입 갱도로 통하는 개구부가 있지만 그 뒤에 걸을 수 있는 메시가 없고, 개구부를 막지 못했습니다. 레벨 갱도 메시를 생성하세요.',
   'The mine changed while Walk was open: what Walk was entered on is no longer there.':
     '워크스루가 열려 있는 동안 광산이 바뀌어, 들어올 때의 대상이 더 이상 없습니다.',
+  'The movement of the body could not be computed, so the body was stopped and Walk was left. The first error is written below.':
+    '이동체의 움직임을 계산할 수 없어 이동체를 멈추고 워크스루를 종료했습니다. 첫 오류를 아래에 적었습니다.',
   'Preparing Walk': '워크스루 준비 중',
   'No position yet': '아직 위치 없음',
   'There is no position yet. Keys pressed now are not acted on.':

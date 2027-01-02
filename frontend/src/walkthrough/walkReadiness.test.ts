@@ -98,6 +98,31 @@ describe('a failed entry', () => {
     expect(walk().failure).toMatchObject({ stage: null, reason: 'PREREQUISITE_LOST' })
   })
 
+  it('a step that threw fails the entry at the stage it was in, once', () => {
+    // PR #73 follow-up (A2)
+    walk().begin(1, 'STATIC_FINAL', 0)
+    walk().reach(1, 'STATIC_FINAL', 'PHYSICS', 1)
+    walk().reach(1, 'STATIC_FINAL', 'SPAWN', 2)
+    walk().fail(1, 'PHYSICS_FAILED', 'physics step: no controller')
+    expect(walk().state).toEqual({ phase: 'IDLE' })
+    expect(walk().failure).toEqual({
+      entry: 1,
+      context: 'STATIC_FINAL',
+      stage: 'SPAWN',
+      reason: 'PHYSICS_FAILED',
+      detail: 'physics step: no controller',
+    })
+    // a later report of the entry that failed — a frame already on its way —
+    // changes nothing: it is neither ready nor failed again
+    walk().ready(1, 'STATIC_FINAL', 50)
+    walk().fail(1, 'PHYSICS_FAILED', 'frame: something else')
+    expect(walk().state).toEqual({ phase: 'IDLE' })
+    expect(walk().failure?.detail).toBe('physics step: no controller')
+    // the next entry starts clean
+    walk().begin(2, 'STATIC_FINAL', 60)
+    expect(walk().failure).toBeNull()
+  })
+
   it('stays after Walk was left, until it is dismissed or the next entry starts', () => {
     walk().begin(1, 'STATIC_FINAL', 0)
     walk().fail(1, 'RAMP_MESH_INVALID')

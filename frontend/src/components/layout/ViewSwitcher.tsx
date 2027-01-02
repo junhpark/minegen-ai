@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react'
 import { useScenarioStore } from '@/stores/scenarioStore'
 import { useTimelineStore } from '@/stores/timelineStore'
 import { useViewerStore } from '@/stores/viewerStore'
@@ -8,6 +9,10 @@ import {
   walkthroughReadiness,
 } from '@/walkthrough/readiness'
 import { firstWalkableDay } from '@/walkthrough/temporalPlan'
+import {
+  liveCharacterControllers,
+  subscribeCharacterControllers,
+} from '@/walkthrough/characterController'
 import { WalkEntryNotice, WalkRuntimeNotice } from '@/walkthrough/WalkRuntimeNotice'
 import { tr } from '@/i18n/t'
 
@@ -48,6 +53,14 @@ export function ViewSwitcher() {
       ? temporalWalkthroughReadiness(scene, currentDay, scenario?.ramp ?? null)
       : walkthroughReadiness(scene)
   const walkTooltip = temporalReadinessMessage(readiness)
+  // follow-up A2: the character controllers that exist right now — one while
+  // a body is in Walk, none outside it (read by the browser tests: a
+  // controller that was never given back would show here)
+  const walkControllers = useSyncExternalStore(
+    subscribeCharacterControllers,
+    liveCharacterControllers,
+    liveCharacterControllers,
+  )
   // the first day Walk can be entered from 4D, when the current day is too early
   const walkableDay =
     mode === '4D' && readiness === 'NO_COMPLETED_SEGMENT'
@@ -61,6 +74,7 @@ export function ViewSwitcher() {
         role="group"
         aria-label={tr('view mode')}
         data-testid="view-switcher"
+        data-walk-controllers={walkControllers}
       >
         {VIEWS.map((v) => {
           const active = v.id === view

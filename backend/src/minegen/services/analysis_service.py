@@ -125,7 +125,7 @@ from minegen.services.artifact_reader import (
 )
 from minegen.services.effective_ramp import RAMP_FILES, resolve_effective_ramp
 from minegen.services.scenario_service import ScenarioStore
-from minegen.services.shared_computation import SharedComputations
+from minegen.services.shared_computation import Checkpoint, Interest, SharedComputations
 from minegen.services.world_service import WorldService
 from minegen.world.synthetic_world import SyntheticWorld
 
@@ -237,9 +237,26 @@ class EvaluationRecordUnsupportedError(Exception):
         )
 
 
+#: Fill-cycle comparisons computed at the same time in this process: the size
+#: of the design job pool (``JobService(max_workers=2)``) — the comparison runs
+#: the same production and timeline engines, in memory.
+FILL_CYCLE_COMPARISONS_AT_ONCE = 2
+#: … and of ONE mine: its alternatives are computed one after the other.
+FILL_CYCLE_COMPARISONS_PER_MINE = 1
+#: … and how many more may wait for their turn before the next one is refused
+#: (429 ``FILL_CYCLE_COMPARISON_BUSY``) instead of queueing without end.
+FILL_CYCLE_COMPARISONS_WAITING = 8
+
 #: the fill-cycle comparisons being computed in this process — ONE registry
-#: whatever number of service objects the requests were handed (PR #73 R3)
-FILL_CYCLE_COMPARISONS = SharedComputations()
+#: whatever number of service objects the requests were handed (PR #73 R3).
+#: Follow-up: DIFFERENT alternatives no longer all enter the engines together
+#: — they take turns within the three limits above, and a comparison whose
+#: every requester went away gives its turn up or stops at its next stage.
+FILL_CYCLE_COMPARISONS = SharedComputations(
+    limit=FILL_CYCLE_COMPARISONS_AT_ONCE,
+    per_group=FILL_CYCLE_COMPARISONS_PER_MINE,
+    max_waiting=FILL_CYCLE_COMPARISONS_WAITING,
+)
 
 
 class AnalysisService:
@@ -424,7 +441,11 @@ class AnalysisService:
         return payload
 
     def fill_cycle_comparison(
-        self, scenario_id: str, choice: FillCycleChoice, worlds: WorldService
+        self,
+        scenario_id: str,
+        choice: FillCycleChoice,
+        worlds: WorldService,
+        interest: Interest | None = None,
     ) -> FillCycleComparisonPayload:
         """Acceptance B2: the stored Cut & Fill schedule beside the schedule
         of another fill cycle on the SAME mine. READ-ONLY: ONE bound snapshot
@@ -432,7 +453,13 @@ class AnalysisService:
         the stored world at the revisions of that snapshot, the product's own
         generators in memory, and every observed file observed again before
         the answer is handed out (409 ``READ_SNAPSHOT_CHANGED`` when one
-        moved). Nothing is persisted, and nothing becomes a baseline."""
+        moved). Nothing is persisted, and nothing becomes a baseline.
+
+        ``interest`` is how the request says its client went away
+        (``Interest.leave``): a comparison nobody waits for any more gives
+        its turn up, or stops at its next stage, and raises
+        ``ComputationCancelledError``. Too many comparisons waiting raises
+        ``ComputationBusyError`` before anything is queued."""
         scenario, scenario_revision = self.store.get_bound(scenario_id)
         inputs, snapshot, economics = self._inputs_at(
             scenario_id, scenario, scenario_revision, SENSITIVITY_ARTIFACTS
@@ -447,8 +474,8 @@ class AnalysisService:
                 )
             return world
 
-        def compute() -> FillCycleComparisonPayload:
-            payload = compare_fill_cycles(captured.inputs(), load_world, choice)
+        def compute(checkpoint: Checkpoint) -> FillCycleComparisonPayload:
+            payload = compare_fill_cycles(captured.inputs(), load_world, choice, checkpoint)
             self._verify_fingerprint(
                 scenario_id, fingerprint, "the fill cycles were compared", SENSITIVITY_ARTIFACTS
             )
@@ -459,8 +486,13 @@ class AnalysisService:
         # and alternative — is not computed again: it waits for that answer.
         # Another alternative, or the same one after a file moved, has another
         # key and is computed for itself; nothing is kept once it is answered.
-        question = (str(self.store.root), scenario_id, fingerprint, choice.key())
-        return FILL_CYCLE_COMPARISONS.run(question, compute)
+        # Follow-up: it is computed for itself IN ITS TURN — one comparison of
+        # a mine at a time, two in the process, a bounded number waiting. What
+        # was read above is what it is computed on; a file that moved while it
+        # waited is found by the two checks inside ``compute`` (409).
+        mine = (str(self.store.root), scenario_id)
+        question = (*mine, fingerprint, choice.key())
+        return FILL_CYCLE_COMPARISONS.run(question, checked=compute, group=mine, interest=interest)
 
     # -- evaluation: capture → evaluate → re-observe (A2, rule 236) ----------- #
 

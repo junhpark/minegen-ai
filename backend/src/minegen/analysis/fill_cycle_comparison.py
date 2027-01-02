@@ -253,19 +253,30 @@ def _with_fill_cycle(scenario: Scenario, cycle: CutFillFillCycle | None) -> Scen
     return scenario.model_copy(update={"mining": mining})
 
 
+def _no_checkpoint() -> None:
+    return None
+
+
 def _generate(
-    scenario: Scenario, world: SyntheticWorld, inputs: SensitivityInputs
+    scenario: Scenario,
+    world: SyntheticWorld,
+    inputs: SensitivityInputs,
+    checkpoint: Callable[[], None] = _no_checkpoint,
 ) -> tuple[CutFillPayload | None, TimelinePayload | None, str | None]:
     """The production plan and the timeline of ``scenario`` on the stored
-    world and development — the engines the design service runs, in memory."""
+    world and development — the engines the design service runs, in memory.
+    ``checkpoint`` is called before each of the two engines (see
+    :func:`compare_fill_cycles`)."""
     assert inputs.levels_payload is not None and inputs.analysis.network is not None
     assert inputs.ramp_payload is not None
+    checkpoint()
     hard = DesignCostEvaluator(world, scenario.design, DesignContext.crosscut(scenario.design))
     production = plan_for(scenario.mining.method).generate_production(
         scenario, world, inputs.levels_payload, hard, IN_MEMORY
     )
     if not isinstance(production, CutFillPayload) or production.status != "SUCCESS":
         return None, None, production.failure_reason or "production generation failed"
+    checkpoint()
     timeline = MineTimelineBuilder(scenario).build(
         inputs.analysis.network.raw,
         production.model_dump(mode="json", by_alias=True),
@@ -471,13 +482,23 @@ class FillCycleComparisonInvalidError(ValueError):
 
 
 def compare_fill_cycles(
-    inputs: SensitivityInputs, load_world: Callable[[], SyntheticWorld], choice: FillCycleChoice
+    inputs: SensitivityInputs,
+    load_world: Callable[[], SyntheticWorld],
+    choice: FillCycleChoice,
+    checkpoint: Callable[[], None] = _no_checkpoint,
 ) -> FillCycleComparisonPayload:
     """The stored schedule beside the schedule of ``choice`` on the same mine.
     ``load_world`` hands over the stored world when — and only when — something
     has to be generated. Raises :class:`FillCycleComparisonInvalidError` for a
     request that is not a comparison, and whatever the analysis's consistency
-    checks raise for sources that contradict each other."""
+    checks raise for sources that contradict each other.
+
+    ``checkpoint`` is called before the world is loaded and before each of the
+    four engine runs (two production plans, two timelines) — the places
+    between the stages that take seconds. It returns, or raises to give the
+    comparison up (PR #73 follow-up R3: a comparison nobody waits for any
+    more stops there instead of running to its end). It changes no number: a
+    comparison that is not given up computes exactly what it computed."""
     analysis = inputs.analysis
     scenario = analysis.scenario
     sources = AnalysisSources(
@@ -526,9 +547,10 @@ def compare_fill_cycles(
     assert analysis.production is not None and analysis.timeline is not None
     baseline = _side("STORED", current, stored_production, stored_timeline, analysis)
 
+    checkpoint()
     world = load_world()
     # guard 1 — the stored fill cycle, through the same path, IS the stored mine
-    again_production, again_timeline, failure = _generate(scenario, world, inputs)
+    again_production, again_timeline, failure = _generate(scenario, world, inputs, checkpoint)
     reproduced = (
         failure is None
         and again_production is not None
@@ -557,7 +579,7 @@ def compare_fill_cycles(
         )
 
     other_scenario = _with_fill_cycle(scenario, choice.as_fill_cycle())
-    production, timeline, failure = _generate(other_scenario, world, inputs)
+    production, timeline, failure = _generate(other_scenario, world, inputs, checkpoint)
     if failure is not None or production is None or timeline is None:
         failed = FillCycleSide(
             origin="IN_MEMORY",
