@@ -72,3 +72,9 @@ procedural primitives without assets (rule 15). The ghost is an X-ray style
 blend (overlapping parts mix, opacity constant). No mirrors or rear camera
 in the cab view. Locomotion, colliders, spawn and the chase occlusion rule
 are PR-4's, unchanged.
+
+Superseded in part: the trucks are GLB models now (`avatarModels.tsx`). The
+ghost shows the model's nearest surface once (depth-only pass) with denser
+grazing faces in place of the box outlines; the procedural avatar described
+here remains the fallback. The cab view still hides the cab and still keeps
+the frame clear at level pitch (`avatarModels.test.ts`).

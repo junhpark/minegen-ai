@@ -24,7 +24,7 @@ import {
 } from './spawn'
 import type { TeleportTarget } from './teleport'
 import { nextVehiclePreset } from './vehicle'
-import { Vector3 } from 'three'
+import { type Object3D, Vector3 } from 'three'
 import { extractTunnelRuntimeGeometry } from './tunnelRuntimeGeometry'
 import { TunnelColliderSet } from './TunnelColliderSet'
 import {
@@ -40,6 +40,9 @@ import { resolveTemporalDevelopmentPlan } from './temporalDevelopmentPlan'
 import { WalkthroughControls } from './WalkthroughControls'
 import { WalkthroughHeadlamp } from './WalkthroughHeadlamp'
 import { WalkthroughPlayer } from './WalkthroughPlayer'
+import { useRockSurface } from './useRockSurface'
+import { reliefSources } from './rockRelief'
+import { RockReliefLayer } from './RockReliefLayer'
 import type { TunnelJunctionSummary, WorldScene } from '@/types/scene'
 import { resolveApertureContainment } from './apertureBarrier'
 import { ApertureBarrierSet } from './ApertureBarrierSet'
@@ -85,7 +88,13 @@ function DevelopmentRuntime(props: WalkthroughRuntimeProps & { developmentMeshUr
     if (composition.failClosed) onGeometryError()
   }, [composition.failClosed, onGeometryError])
   if (composition.failClosed || !developmentGeometry) return null
-  return <WalkthroughRuntimeCore {...props} developmentGeometry={developmentGeometry} />
+  return (
+    <WalkthroughRuntimeCore
+      {...props}
+      developmentGeometry={developmentGeometry}
+      developmentRoot={gltf.scene}
+    />
+  )
 }
 
 export interface WalkthroughRuntimeProps {
@@ -114,7 +123,7 @@ export function WalkthroughRuntime(props: WalkthroughRuntimeProps) {
   if (props.developmentMeshUrl !== null) {
     return <DevelopmentRuntime {...props} developmentMeshUrl={props.developmentMeshUrl} />
   }
-  return <WalkthroughRuntimeCore {...props} developmentGeometry={null} />
+  return <WalkthroughRuntimeCore {...props} developmentGeometry={null} developmentRoot={null} />
 }
 
 /**
@@ -136,7 +145,11 @@ function WalkthroughRuntimeCore({
   onFocusChange,
   onGeometryError,
   developmentGeometry,
-}: WalkthroughRuntimeProps & { developmentGeometry: DevelopmentRuntimeGeometry | null }) {
+  developmentRoot,
+}: WalkthroughRuntimeProps & {
+  developmentGeometry: DevelopmentRuntimeGeometry | null
+  developmentRoot: Object3D | null
+}) {
   const smoothed = scene.smoothedDecline!
   const temporal = context === 'TIMELINE_SNAPSHOT'
   // rule 112 (PR #12 blocker 2): the temporal plan consumes the artifacts
@@ -173,6 +186,8 @@ function WalkthroughRuntimeCore({
   const planNetwork = temporal ? frozenRef.current!.network : scene.network
   const gltf = useGLTF(meshUrl)
   const camera = useThree((s) => s.camera)
+  // the walked excavation is drawn as rock; ORBIT / 4D keep the canvas texture
+  const rockUniforms = useRockSurface()
   const navigationMode = useViewerStoreNav((s) => s.navigationMode)
   const vehiclePreset = useViewerStoreNav((s) => s.vehiclePreset)
   const setVehiclePreset = useViewerStoreNav((s) => s.setVehiclePreset)
@@ -294,6 +309,22 @@ function WalkthroughRuntimeCore({
         : null,
     [devPlan],
   )
+  // the walls that are on show (the collided ones, rule 187) and the devices
+  // fixed to them, for the uneven walls drawn around the viewer
+  const rockSources = useMemo(() => {
+    if (!policy) return []
+    const segments = new Set(policy.segmentIds)
+    return [
+      ...reliefSources(gltf.scene, (e) => segments.has(e.segmentId as string)),
+      ...(developmentRoot && (!temporal || devSelection)
+        ? reliefSources(
+            developmentRoot,
+            (e) => !devSelection || devSelection.pieceIds.has(e.pieceId as string),
+          )
+        : []),
+    ]
+  }, [gltf, developmentRoot, policy, temporal, devSelection])
+  const rockDevices = useMemo(() => interactables.map((a) => a.positionMine), [interactables])
   const openLevelIds = useMemo(
     () => new Set(devPlan && devPlan.status === 'VALID' ? devPlan.openAccessLevelIds : []),
     [devPlan],
@@ -421,6 +452,9 @@ function WalkthroughRuntimeCore({
         onToggleCameraView={toggleCameraView}
       />
       <WalkthroughDiagnostics targetRef={perfRef} />
+      {rockUniforms ? (
+        <RockReliefLayer uniforms={rockUniforms} sources={rockSources} devices={rockDevices} />
+      ) : null}
       <WalkthroughAssetLayer assets={interactables} focusedId={focusedId} selectedId={selectedId} />
       <WalkthroughInteraction
         geometry={runtime}
