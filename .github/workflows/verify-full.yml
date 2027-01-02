@@ -113,7 +113,16 @@ jobs:
     # limit and what it prints"), so the limit leaves that spread and a few
     # more tests room. The gate now prints each test as it starts and ends
     # (scripts/verify.py, LogEcho): a run that IS cut off says where.
-    timeout-minutes: 90
+    #
+    # It was 90 until the pull-request run of PR #73 at 8ce132e (run
+    # 53222898104) was cut off there: 34 of the 36 tests had passed after
+    # 88.0 minutes, none had failed, and the gate was in the 35th. The suite
+    # had grown from 23 to 36 tests in that pull request, and the runner of
+    # that run was a quarter slower than the one that had passed the 34 tests
+    # before it in 71.3 minutes. 120 is the most the limit may be
+    # (test_verification_workflows.py): the next step is to split the suite,
+    # not to raise the limit again.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -596,15 +596,35 @@ component)`; the job adds about three minutes of setup):
 | `2bcff87` | pull request | passed | 40.3 |
 | `2430025` | pull request | passed | 42.4 |
 | `debe0e4` | push `main` (the same tree as `2430025`) | **cut off** | 57.1 + |
+| `9576934` | pull request (limit 90 from here on) | passed | 41.2 |
+| `63bc76c` | push `main` (the same tree as `9576934`) | passed | 32.3 |
+| `815c92c` | pull request (PR #73, 34 tests) | passed | 71.3 |
+| `8ce132e` | pull request (PR #73, 36 tests) | **cut off** | 89.3 + |
 
 One tree differs by a third between two runners (39.4 and 51.5 minutes), and
 the suite has grown to 23 tests (20 to 31 minutes on the development machine). A
 slow runner now needs more than the 57 minutes a 60-minute job leaves the
-gate. The limit is 90: the slowest measured run and half as much again. It is
-held between 90 and 120 by `test_the_e2e_job_has_a_time_limit_with_room_for_a_slow_runner`
-(`backend/tests/test_verification_workflows.py`); raise it — with a new row in
-this table — when a run that passes comes near it, and split the suite before
-the limit would pass two hours.
+gate. The limit became 90: the slowest measured run and half as much again,
+to be raised — with a new row in this table — when a run that passes comes
+near it, and the suite to be split before the limit would pass two hours.
+
+PR #73 grew the suite from 23 to 36 tests (36 to 39 minutes on the
+development machine). Its run at `815c92c` passed 34 of them in 71.3 minutes;
+its run at `8ce132e` (workflow run 53222898104) was cut off at the limit of
+90: **34 tests had passed after 88.0 minutes, none had failed, and the gate
+was in the 35th** — the echo described below says so, test by test. The
+runner of that run took 1.24 times as long for the same 34 tests as the one
+before it (5,277 s against 4,272 s); two runs of ONE tree (`9576934`,
+`63bc76c`) differ by 1.28. `FULL backend` had passed on the same revision, and
+`Release Authority` was withheld for the missing component alone.
+
+The limit is 120: a third above the limit that cut the suite off, and the
+most `test_the_e2e_job_has_a_time_limit_with_room_for_a_slow_runner`
+(`backend/tests/test_verification_workflows.py`) allows — it holds the limit
+between 113 and 120. What 120 leaves above the slowest run measured is the
+spread between two runners and no more. The next step is therefore to
+**split the suite** into two jobs, each with its own component summary for
+the release authority; it is not to raise the limit again.
 
 The cut-off run printed NOTHING of its gate: a gate's output goes to its log
 file and one line is printed when the gate has ended, so 57 minutes of a
