@@ -16,7 +16,10 @@ const TASK_ROWS_SHOWN = 300
  * precedence-only planning baseline (rule 82), never a production forecast;
  * nothing is re-summed on the client. `capacity` is the E2 (rule 234)
  * production capacity comparison, mounted under the baseline figures it is
- * compared with — a container the Analysis panel supplies.
+ * compared with — a container the Analysis panel supplies. `facts` is the
+ * acceptance B1 + B2 container: what the stored schedule says about itself
+ * (milestones, the chain that ends it, fill cycles) and the fill-cycle
+ * comparison.
  */
 export function ScheduleBody({
   analysis,
@@ -25,6 +28,7 @@ export function ScheduleBody({
   seriesError,
   seriesLoading,
   capacity,
+  facts,
 }: {
   analysis: MineAnalysisPayload
   timeline: TimelinePayload | null
@@ -32,6 +36,8 @@ export function ScheduleBody({
   seriesError: string | null
   seriesLoading: boolean
   capacity?: ReactNode
+  /** acceptance B1 + B2: the schedule facts and the fill-cycle comparison */
+  facts?: ReactNode
 }) {
   const sched = analysis.schedule
   if (sched.availability !== 'AVAILABLE') {
@@ -65,6 +71,7 @@ export function ScheduleBody({
           )}
         </p>
       </section>
+      {facts ?? null}
       {capacity ?? null}
       <section className="border-b border-rock-700 px-4 py-3" data-testid="schedule-series">
         <h3 className="plate mb-1.5 text-[12px] text-chalk">

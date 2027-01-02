@@ -57,8 +57,10 @@ describe('Analysis queries are scenario-scoped', () => {
     expect(panel).toContain(
       "queryKey: ['analysis-sensitivity', epoch, scenarioId, ...assessmentKey(scene), revision]",
     )
-    // the time series shares the 4D results card's cache entry (one read model)
-    const seriesKey = "queryKey: ['analysis-timeseries', epoch, scenarioId, timelineRevision]"
+    // the time series shares the 4D results card's cache entry (one read model),
+    // and the revision of the saved assumptions is part of its identity
+    const seriesKey =
+      "queryKey: ['analysis-timeseries', epoch, scenarioId, timelineRevision, revision]"
     expect(panel).toContain(seriesKey)
     expect(read('../timeline/FourDResults.tsx')).toContain(seriesKey)
   })

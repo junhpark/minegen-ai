@@ -86,6 +86,7 @@ from minegen.services.demo_service import DemoIndexMalformedError
 from minegen.services.design_service import (
     LayoutCandidateInfeasibleError,
     LayoutCandidateNotFoundError,
+    ProductionUnsupportedForOrebodyError,
     UnknownNetworkNodeError,
     UnsupportedOrebodyError,
 )
@@ -145,6 +146,9 @@ class ErrorSpec:
 #: and the AC-01F read-state errors.
 CODE_LADDER: Final[tuple[tuple[type[Exception], str], ...]] = (
     (UnsupportedOrebodyError, "UNSUPPORTED_OREBODY_FOR_LEGACY_LAYOUT"),
+    # acceptance A3: the PRODUCTION stage's own refusal (not a subclass of the
+    # legacy-layout error above: its position is documentation, not precedence)
+    (ProductionUnsupportedForOrebodyError, "PRODUCTION_UNSUPPORTED_FOR_OREBODY"),
     (ScenarioNotFoundError, "SCENARIO_NOT_FOUND"),
     (WorldArtifactIncompatibleError, "WORLD_ARTIFACT_INCOMPATIBLE"),
     (WorldNotGeneratedError, "WORLD_NOT_GENERATED"),
@@ -208,6 +212,11 @@ ERRORS: Final[dict[str, ErrorSpec]] = {
         "generalized mine layout is deferred to Phase 20 (Parametric Layout "
         "Family Search)",
         "api/design.py:77-85",
+    ),
+    "PRODUCTION_UNSUPPORTED_FOR_OREBODY": ErrorSpec(
+        422,
+        None,
+        "acceptance A3 services/design_service.py::ProductionUnsupportedForOrebodyError",
     ),
     "SCENARIO_NOT_FOUND": ErrorSpec(
         404,
@@ -420,7 +429,10 @@ def guard(scenario_id: str, exc: Exception, *, router: str) -> HTTPException | N
         return error_response(
             spec.status, code, spec.detail(scenario_id, exc), artifacts=list(exc.failures)
         )
-    if isinstance(exc, ResetJobRunningError | ResetPlanChangedError):
-        # PR #53 review B2: the refusal names the job / carries the fresh plan
+    if isinstance(
+        exc, ResetJobRunningError | ResetPlanChangedError | ProductionUnsupportedForOrebodyError
+    ):
+        # PR #53 review B2: the refusal names the job / carries the fresh plan;
+        # acceptance A3: it names its stage and carries the support verdict
         return error_response(spec.status, code, spec.detail(scenario_id, exc), **exc.wire_extras())
     return error_response(spec.status, code, spec.detail(scenario_id, exc))

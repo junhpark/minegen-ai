@@ -49,6 +49,10 @@ class JobRecord:
     result: dict[str, Any] | None = None
     error: dict[str, Any] | None = None
     version: int = 0  # bumps on every change (WebSocket change detection)
+    #: acceptance A1 — when the WORK last reported (a progress event), as
+    #: opposed to when the record was last asked for: a consumer can tell
+    #: a live status check from an advancing computation
+    progress_at: float | None = None
 
     def to_dict(self, *, include_result: bool = True) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -62,6 +66,10 @@ class JobRecord:
             "progress": self.progress,
             "error": self.error,
             "version": self.version,
+            "progressAt": self.progress_at,
+            # the server's clock at this reading: ages are computed against
+            # it, never against the reader's own clock
+            "serverTime": time.time(),
         }
         if include_result:
             d["result"] = self.result
@@ -93,6 +101,7 @@ class JobService:
         def on_progress(ev: ProgressEvent) -> None:
             with self._lock:
                 job.progress = ev.to_dict()
+                job.progress_at = time.time()
                 job.version += 1
 
         def run() -> None:
@@ -122,6 +131,11 @@ class JobService:
                 job.finished_at = time.time()
                 if job.progress:
                     job.progress["progress"] = 1.0
+                    # a stepped job (acceptance A1) ends with every unit of
+                    # its last step done and no unit in work
+                    if job.progress.get("step"):
+                        job.progress["step_done"] = job.progress.get("step_total", 0)
+                        job.progress["level_id"] = ""
                 job.version += 1
 
         self._pool.submit(run)

@@ -3,6 +3,7 @@ import {
   applyOrbit,
   backOf,
   chaseCameraPose,
+  chaseReachM,
   CRAMPED_FLOOR_M,
   lerpAngle,
   pitchFallbacks,
@@ -152,5 +153,36 @@ describe('occlusion-aware chase resolution (PR-4 W2, acceptance finding)', () =>
     const f = resolveChase([0, 2.9, 0], 0, -9 * DEG, TRUCK, () => 0.4)
     expect(f.cramped).toBe(true)
     expect(f.distance).toBe(CRAMPED_FLOOR_M)
+  })
+})
+
+describe('how far a chase camera can be from what it follows (PR #73 follow-up, A2)', () => {
+  it("is the nominal distance plus the offset of the line's base point", () => {
+    expect(chaseReachM(CFG)).toBe(4.5)
+    expect(chaseReachM({ ...CFG, lateralOffsetM: 3, anchorBackM: 4 })).toBe(9.5)
+  })
+
+  it('holds for every pose the resolver hands out, free or blocked', () => {
+    const anchor: [number, number, number] = [12, 300, -40]
+    const tail: ChaseConfig = { ...CFG, distanceM: 9, minDistanceM: 4.6, anchorBackM: 3.1 }
+    for (const cfg of [CFG, tail, { ...CFG, lateralOffsetM: 1.2, anchorBackM: 2.5 }]) {
+      for (const yaw of [0, 0.7, 2.1, -1.3, Math.PI]) {
+        for (const pitch of [
+          cfg.pitchMinDeg * DEG,
+          cfg.defaultPitchDeg * DEG,
+          cfg.pitchMaxDeg * DEG,
+        ]) {
+          for (const cast of [() => null, () => 0.4, () => cfg.distanceM * 0.6]) {
+            const pose = resolveChase(anchor, yaw, pitch, cfg, cast)
+            const away = Math.hypot(
+              pose.position[0] - anchor[0],
+              pose.position[1] - anchor[1],
+              pose.position[2] - anchor[2],
+            )
+            expect(away).toBeLessThanOrEqual(chaseReachM(cfg) + 1e-9)
+          }
+        }
+      }
+    }
   })
 })

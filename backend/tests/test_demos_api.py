@@ -375,6 +375,7 @@ def test_read_only_posts_pass_the_guard(baked: Stack) -> None:
         "/export/",
         "/analysis/what-if",
         "/analysis/capacity",
+        "/analysis/fill-cycle-comparison",
         "/design/cost/evaluate",
         "/design/shafts/suggest-collar",
     )
@@ -399,6 +400,17 @@ def test_read_only_posts_pass_the_guard(baked: Stack) -> None:
     assert c.get(f"/api/v1/scenarios/{sid}/analysis/capacity").status_code == 200
     assert not is_read_only_post("PUT", "/analysis/capacity")
     assert not is_read_only_post("POST", "/analysis/economics-config")
+    # acceptance B2: the fill-cycle comparison stores nothing, so a demo may
+    # be asked — this one is not a Cut & Fill mine, which is the answer it
+    # gets (never DEMO_READ_ONLY); applying a fill cycle is the scenario PUT,
+    # refused above
+    r = c.post(
+        f"/api/v1/scenarios/{sid}/analysis/fill-cycle-comparison",
+        json={"mode": "PANEL_LIFT_V2", "preparationDaysPerCycle": 5.0, "maxCycleStrikeM": 60.0},
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == "FILL_CYCLE_COMPARISON_INVALID"
+    assert not is_read_only_post("PUT", "/analysis/fill-cycle-comparison")
     # the export is served from the demo (a world + layout + levels bundle)
     r = c.post(f"/api/v1/scenarios/{sid}/export/mine-exchange")
     assert r.status_code == 200, r.text

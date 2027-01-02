@@ -129,3 +129,64 @@ export function fillCycleDraftProblem(draft: MiningConfig): string | null {
   }
   return null
 }
+
+/* ------------------------------------------------------------------ */
+/* Acceptance B1/B2 — the stored fill cycle beside the draft            */
+/* ------------------------------------------------------------------ */
+
+/** a fill cycle as the two things it is made of: its mode and, for
+ * PANEL_LIFT_V2, its two declared numbers */
+export interface FillCycleStatement {
+  mode: FillCycleMode
+  preparationDaysPerCycle: number | null
+  maxCycleStrikeM: number | null
+}
+
+export function fillCycleStatementOf(mp: CutFillParameters): FillCycleStatement {
+  return mp.fillCycle
+    ? {
+        mode: 'PANEL_LIFT_V2',
+        preparationDaysPerCycle: mp.fillCycle.preparationDaysPerCycle,
+        maxCycleStrikeM: mp.fillCycle.maxCycleStrikeM,
+      }
+    : { mode: 'PER_CUT_V1', preparationDaysPerCycle: null, maxCycleStrikeM: null }
+}
+
+/** the draft's fill cycle is not the stored one (a number still being typed counts) */
+export function fillCycleIsDraft(draft: MiningConfig, persisted: MiningConfig): boolean {
+  const a = draft.methodParameters
+  const b = persisted.methodParameters
+  if (a?.kind !== 'CUT_AND_FILL' || b?.kind !== 'CUT_AND_FILL') return false
+  return JSON.stringify(a.fillCycle ?? null) !== JSON.stringify(b.fillCycle ?? null)
+}
+
+/**
+ * The draft with the fill cycle of a comparison's alternative — the draft of
+ * a Cut & Fill mine only (any other draft is returned as it is). `fillCycle`
+ * stays the LAST key and PER_CUT_V1 removes it, exactly as the card's own
+ * controls do, so taking the stored fill cycle back leaves the draft clean.
+ */
+export function withOfferedFillCycle(
+  draft: MiningConfig,
+  offered: FillCycleStatement,
+): MiningConfig {
+  const mp = draft.methodParameters
+  if (mp?.kind !== 'CUT_AND_FILL') return draft
+  if (
+    offered.mode === 'PER_CUT_V1' ||
+    offered.preparationDaysPerCycle === null ||
+    offered.maxCycleStrikeM === null
+  ) {
+    return { ...draft, methodParameters: withFillCycleMode(mp, 'PER_CUT_V1') }
+  }
+  const started = withFillCycleMode(mp, 'PANEL_LIFT_V2')
+  const prepared = withFillCycleValue(
+    started,
+    'preparationDaysPerCycle',
+    offered.preparationDaysPerCycle,
+  )
+  return {
+    ...draft,
+    methodParameters: withFillCycleValue(prepared, 'maxCycleStrikeM', offered.maxCycleStrikeM),
+  }
+}

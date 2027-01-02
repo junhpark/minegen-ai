@@ -354,8 +354,10 @@ write `economics.json` through the scenario store (`economics_path`,
 exception of the FILE; it must not become a licence for whoever imports the
 file. So the policy names the calculators — `analysis/builder.py`,
 `analysis/sensitivity.py`, `analysis/timeseries.py`,
-`analysis/capacity/builder.py`, and since A2 the public evaluation entry
-`analysis/evaluation.py` — as the **evaluation boundary**, and for each of
+`analysis/capacity/builder.py`, since A2 the public evaluation entry
+`analysis/evaluation.py`, and since the acceptance round the three
+projections `analysis/playback.py`, `analysis/schedule_facts.py` and
+`analysis/fill_cycle_comparison.py` — as the **evaluation boundary**, and for each of
 them the check holds two things:
 
 - **imports**: no file of `services/`, `api/`, `main.py`, `demos/`,
@@ -419,7 +421,7 @@ requests.
 | --- | --- |
 | FE-00 | a product module importing a test, a fixture or a checker helper |
 | FE-01 | an import against the table above — first of all shared types, pure helpers and the API client importing a screen, a view or a store |
-| FE-02 | a comparison-only module (`CapacityPanel.tsx`, `capacityRun.ts`, `capacityStore.ts`; anything under `experiments/`, in use since Phase 24 PR 2) imported by anything but its one mount (`ExperimentsMount.tsx` for the workspace; `AnalysisPanel.tsx`) — the baseline 4D, the scene, the timeline evaluation, the exports and the scenario store above all; and such a module taking an API write (any `put`, `delete`, `patch`, any `post` but the read-only capacity POST), `setState` or an ACTION of the scenario store or of the timeline store, writing another view's cache, persisting, or reaching the server around the API client (`fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`) |
+| FE-02 | a comparison-only module (`CapacityPanel.tsx`, `capacityRun.ts`, `capacityStore.ts`; since the acceptance round (rule 240) the fill-cycle comparison — `ScheduleFactsSection.tsx`, `FillCycleComparisonBody.tsx`, `stores/fillCycleCompare.ts`, `stores/fillCycleCompareStore.ts`; anything under `experiments/`, in use since Phase 24 PR 2) imported by anything but its one mount (`ExperimentsMount.tsx` for the workspace; `AnalysisPanel.tsx`) — the baseline 4D, the scene, the timeline evaluation, the exports and the scenario store above all; and such a module taking an API write (any `put`, `delete`, `patch`, any `post` but the read-only capacity POST, the read-only fill-cycle comparison POST and the experiment store's own requests), `setState` or an ACTION of the scenario store or of the timeline store, writing another view's cache, persisting, or reaching the server around the API client (`fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`) |
 | FE-03 | the physics engine (`@react-three/rapier`, `@dimforge/rapier3d-compat`) or the charts (`recharts`) reachable from `main.tsx` through static imports, by whatever detour |
 
 An edge is `static` (`import`, `import 'x'`, `export … from`, `export *`),

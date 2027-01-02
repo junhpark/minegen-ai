@@ -85,6 +85,10 @@ MODULE_MARKERS: dict[str, tuple[str, ...]] = {
     # A1-09: every read-only analysis request, accepted and refused, against
     # the files of real mines (the session's ``evaluation_mines``)
     "test_read_only_requests": ("e2e",),
+    # acceptance B1 + C1: the schedule facts and the playback over the API, and
+    # B2: the fill-cycle comparison, on the same real mines
+    "test_schedule_playback_api": ("e2e",),
+    "test_fill_cycle_comparison": ("e2e",),
     # A2 (rule 236): the capture, the fixed inputs and the live requests on the
     # same real mines — Longhole, Cut & Fill V1 / V2, Room & Pillar, and the
     # LEGACY and LAYOUT_V2 chains with a shaft

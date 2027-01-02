@@ -21,7 +21,14 @@ from dataclasses import dataclass, field
 
 from minegen.analysis.models import CashflowBucket
 
-__all__ = ["DAYS_PER_YEAR", "BucketLedger", "allocate_linear", "bucket_count", "build_buckets"]
+__all__ = [
+    "DAYS_PER_YEAR",
+    "BucketLedger",
+    "LedgerEntry",
+    "allocate_linear",
+    "bucket_count",
+    "build_buckets",
+]
 
 DAYS_PER_YEAR = 365.25
 
@@ -47,18 +54,28 @@ def bucket_count(end_day: float, bucket_days: float) -> int:
     return max(1, int(n))
 
 
+#: one amount attached to a task window: ``(column, startDay, endDay, amount)``
+LedgerEntry = tuple[str, float, float, float]
+
+
 @dataclass
 class BucketLedger:
     bucket_days: float
     count: int
     cells: dict[str, list[float]] = field(init=False)
+    #: acceptance C1: every amount as it was added, in order. The buckets
+    #: above and the point-in-time playback (``analysis/playback.py``) are two
+    #: readings of these SAME entries — never two ledgers.
+    entries: list[LedgerEntry] = field(init=False)
 
     def __post_init__(self) -> None:
         self.cells = {c: [0.0] * self.count for c in COLUMNS}
+        self.entries = []
 
     def add(self, column: str, start_day: float, end_day: float, amount: float) -> None:
         if amount == 0.0:
             return
+        self.entries.append((column, start_day, end_day, amount))
         for index, fraction in allocate_linear(start_day, end_day, self.bucket_days, self.count):
             self.cells[column][index] += amount * fraction
 
@@ -95,6 +112,14 @@ def allocate_linear(
     return out
 
 
+def discount_factor(start_day: float, end_day: float, annual_rate: float) -> float:
+    """What a bucket's cashflow is divided by: mid-bucket timing,
+    ``(1 + annualRate) ^ (midDay / 365.25)``. The ONE statement of the
+    convention — the buckets and every reading of them use this."""
+    mid = 0.5 * (start_day + end_day)
+    return float((1.0 + annual_rate) ** (mid / DAYS_PER_YEAR))
+
+
 def build_buckets(ledger: BucketLedger, annual_rate: float) -> list[CashflowBucket]:
     buckets: list[CashflowBucket] = []
     cumulative = 0.0
@@ -105,8 +130,7 @@ def build_buckets(ledger: BucketLedger, annual_rate: float) -> list[CashflowBuck
         revenue = ledger.cells["revenue"][i]
         net = revenue - math.fsum(costs)
         cumulative += net
-        mid = 0.5 * (start + end)
-        factor = (1.0 + annual_rate) ** (mid / DAYS_PER_YEAR)
+        factor = discount_factor(start, end, annual_rate)
         buckets.append(
             CashflowBucket(
                 index=i,

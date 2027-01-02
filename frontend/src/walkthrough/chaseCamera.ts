@@ -164,6 +164,13 @@ export const CRAMPED_FLOOR_M = 0.2
  * the old rule kept the minimum distance and put the camera 1 m outside the
  * portal plane behind a truck at the spawn. Pure apart from the caster.
  */
+/** the farthest a chase camera of `cfg` can be from the anchor it follows, m:
+ * the camera line starts at a base point beside / behind the anchor and is
+ * never longer than the nominal distance */
+export function chaseReachM(cfg: ChaseConfig): number {
+  return cfg.distanceM + Math.hypot(cfg.lateralOffsetM, cfg.anchorBackM)
+}
+
 export function resolveChase(
   anchor: Vec3,
   yaw: number,

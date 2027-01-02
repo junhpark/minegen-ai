@@ -10,6 +10,12 @@ import {
   useWalkRuntimeFailure,
   type WalkRuntimeFailure,
 } from './lazyRuntime'
+import {
+  useWalkReadiness,
+  WALK_FAILURE_TEXT,
+  WALK_STAGE_TEXT,
+  type WalkFailure,
+} from './walkReadiness'
 
 const BUTTON =
   'plate rounded-md border px-2.5 py-1 text-[12px] transition-colors disabled:cursor-not-allowed disabled:opacity-40'
@@ -34,7 +40,7 @@ export function WalkRuntimeNoticeBody({
   return (
     <section
       role="alert"
-      className="pointer-events-auto absolute right-3 top-12 z-20 flex w-[320px] flex-col gap-2 rounded-md border border-danger/60 bg-rock-800/95 p-3 shadow-float backdrop-blur"
+      className="pointer-events-auto flex w-[320px] max-w-full flex-col gap-2 rounded-md border border-danger/60 bg-rock-800/95 p-3 shadow-float backdrop-blur"
       data-testid="walk-unavailable"
       data-attempts={failure.attempts}
     >
@@ -106,6 +112,107 @@ export function WalkRuntimeNotice({
       retryHint={retryHint}
       onRetry={onRetry}
       onDismiss={dismissWalkRuntimeFailure}
+    />
+  )
+}
+
+/**
+ * Acceptance A2 — a Walk entry that was made and then could not be walked (a
+ * mesh file that did not load or does not have the structure the collision is
+ * built from, no start point, a day whose schedule does not map onto the
+ * meshes) or that stopped being walkable (the mine changed under it). Walk
+ * was left to the view it was entered from; this says at which stage and why,
+ * in the resolver's own words, and offers the same entry again. The markup,
+ * without the store.
+ */
+export function WalkEntryNoticeBody({
+  failure,
+  canRetry,
+  retryHint,
+  onRetry,
+  onDismiss,
+}: {
+  failure: WalkFailure
+  canRetry: boolean
+  retryHint?: string | undefined
+  onRetry: () => void
+  onDismiss: () => void
+}) {
+  return (
+    <section
+      role="alert"
+      className="pointer-events-auto flex w-[320px] max-w-full flex-col gap-2 rounded-md border border-danger/60 bg-rock-800/95 p-3 shadow-float backdrop-blur"
+      data-testid="walk-failed"
+      data-reason={failure.reason}
+      data-stage={failure.stage ?? 'READY'}
+      data-entry={failure.entry}
+    >
+      <h3 className="plate text-[12px] text-danger">
+        {tr(failure.stage === null ? 'Walk was closed' : 'Walk could not be started')}
+      </h3>
+      <p className="text-[11px] leading-relaxed text-chalk-dim">
+        {tr(WALK_FAILURE_TEXT[failure.reason])}
+      </p>
+      {failure.stage !== null ? (
+        <p className="text-[11px] leading-relaxed text-mute">
+          {tr('It stopped at this step:')} {tr(WALK_STAGE_TEXT[failure.stage])}
+        </p>
+      ) : null}
+      {failure.detail ? (
+        <p className="readout break-words text-[10px] text-mute">{failure.detail}</p>
+      ) : null}
+      <p className="text-[11px] leading-relaxed text-mute">
+        {tr(
+          failure.context === 'TIMELINE_SNAPSHOT'
+            ? 'The view is back in 4D, at the day Walk was entered from.'
+            : 'The view is back where Walk was entered from.',
+        )}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={onRetry}
+          disabled={!canRetry}
+          title={canRetry ? undefined : retryHint}
+          data-action="retry"
+          className={`${BUTTON} border-lamp/80 text-lamp hover:bg-lamp hover:text-rock-950`}
+        >
+          {tr('Try Walk again')}
+        </button>
+        <button
+          type="button"
+          onClick={onDismiss}
+          data-action="dismiss"
+          className={`${BUTTON} border-rock-600 text-chalk-dim hover:bg-rock-700 hover:text-chalk`}
+        >
+          {tr('Dismiss')}
+        </button>
+      </div>
+    </section>
+  )
+}
+
+/** the failed entry of `walkReadiness`, shown outside Walk. A runtime chunk
+ * that could not be downloaded has its own notice above (attempts, reload). */
+export function WalkEntryNotice({
+  canRetry,
+  retryHint,
+  onRetry,
+}: {
+  canRetry: boolean
+  retryHint?: string | undefined
+  onRetry: () => void
+}) {
+  const failure = useWalkReadiness((s) => s.failure)
+  const dismiss = useWalkReadiness((s) => s.dismissFailure)
+  if (failure === null || failure.reason === 'RUNTIME_NOT_LOADED') return null
+  return (
+    <WalkEntryNoticeBody
+      failure={failure}
+      canRetry={canRetry}
+      retryHint={retryHint}
+      onRetry={onRetry}
+      onDismiss={dismiss}
     />
   )
 }

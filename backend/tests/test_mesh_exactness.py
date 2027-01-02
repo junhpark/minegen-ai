@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -307,3 +308,241 @@ def test_the_window_memo_is_not_part_of_the_envelope_identity() -> None:
     a, ab, ab_len2 = env._window_chords[(0, 40)]
     assert np.shares_memory(a, env.centers)
     assert ab.shape == (39, 3) and ab_len2.shape == (39,)
+
+
+# --------------------------------------------------------------------------- #
+# deferred judgements (acceptance A1): the same rows, asked together
+# --------------------------------------------------------------------------- #
+#
+# A junction cut asks its questions side by side (``junctions._resolve``)
+# instead of one quad at a time. That is only the same mesh if a point reads
+# the same bits whatever stands beside it in the query — which numpy gives for
+# two rows or more, and does NOT give between a single row and a larger call.
+# Both halves are held here; a numpy or CPU on which the first half stopped
+# being true fails this module by name instead of moving a junction rim.
+
+
+def _surface_points(env: TubeEnvelope, rng: np.random.Generator, n: int) -> FloatArray:
+    """Points around ring centers, scattered across the tube wall."""
+    rows = env.centers[rng.integers(40, 200, size=n)] + rng.normal(scale=2.5, size=(n, 3))
+    return np.ascontiguousarray(rows, dtype=np.float64)
+
+
+class _Recording:
+    """An envelope that notes how many rows every query had."""
+
+    def __init__(self, env: TubeEnvelope) -> None:
+        self.env = env
+        self.rows: list[int] = []
+
+    def signed_distance(self, points: FloatArray, window: tuple[int, int]) -> FloatArray:
+        self.rows.append(int(points.shape[0]))
+        return self.env.signed_distance(points, window)
+
+
+def test_a_row_reads_the_same_bits_whatever_stands_beside_it() -> None:
+    rng = np.random.default_rng(229)
+    compared = 0
+    for env in _envelopes():
+        for window in ((0, RINGS), (60, 130), (150, RINGS)):
+            points = _surface_points(env, rng, 1500)
+            whole = env.signed_distance(points, window)
+            # the shapes a cut used to ask in: pairs (a bisection step), the
+            # four corners of a quad, the eighteen edge samples, a ring row
+            for size in (2, 3, 4, 18, 44, 511, 512, 513):
+                for start in range(0, points.shape[0] - size + 1, size):
+                    block = slice(start, start + size)
+                    _assert_same_bits(env.signed_distance(points[block], window), whole[block])
+            order = rng.permutation(points.shape[0])
+            _assert_same_bits(env.signed_distance(points[order], window), whole[order])
+            compared += int(points.shape[0])
+            assert np.isfinite(whole).any()
+    assert compared == 6 * 3 * 1500
+
+
+def test_rows_are_chunked_without_ever_leaving_one_alone() -> None:
+    from minegen.design.junctions import QUERY_CHUNK_ROWS, _rows_together
+
+    env = _envelope()
+    rng = np.random.default_rng(5)
+    window = (30, 140)
+    for n in (
+        2,
+        QUERY_CHUNK_ROWS,
+        QUERY_CHUNK_ROWS + 1,
+        QUERY_CHUNK_ROWS + 2,
+        2 * QUERY_CHUNK_ROWS + 1,
+        3 * QUERY_CHUNK_ROWS + 7,
+    ):
+        points = _surface_points(env, rng, n)
+        recording = _Recording(env)
+        out = _rows_together(recording, points, window)  # type: ignore[arg-type]
+        _assert_same_bits(out, env.signed_distance(points, window))
+        assert sum(recording.rows) == n
+        assert min(recording.rows) >= 2, recording.rows
+        assert max(recording.rows) <= QUERY_CHUNK_ROWS + 1
+
+
+def test_a_question_keeps_its_kind_when_questions_are_answered_together() -> None:
+    from minegen.design.junctions import _answer_together, _Crossings
+
+    env = _envelope()
+    rng = np.random.default_rng(17)
+    window = (40, 160)
+    single_a = _surface_points(env, rng, 1)
+    single_b = _surface_points(env, rng, 1)
+    pair = _surface_points(env, rng, 2)
+    many = _surface_points(env, rng, 37)
+    empty = np.zeros((0, 3))
+    recording = _Recording(env)
+    answers = _answer_together(
+        [single_a, pair, empty, many, single_b],
+        recording,  # type: ignore[arg-type]
+        window,
+    )
+    # one row, and none, are the calls they always were; the rest is ONE query
+    assert sorted(recording.rows) == [0, 1, 1, 39]
+    for asked, answer in zip((single_a, pair, empty, many, single_b), answers, strict=True):
+        _assert_same_bits(answer, env.signed_distance(asked, window))
+    # a single point question among crossing questions is still its own call
+    recording = _Recording(env)
+    inside = env.centers[[80, 90, 100, 110]]
+    outside = inside + np.array([0.0, 0.0, 9.0])
+    crossings = [
+        _Crossings(inside[:2], outside[:2], 0.1),
+        _Crossings(inside[2:], outside[2:], -0.1),
+    ]
+    answers = _answer_together(
+        [crossings[0], single_a, crossings[1]],
+        recording,  # type: ignore[arg-type]
+        window,
+    )
+    assert recording.rows.count(1) == 1 and set(recording.rows) == {1, 4}
+    _assert_same_bits(answers[1], env.signed_distance(single_a, window))
+
+
+def test_crossings_found_together_are_the_crossings_found_one_question_at_a_time() -> None:
+    from minegen.design.junctions import (
+        _boundary_crossings,
+        _Crossings,
+        _crossings_together,
+    )
+
+    rng = np.random.default_rng(23)
+    compared = 0
+    for env in _envelopes():
+        window = (40, 180)
+        asks: list[_Crossings] = []
+        while len(asks) < 40:
+            points = _surface_points(env, rng, 64)
+            sd = env.signed_distance(points, window)
+            level = float(rng.choice([0.1, -0.1, 1e-7]))
+            inside = points[sd <= level]
+            outside = points[np.isfinite(sd) & (sd > level)]
+            m = int(rng.choice([2, 2, 2, 4]))
+            if inside.shape[0] < m or outside.shape[0] < m:
+                continue
+            asks.append(_Crossings(inside[:m], outside[:m], level))
+        together = _crossings_together(env, window, asks)
+        for ask, (xs, ts) in zip(asks, together, strict=True):
+            ref_xs, ref_ts = _boundary_crossings(
+                env, window, ask.p_in, ask.p_out, ask.level, ask.level
+            )
+            _assert_same_bits(np.ascontiguousarray(xs), ref_xs)
+            _assert_same_bits(np.ascontiguousarray(ts), ref_ts)
+            compared += int(ts.shape[0])
+    assert compared >= 6 * 40 * 2
+
+
+def _quad_across(env: TubeEnvelope, rng: np.random.Generator) -> FloatArray:
+    """A small quad [P00, P01, P10, P11] near the tube wall at a random ring."""
+    i = int(rng.integers(60, 180))
+    origin = env.centers[i] + rng.normal(scale=2.2, size=3)
+    u = rng.normal(size=3)
+    u = u / np.linalg.norm(u) * float(rng.uniform(0.3, 1.5))
+    v = np.cross(u, rng.normal(size=3))
+    v = v / np.linalg.norm(v) * float(rng.uniform(0.3, 1.5))
+    return np.stack([origin, origin + u, origin + v, origin + u + v])
+
+
+def _judge(env_quads: list[FloatArray], sds: list[FloatArray], level: float, index: int) -> Any:
+    from minegen.design.junctions import _judge_quad_q
+
+    return _judge_quad_q(
+        env_quads[index], sds[index], 0.1, level, 7, index % 11, "JUNCTION:TEST", floor=False
+    )
+
+
+def test_judgements_side_by_side_return_what_each_returns_alone() -> None:
+    from minegen.design.junctions import FloorClip, _ask_alone, _resolve
+
+    rng = np.random.default_rng(41)
+    kinds: dict[str, int] = {"INSIDE": 0, "OUTSIDE": 0, "MIXED": 0}
+    clipped = 0
+    for env in _envelopes():
+        window = (40, 200)
+        level = float(rng.choice([1e-7, -0.1]))
+        quads = [_quad_across(env, rng) for _ in range(160)]
+        sds = [env.signed_distance(q, window) for q in quads]
+        together = _resolve([_judge(quads, sds, level, i) for i in range(len(quads))], env, window)
+        for i, (judged, error) in enumerate(together):
+            try:
+                alone = _ask_alone(_judge(quads, sds, level, i), env, window)
+            except Exception as exc:
+                assert error is not None and type(error) is type(exc) and str(error) == str(exc)
+                continue
+            assert error is None and judged is not None
+            kind, clip = judged
+            ref_kind, ref_clip = alone
+            assert kind == ref_kind
+            kinds[kind] += 1
+            assert (clip is None) == (ref_clip is None)
+            if clip is None:
+                continue
+            assert isinstance(clip, FloorClip) and isinstance(ref_clip, FloorClip)
+            clipped += 1
+            assert clip.corners_outside == ref_clip.corners_outside
+            assert len(clip.polygons) == len(ref_clip.polygons)
+            for got, ref in zip(
+                (*clip.polygons, *clip.params, *clip.chords, *clip.chord_params),
+                (*ref_clip.polygons, *ref_clip.params, *ref_clip.chords, *ref_clip.chord_params),
+                strict=True,
+            ):
+                _assert_same_bits(np.ascontiguousarray(got), np.ascontiguousarray(ref))
+    # every kind, and real clips, were judged both ways
+    assert min(kinds.values()) > 0, kinds
+    assert clipped > 20, clipped
+
+
+def test_the_first_failure_read_in_order_is_the_one_a_loop_would_have_met() -> None:
+    from collections.abc import Generator
+
+    from minegen.design.junctions import JunctionClipTopologyError, _resolve
+
+    env = _envelope()
+    window = (40, 160)
+    rng = np.random.default_rng(3)
+    asked = _surface_points(env, rng, 4)
+
+    def judgement(index: int, rounds: int, fail: bool) -> Generator[Any, Any, int]:
+        for _ in range(rounds):
+            yield asked
+        if fail:
+            raise JunctionClipTopologyError(f"quad {index}")
+        return index
+
+    # the later judgement fails in an EARLIER round than the earlier one
+    outcomes = _resolve(
+        [judgement(0, 5, True), judgement(1, 1, True), judgement(2, 3, False)], env, window
+    )
+    assert [type(error).__name__ if error else None for _, error in outcomes] == [
+        "JunctionClipTopologyError",
+        "JunctionClipTopologyError",
+        None,
+    ]
+    assert str(outcomes[0][1]) == "quad 0" and str(outcomes[1][1]) == "quad 1"
+    assert outcomes[2][0] == 2
+    # a judgement that asks nothing is answered without a query
+    recording = _Recording(env)
+    assert _resolve([judgement(9, 0, False)], recording, window) == [(9, None)]  # type: ignore[arg-type]
+    assert recording.rows == []

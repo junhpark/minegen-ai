@@ -18,6 +18,7 @@ import { preloadWalkthroughRuntime, WalkthroughRuntime } from '@/walkthrough/laz
 import { API_BASE_URL } from '@/api/client'
 import { WALKTHROUGH_DPR } from '@/walkthrough/config'
 import { MinimapOverlay } from '@/walkthrough/MinimapOverlay'
+import { isWalkReady, useWalkReadiness } from '@/walkthrough/walkReadiness'
 import { createTelemetry } from '@/walkthrough/telemetry'
 import { buildMinimapModel } from '@/walkthrough/minimap'
 import { resolveTeleportTargets } from '@/walkthrough/teleport'
@@ -83,6 +84,15 @@ export function MineCanvas() {
     temporalSessionIdentity(scene) !== walkthroughSnapshotIdentity
   useEffect(() => {
     if (mode === 'WALKTHROUGH' && (readiness !== 'READY' || sessionStale)) {
+      // acceptance A2: what Walk was entered on is gone — said, then left
+      const walk = useWalkReadiness.getState()
+      if (walk.state.phase !== 'IDLE') {
+        walk.fail(
+          walk.state.entry,
+          'PREREQUISITE_LOST',
+          sessionStale ? 'the schedule or the ramp was replaced' : readiness,
+        )
+      }
       // the store captured the return view at entry: 4D, or the 3D view of
       // the current stage's controls (hardening H1 §4.1)
       setMode(walkthroughReturnMode)
@@ -173,6 +183,25 @@ export function MineCanvas() {
   if (walkEntry.mounted !== walkMounted) {
     setWalkEntry({ id: walkMounted ? walkEntry.id + 1 : walkEntry.id, mounted: walkMounted })
   }
+  // acceptance A2: the state of THIS entry — preparing (which stage), ready,
+  // or failed — in one place for the runtime, the input, the minimap and the HUD
+  const walkState = useWalkReadiness((s) => s.state)
+  const walkHeldKeys = useWalkReadiness((s) => s.heldKeys)
+  const walkReady = isWalkReady(walkState, walkEntry.id)
+  const walkPreparing =
+    walkState.phase === 'PREPARING' && walkState.entry === walkEntry.id ? walkState.stage : null
+  useEffect(() => {
+    if (!walkEntry.mounted) return
+    const entry = walkEntry.id
+    // nothing written before this entry is a position of it
+    telemetry.reset()
+    useWalkReadiness
+      .getState()
+      .begin(entry, temporal ? 'TIMELINE_SNAPSHOT' : 'STATIC_FINAL', performance.now())
+    return () => useWalkReadiness.getState().end(entry)
+    // the context of an entry is fixed when it is made (rule 112)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [walkEntry.id, walkEntry.mounted, telemetry])
 
   return (
     <MineViewportShell
@@ -243,6 +272,10 @@ export function MineCanvas() {
                 teleportTargets={teleportTargets}
                 onTeleport={(t) => teleportFn.current?.(t)}
                 perfRef={perfRef}
+                ready={walkReady}
+                preparingStage={walkPreparing}
+                heldKeys={walkHeldKeys}
+                rampOnly={!developmentPhysics.mount}
               />
               {scene?.smoothedDecline ? (
                 <MinimapOverlay
@@ -250,6 +283,7 @@ export function MineCanvas() {
                   activeSegmentIds={walkActiveIds}
                   activePieceIds={walkActivePieceIds}
                   telemetry={telemetry}
+                  ready={walkReady}
                 />
               ) : null}
             </>

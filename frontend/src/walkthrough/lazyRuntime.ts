@@ -1,7 +1,17 @@
-import { createElement, lazy, useEffect, useState, type ComponentType } from 'react'
+import {
+  Component as ReactComponent,
+  createElement,
+  lazy,
+  useEffect,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from 'react'
+import { useGLTF } from '@react-three/drei'
 import { create } from 'zustand'
 import { failureDetail } from '@/components/ui/chunkFailure'
 import type { WalkthroughRuntimeProps } from './WalkthroughRuntime'
+import { useWalkReadiness } from './walkReadiness'
 
 /**
  * Hardening PR-10 — the Walk runtime behind a dynamic import.
@@ -121,11 +131,44 @@ let boundary: { entry: number; Component: Runtime } | null = null
 /** Fail closed: leave Walk through the geometry-failure exit, back to the
  * view it was entered from. The failure itself is already recorded by the
  * attempt that produced this component. */
-function RuntimeUnavailable({ onGeometryError }: WalkthroughRuntimeProps): null {
+function RuntimeUnavailable({ onGeometryError, entry }: WalkthroughRuntimeProps): null {
   useEffect(() => {
+    // acceptance A2: the entry failed, and says why (the loader's own notice
+    // carries the browser's reason and the number of attempts)
+    useWalkReadiness.getState().fail(entry, 'RUNTIME_NOT_LOADED')
     onGeometryError()
-  }, [onGeometryError])
+  }, [onGeometryError, entry])
   return null
+}
+
+/**
+ * Acceptance A2 — an exception thrown while the runtime of an entry renders
+ * (a mesh file the loader could not read, a collider that could not be
+ * built) ends THAT entry: the reason is recorded, Walk is left through the
+ * exit every failure uses, and the canvas keeps its scene. Without it the
+ * error reached the canvas root and took the viewport with it.
+ */
+class WalkEntryBoundary extends ReactComponent<
+  { entry: number; meshUrls: readonly string[]; onFailed: () => void; children?: ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false }
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true }
+  }
+
+  override componentDidCatch(error: unknown): void {
+    // the loader keeps a failed address: without this the next entry would
+    // throw the remembered error without asking the server again
+    for (const url of this.props.meshUrls) useGLTF.clear(url)
+    useWalkReadiness.getState().fail(this.props.entry, 'MESH_NOT_LOADED', failureDetail(error))
+    this.props.onFailed()
+  }
+
+  override render(): ReactNode {
+    return this.state.failed ? null : this.props.children
+  }
 }
 
 /** ONE lazy component over ONE new import attempt per entry, however often
@@ -158,12 +201,18 @@ function entryBoundary(entry: number): Runtime {
  *
  * `entry` is the identity of this Walk entry (see `entryBoundary`).
  */
-export function WalkthroughRuntime({
-  entry,
-  ...props
-}: WalkthroughRuntimeProps & { entry: number }) {
+export function WalkthroughRuntime(props: WalkthroughRuntimeProps) {
+  const { entry, onGeometryError, meshUrl, developmentMeshUrl } = props
   const [Component] = useState<Runtime>(() => loader.loaded() ?? entryBoundary(entry))
-  return createElement(Component, props)
+  return createElement(
+    WalkEntryBoundary,
+    {
+      entry,
+      meshUrls: developmentMeshUrl === null ? [meshUrl] : [meshUrl, developmentMeshUrl],
+      onFailed: onGeometryError,
+    },
+    createElement(Component, props),
+  )
 }
 
 /** Fetch and evaluate the runtime chunk ahead of the first entry (called once

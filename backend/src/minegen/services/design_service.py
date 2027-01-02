@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, ClassVar, TypeVar
 
 import numpy as np
 
@@ -58,12 +58,14 @@ from minegen.design.progress import (
     ProgressCallback,
     ProgressEvent,
     ProgressStage,
+    mesh_completed_event,
     no_progress,
+    step_event,
 )
 from minegen.design.shaft_mesh import ShaftMeshBuilder
 from minegen.design.smoothing import DeclineSmoother
 from minegen.design.targets import AccessTargetSet, generate_access_targets, resolve_portal
-from minegen.design.tunnel_mesh import TunnelMeshBuilder
+from minegen.design.tunnel_mesh import MESH_STEPS, TunnelMeshBuilder
 from minegen.layout.certification import (
     CandidateCertification,
     ClearancePolicyReconstructionError,
@@ -76,6 +78,7 @@ from minegen.layout.search import LayoutV2Search
 from minegen.levels.builder import LevelDevelopmentBuilder, entries_from_level_accesses
 from minegen.levels.models import LevelsPayload
 from minegen.mining.methods.registry import plan_for
+from minegen.mining.methods.support import ProductionSupport, production_support
 from minegen.mining.models import (
     CutFillPayload,
     ProductionPayload,
@@ -172,6 +175,25 @@ class UnsupportedOrebodyError(RuntimeError):
     scenarios are valid for world generation/visualization; generalized
     layout is deferred to Phase 20 — Parametric Layout Family Search
     (rule 123, docs/roadmap.md)."""
+
+
+class ProductionUnsupportedForOrebodyError(RuntimeError):
+    """Acceptance A3: the scenario's mining method generates no production
+    geometry for the scenario's orebody type (``mining/methods/support.py``,
+    the registry's own declaration). Raised BEFORE the legacy evaluator and
+    before anything is generated or written; the refusal is the production
+    stage's own and carries the verdict."""
+
+    code: ClassVar[str] = "PRODUCTION_UNSUPPORTED_FOR_OREBODY"
+    http_status: ClassVar[int] = 422
+
+    def __init__(self, scenario_id: str, support: ProductionSupport) -> None:
+        super().__init__(f"scenario '{scenario_id}': {support.message}")
+        self.scenario_id = scenario_id
+        self.support = support
+
+    def wire_extras(self) -> dict[str, Any]:
+        return {"stage": "PRODUCTION", "support": self.support.to_payload()}
 
 
 class UnknownNetworkNodeError(LookupError):
@@ -1233,6 +1255,12 @@ class DesignService:
     def stopes_fingerprint(self, scenario_id: str) -> InputFingerprint:
         return self._fingerprint_of(scenario_id, STOPES_ARTIFACT)
 
+    def production_support(self, scenario_id: str) -> ProductionSupport:
+        """The registry's verdict for the STORED scenario's orebody type ×
+        mining method (acceptance A3). Reads the scenario document only."""
+        scenario = self.store.get(scenario_id)
+        return production_support(scenario.orebody.orebody_type, scenario.mining.method)
+
     def generate_production(self, scenario_id: str) -> ProductionPayload:
         """Synchronous production generation into the ONE active production
         artifact (Phase 09 rules 75–80, Phase 21B/C): consumes the validated
@@ -1241,6 +1269,14 @@ class DesignService:
         never silently substitute) and leaves tunnel / network untouched
         (rule 79). The persisted path stays ``derived/stopes.json``; the
         payload is the method's typed one."""
+        # acceptance A3: whether this method generates production for this
+        # orebody type is decided FIRST, from the registry's own declaration —
+        # before the prerequisite check, before the world is loaded and before
+        # anything is generated or written. (A reserved method keeps its typed
+        # FAILED payload below, rule 78 / 192.)
+        support = self.production_support(scenario_id)
+        if support.code == "PRODUCTION_UNSUPPORTED_FOR_OREBODY":
+            raise ProductionUnsupportedForOrebodyError(scenario_id, support)
         fingerprint = self.stopes_fingerprint(scenario_id)
         levels_payload = self.levels(scenario_id)  # 409 if not generated
         scenario, world, _ = self.evaluator(scenario_id)
@@ -1787,20 +1823,8 @@ class DesignService:
         )
         builder = TunnelMeshBuilder(ev, scenario.ramp, scenario.tunnel_profile)
 
-        def progress(i: int, n: int, label: str, stage: str) -> None:
-            on_progress(
-                ProgressEvent(
-                    stage=ProgressStage(stage),
-                    phase="TUNNEL_MESH",
-                    level=min(i + 1, n) if n else 1,
-                    total_levels=max(n, 1),
-                    candidate=0,
-                    total_candidates=0,
-                    progress=min(i, n) / n if n else 1.0,
-                    expanded_states=0,
-                    level_id=label,
-                )
-            )
+        def progress(step: str, done: int = 0, total: int = 0, label: str = "") -> None:
+            on_progress(step_event("TUNNEL_MESH", MESH_STEPS, step, done, total, label))
 
         # Phase 20D.1: the level accesses the ACTIVE ramp is co-published
         # with (already a fingerprint input of the tunnel mesh) declare the
@@ -1820,6 +1844,9 @@ class DesignService:
         else:
             payload["artifactRevision"] = None
             payload["meshUrl"] = None
+        # the inputs are checked again and the files published: the job
+        # is not finished while this is running
+        progress("PUBLISH")
         with self.store.lock(scenario_id):
             if self.tunnel_fingerprint(scenario_id) != fingerprint:
                 raise StaleInputsError(scenario_id)
@@ -1858,6 +1885,7 @@ class DesignService:
                 _commit_mesh(commit_path, report_revision, None)
                 if glb_path.exists():
                     glb_path.unlink()  # never leave a stale GLB beside a FAILED report
+        on_progress(mesh_completed_event("TUNNEL_MESH", MESH_STEPS))
         return payload
 
     # -- development mesh (Phase 20B closeout v3 §4) ------------------------- #
@@ -1917,20 +1945,8 @@ class DesignService:
             drift_ev, crosscut_ev, scenario.ramp, scenario.tunnel_profile
         )
 
-        def progress(i: int, n: int, label: str, stage: str) -> None:
-            on_progress(
-                ProgressEvent(
-                    stage=ProgressStage(stage),
-                    phase="DEVELOPMENT_MESH",
-                    level=min(i + 1, n) if n else 1,
-                    total_levels=max(n, 1),
-                    candidate=0,
-                    total_candidates=0,
-                    progress=min(i, n) / n if n else 1.0,
-                    expanded_states=0,
-                    level_id=label,
-                )
-            )
+        def progress(step: str, done: int = 0, total: int = 0, label: str = "") -> None:
+            on_progress(step_event("DEVELOPMENT_MESH", MESH_STEPS, step, done, total, label))
 
         t0 = time.perf_counter()
         # Phase 20D.1: the active Effective Ramp (a fingerprint input already)
@@ -1963,6 +1979,7 @@ class DesignService:
             payload["artifactRevision"] = None
             payload["glbBytes"] = 0
             payload["meshUrl"] = None
+        progress("PUBLISH")
         with self.store.lock(scenario_id):
             if self.development_mesh_fingerprint(scenario_id) != fingerprint:
                 raise StaleInputsError(scenario_id)
@@ -1984,6 +2001,7 @@ class DesignService:
                 _commit_mesh(commit_path, report_revision, None)
                 if glb_path.exists():
                     glb_path.unlink()
+        on_progress(mesh_completed_event("DEVELOPMENT_MESH", MESH_STEPS))
         return payload
 
     def development_mesh(self, scenario_id: str) -> dict[str, Any]:

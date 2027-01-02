@@ -142,3 +142,65 @@ describe('chase / cab view toggle (PR-6)', () => {
     expect(html).toContain('First person / Chase')
   })
 })
+
+describe('an entry that is not ready yet (acceptance A2)', () => {
+  it('shows the stage it is in and no position, and says keys are not acted on', () => {
+    const html = renderToStaticMarkup(
+      <WalkthroughHUD
+        {...BASE}
+        focusedKind={null}
+        ready={false}
+        preparingStage="PHYSICS"
+        teleportTargets={TARGETS}
+        onTeleport={() => {}}
+      />,
+    )
+    expect(html).toContain('data-testid="walk-hud"')
+    expect(html).toContain('data-walk-ready="false"')
+    expect(html).toMatch(/data-testid="walk-preparing"[^>]*data-walk-stage="PHYSICS"/)
+    expect(html).toContain('Preparing Walk')
+    // every stage is listed: done, current, still to come
+    expect(html).toContain('✓ Loading the Walk runtime and the mesh files')
+    expect(html).toContain('▸ Building the collision geometry')
+    expect(html).toContain('· Placing the body at the start point')
+    expect(html).toContain('Keys pressed now are not acted on')
+    // nowhere to go to yet
+    expect(html).toMatch(/<select[^>]*aria-label="Teleport to level"[^>]*disabled=""/)
+    expect(html).not.toContain('data-testid="walk-held-keys"')
+  })
+
+  it('a ready entry shows no preparing panel', () => {
+    const html = renderToStaticMarkup(
+      <WalkthroughHUD
+        {...BASE}
+        focusedKind={null}
+        ready
+        teleportTargets={TARGETS}
+        onTeleport={() => {}}
+      />,
+    )
+    expect(html).toContain('data-walk-ready="true"')
+    expect(html).not.toContain('data-testid="walk-preparing"')
+    expect(html).not.toMatch(/<select[^>]*aria-label="Teleport to level"[^>]*disabled=""/)
+  })
+
+  it('asks for a key held from before to be released and pressed again — once ready', () => {
+    const waiting = renderToStaticMarkup(
+      <WalkthroughHUD {...BASE} focusedKind={null} ready={false} preparingStage="SPAWN" heldKeys />,
+    )
+    expect(waiting).not.toContain('data-testid="walk-held-keys"')
+    const ready = renderToStaticMarkup(
+      <WalkthroughHUD {...BASE} focusedKind={null} ready heldKeys />,
+    )
+    expect(ready).toContain('data-testid="walk-held-keys"')
+    expect(ready).toContain('Release the key and press it again to move')
+  })
+
+  it('says when only the ramp can be walked', () => {
+    const rampOnly = renderToStaticMarkup(<WalkthroughHUD {...BASE} focusedKind={null} rampOnly />)
+    expect(rampOnly).toMatch(/data-testid="walk-scope"[^>]*data-walk-scope="RAMP_ONLY"/)
+    expect(rampOnly).toContain('the openings onto the levels are closed')
+    const full = renderToStaticMarkup(<WalkthroughHUD {...BASE} focusedKind={null} />)
+    expect(full).not.toContain('data-testid="walk-scope"')
+  })
+})

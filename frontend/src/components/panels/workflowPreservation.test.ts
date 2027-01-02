@@ -26,7 +26,10 @@ describe('the mine-development endpoints are unchanged', () => {
   it('calls exactly the declared generation endpoints — no more, no fewer', () => {
     // Phase 21B/C: the Longhole-only stopes route is replaced by the
     // method-generic production route, and the method card's apply action is
-    // the scenario PUT followed by world regeneration + a scene reload
+    // the scenario PUT followed by world regeneration + a scene reload.
+    // Acceptance A3: one READ is added — the registry's production-support
+    // table (which presets a closed production can be planned with); no
+    // generation endpoint is added or removed
     expect(unique(designPanel, /api\.[a-zA-Z0-9]+/g)).toEqual([
       'api.generateCapabilityGraph',
       'api.generateLevels',
@@ -36,6 +39,7 @@ describe('the mine-development endpoints are unchanged', () => {
       'api.generateShafts',
       'api.generateTimeline',
       'api.generateWorld',
+      'api.getProductionSupport',
       'api.getScene',
       'api.replaceScenario',
       'api.submitDevelopmentMesh',
@@ -87,12 +91,26 @@ describe('the mine-development endpoints are unchanged', () => {
       ['onGenerateShafts', 'api.generateShafts'],
       ['onGenerateShaftMesh', 'api.generateShaftMesh'],
       ['onGenerateCapabilityGraph', 'api.generateCapabilityGraph'],
-      ['onGenerateDevelopmentMesh', 'api.submitDevelopmentMesh'],
-      ['onGenerateTunnel', 'api.submitTunnel'],
     ] as const) {
       const mutation = handler.replace('onG', 'g')
       expect(designPanel).toContain(`${handler}={() => ${mutation}.mutate()}`)
       expect(designPanel).toContain(call)
+    }
+    // acceptance A1: the two asynchronous mesh jobs are submitted and followed
+    // by `useMeshJob` (a running job is adopted instead of submitted twice) —
+    // each still with its own endpoint and its own job kind
+    const meshJob = read(join(HERE, 'useMeshJob.ts'))
+    expect(meshJob).toContain('await submit(scenarioId)')
+    for (const [handler, hook, wiring] of [
+      [
+        'onGenerateDevelopmentMesh',
+        'devMeshJob',
+        "useMeshJob('developmentMesh', 'DEVELOPMENT_MESH', api.submitDevelopmentMesh)",
+      ],
+      ['onGenerateTunnel', 'tunnelMeshJob', "useMeshJob('tunnel', 'MESH', api.submitTunnel)"],
+    ] as const) {
+      expect(designPanel).toContain(`${handler}={${hook}.start}`)
+      expect(designPanel).toContain(`const ${hook} = ${wiring}`)
     }
   })
 })

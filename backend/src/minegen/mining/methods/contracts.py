@@ -27,7 +27,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from minegen.core.enums import MiningMethodType, ObjectState, TaskType
+from minegen.core.enums import MiningMethodType, ObjectState, OrebodyType, TaskType
 from minegen.levels.models import ProductionDevelopment
 from minegen.mining.models import ProductionPayload, StopesPayload
 from minegen.scheduling.models import ProductionTargetKind, TaskBasis, TimelineTask
@@ -286,6 +286,11 @@ class MiningMethodPlan(Protocol):
     implementation_status: ImplementationStatus
     #: human-readable method name for read-only presentation
     display_name: str
+    #: acceptance A3 — the orebody types ``generate_production`` builds
+    #: production geometry for; it answers its typed FAILED payload for every
+    #: other. Declared here so the support verdict (``support.py``) and the
+    #: generator are ONE fact (``tests/test_production_support.py`` runs both).
+    production_orebody_types: frozenset[OrebodyType]
 
     def production_development(self, scenario: Scenario) -> ProductionDevelopment:
         """The production-development intent recorded in ``levels.json``:

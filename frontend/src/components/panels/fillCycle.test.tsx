@@ -10,14 +10,20 @@ import { useLocaleStore } from '@/i18n/locale'
 import { translate } from '@/i18n/t'
 import type { CutFillParameters, MiningConfig } from '@/types/api'
 import type { MiningMethodSummary } from '@/types/scene'
+import { useFillCycleOfferStore } from '@/stores/fillCycleOfferStore'
+import { fillCycleSentence } from './fillCycleText'
 import {
   FILL_CYCLE_LABEL,
+  type FillCycleStatement,
   fillCycleDraftProblem,
+  fillCycleIsDraft,
   fillCycleModeOf,
+  fillCycleStatementOf,
   miningDraftIsDirty,
   persistedMining,
   withFillCycleMode,
   withFillCycleValue,
+  withOfferedFillCycle,
 } from './miningDraft'
 import { CUT_FILL_DEFAULTS, LONGHOLE } from './miningMethod.fixture'
 import { MiningMethodCard } from './MiningMethodCard'
@@ -36,7 +42,10 @@ function summaryOf(mp: CutFillParameters): MiningMethodSummary {
   }
 }
 
-function card(mp: CutFillParameters): string {
+function card(
+  mp: CutFillParameters,
+  offer: { choice: FillCycleStatement; serial: number } | null = null,
+): string {
   return renderToStaticMarkup(
     <MiningMethodCard
       summary={summaryOf(mp)}
@@ -44,11 +53,21 @@ function card(mp: CutFillParameters): string {
       pending={false}
       enabled
       onApply={() => undefined}
+      fillCycleOffer={offer}
     />,
   )
 }
 
-afterEach(() => useLocaleStore.getState().setLocale('en'))
+const OFFERED_V2: FillCycleStatement = {
+  mode: 'PANEL_LIFT_V2',
+  preparationDaysPerCycle: 5,
+  maxCycleStrikeM: 60,
+}
+
+afterEach(() => {
+  useLocaleStore.getState().setLocale('en')
+  useFillCycleOfferStore.setState({ offer: null })
+})
 
 describe('fill cycle of the draft (pure helpers)', () => {
   it('absence is the per-cut cycle; the registry default carries no fill cycle', () => {
@@ -174,5 +193,172 @@ describe('MiningMethodCard — fill cycle', () => {
     expect(html).toContain('연구용 시나리오')
     // the test ids are locale-independent
     expect(html).toContain('data-testid="fill-cycle-select"')
+  })
+})
+
+/**
+ * Acceptance B1 — the fill cycle the stored schedule was built with is on the
+ * card without opening anything, and a fill cycle that is only typed is said
+ * to be a draft. Acceptance B2 — an alternative handed over from the
+ * comparison becomes that draft, once, for the scenario revision it was
+ * compared on; nothing is applied by taking it.
+ */
+describe('MiningMethodCard — stored fill cycle beside the draft', () => {
+  const stripped = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+  const applyDisabled = (html: string) =>
+    / disabled=""/.test(/<button[^>]*>Apply method<\/button>/.exec(html)?.[0] ?? '')
+
+  it('says a fill cycle in words: the mode and, for V2, its two declared numbers', () => {
+    expect(fillCycleSentence(fillCycleStatementOf(V1))).toBe('Fill per cut (existing)')
+    expect(fillCycleSentence(fillCycleStatementOf(V2))).toBe(
+      'Fill per panel and lift (research) — preparation 5 d per cycle, cycle strike limit 50 m (declared)',
+    )
+    const typing = withFillCycleMode(V1, 'PANEL_LIFT_V2')
+    expect(fillCycleSentence(fillCycleStatementOf(typing))).toBe(
+      'Fill per panel and lift (research) — preparation not entered d per cycle, cycle strike limit not entered m (declared)',
+    )
+  })
+
+  it('a document without fillCycle shows the per-cut cycle as the stored one', () => {
+    const html = card(V1)
+    expect(stripped(html)).toContain('Stored fill cycle: Fill per cut (existing)')
+    expect(html).toContain('data-testid="fill-cycle-state" data-state="STORED"')
+    expect(stripped(html)).toContain(
+      'The fill cycle shown is the stored one: Fill per cut (existing)',
+    )
+    expect(html).not.toContain('data-testid="fill-cycle-draft"')
+  })
+
+  it('a V2 mine shows its stored numbers in the summary, not only in the fields', () => {
+    const html = card(V2)
+    expect(stripped(html)).toContain(
+      'Stored fill cycle: Fill per panel and lift (research) — preparation 5 d per cycle, cycle strike limit 50 m (declared)',
+    )
+    expect(html).toContain('data-state="STORED"')
+  })
+
+  it('a Longhole mine has no fill cycle line', () => {
+    const html = renderToStaticMarkup(
+      <MiningMethodCard
+        summary={LONGHOLE}
+        identity="lh:1"
+        pending={false}
+        enabled
+        onApply={() => undefined}
+      />,
+    )
+    expect(html).not.toContain('fill-cycle-stored')
+    expect(html).not.toContain('fill-cycle-state')
+  })
+
+  it('tells a draft fill cycle from the stored one (a number still being typed counts)', () => {
+    const persisted = persistedMining(summaryOf(V1))
+    expect(fillCycleIsDraft(persisted, persisted)).toBe(false)
+    const typing = { ...persisted, methodParameters: withFillCycleMode(V1, 'PANEL_LIFT_V2') }
+    expect(fillCycleIsDraft(typing, persisted)).toBe(true)
+    // another parameter edited, the fill cycle untouched: not a fill-cycle draft
+    const other = { ...persisted, methodParameters: { ...V1, cutLengthM: V1.cutLengthM + 5 } }
+    expect(miningDraftIsDirty(other, persisted)).toBe(true)
+    expect(fillCycleIsDraft(other, persisted)).toBe(false)
+    expect(fillCycleIsDraft(persistedMining(LONGHOLE), persistedMining(LONGHOLE))).toBe(false)
+  })
+
+  it('takes an offered alternative into the draft exactly as the card would write it', () => {
+    const persisted = persistedMining(summaryOf(V1))
+    const taken = withOfferedFillCycle(persisted, {
+      mode: 'PANEL_LIFT_V2',
+      preparationDaysPerCycle: 5,
+      maxCycleStrikeM: 50,
+    })
+    expect(taken.methodParameters).toEqual(V2)
+    expect(Object.keys(taken.methodParameters ?? {}).at(-1)).toBe('fillCycle')
+    // the stored fill cycle taken back leaves the draft clean
+    const back = withOfferedFillCycle(taken, {
+      mode: 'PER_CUT_V1',
+      preparationDaysPerCycle: null,
+      maxCycleStrikeM: null,
+    })
+    expect(miningDraftIsDirty(back, persisted)).toBe(false)
+    // every other parameter of the draft is kept
+    const edited = { ...persisted, methodParameters: { ...V1, cutLengthM: 17 } }
+    const both = withOfferedFillCycle(edited, {
+      mode: 'PANEL_LIFT_V2',
+      preparationDaysPerCycle: 5,
+      maxCycleStrikeM: 50,
+    })
+    expect(both.methodParameters).toMatchObject({ cutLengthM: 17, fillCycle: FILL })
+    // a mine that is not Cut & Fill takes nothing
+    const longhole = persistedMining(LONGHOLE)
+    expect(
+      withOfferedFillCycle(longhole, {
+        mode: 'PANEL_LIFT_V2',
+        preparationDaysPerCycle: 5,
+        maxCycleStrikeM: 50,
+      }),
+    ).toBe(longhole)
+  })
+
+  it('an alternative handed over from the comparison is an unapplied draft of this card', () => {
+    const html = card(V1, { choice: OFFERED_V2, serial: 7 })
+    expect(html).toContain('<option value="PANEL_LIFT_V2" selected="">')
+    expect(html).toMatch(/data-testid="fill-cycle-preparationDaysPerCycle"[^>]*value="5"/)
+    expect(html).toMatch(/data-testid="fill-cycle-maxCycleStrikeM"[^>]*value="60"/)
+    expect(html).toContain('data-state="DRAFT"')
+    const shown = stripped(html)
+    expect(shown).toContain(
+      'Draft, not applied: Fill per panel and lift (research) — preparation 5 d per cycle, cycle strike limit 60 m (declared)',
+    )
+    expect(shown).toContain(
+      'The stored production plan and schedule still use the stored fill cycle (Fill per cut (existing)) until the method is applied.',
+    )
+    expect(html).toContain('data-testid="fill-cycle-from-comparison"')
+    // the stored line is still the stored one, and applying is the card's own button
+    expect(shown).toContain('Stored fill cycle: Fill per cut (existing)')
+    expect(applyDisabled(html)).toBe(false)
+  })
+
+  it('without a hand-over the card is what it was: the stored fill cycle, nothing to apply', () => {
+    const html = card(V1, null)
+    expect(html).toContain('<option value="PER_CUT_V1" selected="">')
+    expect(html).toContain('data-state="STORED"')
+    expect(html).not.toContain('fill-cycle-from-comparison')
+    expect(applyDisabled(html)).toBe(true)
+  })
+
+  it('the hand-over is for ONE scenario revision: the store names it', () => {
+    const store = useFillCycleOfferStore.getState()
+    store.offerToMethodCard('cf:2', OFFERED_V2)
+    const offer = useFillCycleOfferStore.getState().offer
+    // the Design container hands the card an offer only for its own identity
+    expect(offer).toMatchObject({ identity: 'cf:2', choice: OFFERED_V2 })
+    expect(offer?.identity === 'cf:1').toBe(false)
+    store.offerToMethodCard('cf:2', OFFERED_V2)
+    // every hand-over has its own number, so the same alternative taken again is taken again
+    expect(useFillCycleOfferStore.getState().offer?.serial).not.toBe(offer?.serial)
+  })
+
+  it('a spent hand-over is cleared by its own number only', () => {
+    const store = useFillCycleOfferStore.getState()
+    store.offerToMethodCard('cf:1', {
+      mode: 'PER_CUT_V1',
+      preparationDaysPerCycle: null,
+      maxCycleStrikeM: null,
+    })
+    const first = useFillCycleOfferStore.getState().offer
+    expect(first).not.toBeNull()
+    store.clearOffer((first?.serial ?? 0) + 1)
+    expect(useFillCycleOfferStore.getState().offer).toBe(first)
+    store.clearOffer(first?.serial ?? 0)
+    expect(useFillCycleOfferStore.getState().offer).toBeNull()
+  })
+
+  it('the stored and draft lines are Korean under the Korean locale', () => {
+    useLocaleStore.getState().setLocale('ko')
+    const shown = stripped(card(V1, { choice: OFFERED_V2, serial: 8 }))
+    expect(shown).toContain('저장된 충전 주기: 구간별 충전(기존)')
+    expect(shown).toContain(
+      '초안(미적용): 패널·리프트별 충전(연구용) — 주기당 준비 5일, 주기 주향 길이 상한 60 m(선언값)',
+    )
+    expect(shown).toContain('이 초안은 충전 주기 비교에서 가져왔습니다.')
   })
 })

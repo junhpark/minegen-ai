@@ -115,6 +115,12 @@ def test_tunnel_async_job_kind_mesh(client: TestClient) -> None:
     assert snap["result"]["status"] == "SUCCESS"
     assert snap["progress"]["stage"] == "MESH_COMPLETED"
     assert snap["progress"]["phase"] == "TUNNEL_MESH"
+    # acceptance A1: the job ended in its LAST step — the publication of the
+    # files — and the record says when the work last reported, on whose clock
+    assert snap["progress"]["step"] == "PUBLISH"
+    assert snap["progress"]["step_index"] == snap["progress"]["step_count"] == 5
+    assert snap["progress"]["progress"] == 1.0 and snap["progress"]["level_id"] == ""
+    assert snap["startedAt"] <= snap["progressAt"] <= snap["finishedAt"] <= snap["serverTime"]
 
 
 def test_invalidation_chain_smoothed_decline_targets(

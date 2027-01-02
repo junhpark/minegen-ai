@@ -1948,6 +1948,16 @@ export interface JobProgress {
   level_id: string
   candidate_id: string
   candidate_status: string
+  /** acceptance A1 — a phase made of named steps (the excavation meshes):
+   * the step, its place among the phase's steps and how many of ITS units
+   * are done out of how many (`step_total` 0: a step that cannot be
+   * counted). `level_id` names the unit in work; `progress` is the fraction
+   * of this step, never of the job. */
+  step: string
+  step_index: number
+  step_count: number
+  step_done: number
+  step_total: number
 }
 
 export interface JobRecord {
@@ -1961,6 +1971,11 @@ export interface JobRecord {
   progress: Partial<JobProgress>
   error: { code: string; message: string } | null
   version: number
+  /** acceptance A1 — when the WORK last reported (server clock, seconds);
+   * null when it never did */
+  progressAt?: number | null
+  /** the server's clock when this record was read (seconds) */
+  serverTime?: number
   result?:
     | DeclinePayload
     | SmoothedDeclinePayload
@@ -1982,10 +1997,39 @@ export interface JobSubmission {
  * the single authority for `implementationStatus`; the frontend renders it
  * and never maps a method to a status or offers a method selector.
  */
+/**
+ * Acceptance A3 — whether a mining method generates production geometry for
+ * an orebody type: the backend registry's verdict (`mining/methods/support.py`).
+ * The frontend reads it and decides nothing of its own.
+ */
+export interface ProductionSupport {
+  supported: boolean
+  code: 'SUPPORTED' | 'UNSUPPORTED_METHOD' | 'PRODUCTION_UNSUPPORTED_FOR_OREBODY'
+  orebodyType: string
+  method: string
+  methodName: string
+  /** the orebody types this method generates production for */
+  supportedOrebodyTypes: string[]
+  /** the design stages this combination closes (empty when supported) */
+  blockedStages: string[]
+  /** the refusal in one English sentence (empty when supported) */
+  message: string
+}
+
+/** `GET /mining/production-support`: the verdict for every orebody type ×
+ * method, and the orebody type each scenario preset realizes */
+export interface ProductionSupportTable {
+  blockedStages: string[]
+  presetOrebodyTypes: Record<string, string>
+  rows: ProductionSupport[]
+}
+
 export interface MiningMethodSummary {
   method: string
   displayName: string
   implementationStatus: 'IMPLEMENTED' | 'UNSUPPORTED_METHOD'
+  /** acceptance A3: the verdict for THIS scenario's orebody type and method */
+  productionSupport?: ProductionSupport
   sublevelInterval: number
   stopeLength: number
   minimumPillar: number
@@ -2007,6 +2051,8 @@ export interface AvailableMethod {
   /** null for a reserved (not implemented) method */
   productionKind: ProductionKind | null
   defaultParameters: MethodParameters | null
+  /** acceptance A3: the verdict for this method on the scenario's orebody */
+  productionSupport?: ProductionSupport
 }
 
 /**

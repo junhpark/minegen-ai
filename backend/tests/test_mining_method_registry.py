@@ -205,6 +205,17 @@ def test_scene_mining_method_block_echoes_the_registry() -> None:
         "minimumPillar": float(sc.mining.minimum_pillar),
         "methodParameters": None,
         "productionKind": "STOPES",
+        # acceptance A3: the registry's verdict for this orebody type × method
+        "productionSupport": {
+            "supported": True,
+            "code": "SUPPORTED",
+            "orebodyType": "TABULAR",
+            "method": "LONGHOLE_OPEN_STOPING",
+            "methodName": "Longhole Open Stoping",
+            "supportedOrebodyTypes": ["TABULAR"],
+            "blockedStages": [],
+            "message": "",
+        },
     }
     # Phase 21B/C: the registry's whole method table, with canonical defaults
     assert [row["method"] for row in table] == [m.value for m in MiningMethodType]
@@ -225,7 +236,19 @@ def test_scene_mining_method_block_echoes_the_registry() -> None:
             "maxConcurrentPanels": 2,
             "sillMatCureDays": 28.0,
         },
+        # … and the same verdict for every method a user may switch to
+        "productionSupport": {
+            "supported": True,
+            "code": "SUPPORTED",
+            "orebodyType": "TABULAR",
+            "method": "CUT_AND_FILL",
+            "methodName": "Cut & Fill",
+            "supportedOrebodyTypes": ["TABULAR"],
+            "blockedStages": [],
+            "message": "",
+        },
     }
+    assert by_method["SUBLEVEL_CAVING"]["productionSupport"]["code"] == "UNSUPPORTED_METHOD"
     assert by_method["ROOM_AND_PILLAR"]["productionKind"] == "ROOM_PILLAR"
     assert by_method["ROOM_AND_PILLAR"]["defaultParameters"]["benchCount"] == 1
     assert by_method["SUBLEVEL_CAVING"]["defaultParameters"] is None

@@ -155,8 +155,9 @@ def test_what_the_baseline_records_is_what_the_tree_contains(
 
 
 def test_the_read_only_analyses_reach_no_write(real: mb.Report) -> None:
-    """What-if, sensitivity, capacity, analysis and time series: neither the
-    service methods nor their routes are writers; the economics PUT is."""
+    """What-if, sensitivity, capacity, analysis, time series, playback,
+    schedule facts and the fill-cycle comparison: neither the service methods
+    nor their routes are writers; the economics PUT is."""
     writing = {w.function for w in real.writers}
     service = "services/analysis_service.py::AnalysisService."
     for name in (
@@ -167,6 +168,9 @@ def test_the_read_only_analyses_reach_no_write(real: mb.Report) -> None:
         "capacity_evaluation",
         "analyze",
         "timeseries",
+        "playback",
+        "schedule_facts",
+        "fill_cycle_comparison",
         "layout_comparison",
         "_bound_inputs",
         "_sensitivity_inputs",

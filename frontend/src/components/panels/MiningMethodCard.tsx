@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ActionButton } from '@/components/ui/ActionButton'
 import { Metrics } from '@/components/ui/MetricRow'
 import { WorkflowCard } from '@/components/ui/WorkflowCard'
@@ -14,16 +14,22 @@ import type { AvailableMethod, MiningMethodSummary } from '@/types/scene'
 import {
   FILL_CYCLE_LABEL,
   IMPLEMENTATION_LABEL,
+  type FillCycleStatement,
   type MiningDraftState,
   fillCycleDraftProblem,
+  fillCycleIsDraft,
   fillCycleModeOf,
+  fillCycleStatementOf,
   miningDraftFor,
   miningDraftIsDirty,
   persistedMining,
   reconcileMiningDraft,
   withFillCycleMode,
   withFillCycleValue,
+  withOfferedFillCycle,
 } from './miningDraft'
+import { fillCycleSentence } from './fillCycleText'
+import { productionSupportNotice, wordedText } from '@/components/panels/productionSupport'
 import { tr } from '@/i18n/t'
 
 const STOPING_DIRECTION_LABEL: Record<StopingDirection, string> = {
@@ -46,6 +52,12 @@ interface Props {
   pending: boolean
   enabled: boolean
   onApply: (mining: MiningConfig) => void
+  /** acceptance B2: an alternative handed over from the fill-cycle comparison
+   * for THIS identity (the container filters by identity); taken into the
+   * draft once per `serial` */
+  fillCycleOffer?: { choice: FillCycleStatement; serial: number } | null
+  /** the hand-over was taken into the draft and is spent */
+  onFillCycleOfferTaken?: ((serial: number) => void) | undefined
 }
 
 /**
@@ -57,16 +69,47 @@ interface Props {
  * The card computes nothing: statuses, defaults and validation are the
  * backend's.
  */
-export function MiningMethodCard({ summary, identity, pending, enabled, onApply }: Props) {
+export function MiningMethodCard({
+  summary,
+  identity,
+  pending,
+  enabled,
+  onApply,
+  fillCycleOffer = null,
+  onFillCycleOfferTaken,
+}: Props) {
   const persisted = persistedMining(summary)
   // the draft is derived from (identity, stored state): a stored draft of
   // another identity is never shown or submitted — no effect, no remount needed
-  const [stored, setStored] = useState<MiningDraftState>({ identity, draft: persisted })
+  const [stored, setStored] = useState<MiningDraftState & { takenOffer: number }>({
+    identity,
+    draft: persisted,
+    takenOffer: 0,
+  })
+  // acceptance B2: an alternative handed over from the fill-cycle comparison
+  // becomes THIS card's draft — once per hand-over and only for the scenario
+  // revision it was compared on. It is a draft like any other: nothing is
+  // written until "Apply method" (reset plan, confirmation, regeneration).
+  const offered = fillCycleOffer
+  if (offered !== null && offered.serial !== stored.takenOffer) {
+    const current = reconcileMiningDraft(stored, identity, persisted).draft
+    setStored({
+      identity,
+      draft: withOfferedFillCycle(current, offered.choice),
+      takenOffer: offered.serial,
+    })
+  }
+  const offeredSerial = offered?.serial ?? null
+  useEffect(() => {
+    // taken into the draft above: the hand-over is spent
+    if (offeredSerial !== null) onFillCycleOfferTaken?.(offeredSerial)
+  }, [offeredSerial, onFillCycleOfferTaken])
   const draft = reconcileMiningDraft(stored, identity, persisted).draft
+  const fromComparison = stored.identity === identity && stored.takenOffer !== 0
   const setDraft = (update: (d: MiningConfig) => MiningConfig) =>
     setStored((s) => {
       const current = reconcileMiningDraft(s, identity, persisted).draft
-      return { identity, draft: update(current) }
+      return { identity, draft: update(current), takenOffer: s.takenOffer }
     })
   const selected: AvailableMethod | undefined = summary.availableMethods.find(
     (m) => m.method === draft.method,
@@ -74,6 +117,13 @@ export function MiningMethodCard({ summary, identity, pending, enabled, onApply 
   const implemented =
     (selected?.implementationStatus ?? summary.implementationStatus) === 'IMPLEMENTED'
   const activeImplemented = summary.implementationStatus === 'IMPLEMENTED'
+  // acceptance A3: the backend's verdict for the method in the selector on
+  // this scenario's orebody (an implemented method that generates no
+  // production for it); a reserved method has its own line above
+  const selectedClosed =
+    implemented && selected?.productionSupport?.code === 'PRODUCTION_UNSUPPORTED_FOR_OREBODY'
+      ? productionSupportNotice(selected.productionSupport)
+      : null
   const dirty = miningDraftIsDirty(draft, persisted)
   const num = (label: string, value: number, set: (v: number) => void, step = 1) => (
     <label key={label} className="block">
@@ -102,6 +152,14 @@ export function MiningMethodCard({ summary, identity, pending, enabled, onApply 
   // unset one is an EMPTY field (never 0, never a frontend default) and
   // blocks Apply with the reason shown under the fields
   const fillProblem = fillCycleDraftProblem(draft)
+  // acceptance B1: the stored fill cycle (a Cut & Fill mine's only) and
+  // whether the draft states another one. A document without `fillCycle` is
+  // the per-cut cycle.
+  const storedFill =
+    persisted.methodParameters?.kind === 'CUT_AND_FILL'
+      ? fillCycleStatementOf(persisted.methodParameters)
+      : null
+  const fillDraft = fillCycleIsDraft(draft, persisted)
   const fillNum = (
     label: string,
     key: 'preparationDaysPerCycle' | 'maxCycleStrikeM',
@@ -137,7 +195,18 @@ export function MiningMethodCard({ summary, identity, pending, enabled, onApply 
       info={tr(
         'The mining method is a scenario parameter. The backend registry decides which methods this version implements: Longhole Open Stoping, Cut & Fill and Room & Pillar plan production geometry and a schedule; a method that is not implemented still receives level access and the generic footwall drift, and nothing is substituted from another method. Applying a change rewrites the scenario, clears every derived design artifact and regenerates the world from the same seed.',
       )}
-      summary={<span data-testid="mining-method-name">{tr(summary.displayName)}</span>}
+      summary={
+        <>
+          <span data-testid="mining-method-name">{tr(summary.displayName)}</span>
+          {storedFill ? (
+            // acceptance B1: the fill cycle the stored schedule was built with,
+            // readable without opening anything
+            <span className="mt-0.5 block text-[10px] text-mute" data-testid="fill-cycle-stored">
+              {tr('Stored fill cycle: {cycle}', { cycle: fillCycleSentence(storedFill) })}
+            </span>
+          ) : null}
+        </>
+      }
       notice={
         activeImplemented
           ? null
@@ -170,6 +239,16 @@ export function MiningMethodCard({ summary, identity, pending, enabled, onApply 
             <p className="text-[10px] text-mute">
               {selected.displayName} is not implemented: applying it designs level access and the
               generic drift only — it has no production parameters.
+            </p>
+          ) : null}
+          {selectedClosed ? (
+            // acceptance A3: said when the method is CHOSEN, before it is applied
+            <p
+              className="text-[10px] leading-relaxed text-warn"
+              data-testid="method-production-support"
+              data-code={selected?.productionSupport?.code}
+            >
+              {wordedText(selectedClosed, tr)}
             </p>
           ) : null}
           <div className="grid grid-cols-2 gap-1.5" data-testid="mining-parameters">
@@ -288,6 +367,43 @@ export function MiningMethodCard({ summary, identity, pending, enabled, onApply 
                     : []),
                 ]
               : null}
+            {mp?.kind === 'CUT_AND_FILL' && storedFill ? (
+              // acceptance B1: what is STORED and what is only typed here
+              <div
+                className="col-span-2 flex flex-col gap-0.5 text-[10px]"
+                data-testid="fill-cycle-state"
+                data-state={fillDraft ? 'DRAFT' : 'STORED'}
+              >
+                {fillDraft ? (
+                  <>
+                    <p className="text-warn" data-testid="fill-cycle-draft">
+                      {tr('Draft, not applied: {cycle}', {
+                        cycle: fillCycleSentence(fillCycleStatementOf(mp)),
+                      })}
+                    </p>
+                    <p className="text-mute">
+                      {tr(
+                        'The stored production plan and schedule still use the stored fill cycle ({cycle}) until the method is applied.',
+                        { cycle: fillCycleSentence(storedFill) },
+                      )}
+                    </p>
+                    {fromComparison ? (
+                      <p className="text-mute" data-testid="fill-cycle-from-comparison">
+                        {tr(
+                          'This draft was taken from the fill-cycle comparison. Applying it rewrites the scenario and regenerates the mine, like any other method change.',
+                        )}
+                      </p>
+                    ) : null}
+                  </>
+                ) : (
+                  <p className="text-mute">
+                    {tr('The fill cycle shown is the stored one: {cycle}', {
+                      cycle: fillCycleSentence(storedFill),
+                    })}
+                  </p>
+                )}
+              </div>
+            ) : null}
             {mp?.kind === 'CUT_AND_FILL' && !mp.fillCycle ? (
               <p className="col-span-2 text-[10px] text-mute" data-testid="fill-cycle-note">
                 {tr(

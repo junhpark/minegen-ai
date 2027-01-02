@@ -20,6 +20,8 @@ seed, so changing one domain's draw count can never shift another:
 
 from __future__ import annotations
 
+from typing import Final
+
 import numpy as np
 
 from minegen.core.enums import OrebodyType, ScenarioPreset
@@ -314,6 +316,17 @@ def _realize_faults(seed: int, count: int, base: ScenarioCreate) -> list[FaultCo
     return faults
 
 
+#: the orebody type every preset realizes — ONE declaration, read by
+#: ``realize_scenario`` below and told to a user who is choosing a preset
+#: (acceptance A3: what a mine of this preset will be able to do)
+PRESET_OREBODY_TYPE: Final[dict[ScenarioPreset, OrebodyType]] = {
+    ScenarioPreset.BASELINE: OrebodyType.TABULAR,
+    ScenarioPreset.RANDOM_TABULAR: OrebodyType.TABULAR,
+    ScenarioPreset.RANDOM_ELLIPSOID: OrebodyType.ELLIPSOID,
+    ScenarioPreset.RANDOM_WARPED_VEIN: OrebodyType.WARPED_VEIN,
+}
+
+
 def realize_scenario(
     preset: ScenarioPreset, seed: int, fault_count: int | None = None
 ) -> ScenarioCreate:
@@ -335,12 +348,7 @@ def realize_scenario(
     if preset is ScenarioPreset.RANDOM_WARPED_VEIN:
         orebody = _realize_warped_vein(seed, base)
     else:
-        orebody_type = (
-            OrebodyType.ELLIPSOID
-            if preset is ScenarioPreset.RANDOM_ELLIPSOID
-            else OrebodyType.TABULAR
-        )
-        orebody = _realize_orebody(seed, orebody_type, base)
+        orebody = _realize_orebody(seed, PRESET_OREBODY_TYPE[preset], base)
     faults = _realize_faults(seed, count, base)
     return ScenarioCreate(
         name=f"{preset.value.title().replace('_', ' ')} mine",

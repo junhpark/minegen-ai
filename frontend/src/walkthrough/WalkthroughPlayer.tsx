@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import {
   BallCollider,
@@ -22,7 +22,13 @@ import {
   rotateOffsetByYaw,
   type WalkCameraView,
 } from './cameraView'
-import { applyOrbit, resolveChase, type OrbitState, type Vec3 } from './chaseCamera'
+import {
+  createStepGuard,
+  failureText,
+  mountCharacterController,
+  whyNotWalkable,
+} from './characterController'
+import { applyOrbit, chaseReachM, resolveChase, type OrbitState, type Vec3 } from './chaseCamera'
 import type { WalkthroughConfig } from './config'
 import { desiredHorizontalVelocity, yawForForward, type KeyState } from './movement'
 import {
@@ -53,6 +59,8 @@ const GROUND_STICK_MPS = 1.0
 const TERMINAL_FALL_MPS = 30
 /** a camera-line hit closer than this is the line's own starting surface */
 const CAST_START_EPSILON_M = 0.05
+/** slack on "the camera is where this body is" (`whyNotWalkable`), m */
+const CAMERA_REACH_MARGIN_M = 0.5
 
 /**
  * Third-person navigation body (hardening PR-4 W1b / W2; rules 101 / 107 /
@@ -81,6 +89,15 @@ const CAST_START_EPSILON_M = 0.05
  * the PR-4 contracts unchanged. Remounted per mode / preset (key) at the
  * deterministic spawn — the documented safe switch behaviour (§29): no
  * collider morphing inside geometry, never a world-origin teleport.
+ *
+ * Acceptance follow-up (PR #73, A2): the character controller is made and
+ * given back by ONE effect (`characterController.ts`) — never while
+ * rendering — so React's StrictMode (the development server) leaves one live
+ * controller. The physics step and the frame read it through a ref and run
+ * under one guard: the first exception is reported to the entry (`onFailed`)
+ * and nothing is stepped after it. The entry is ready only when controller,
+ * body, collider and input exist, that controller has computed real steps,
+ * and the frame put the camera where the body is.
  */
 export function WalkthroughPlayer({
   mode,
@@ -94,6 +111,10 @@ export function WalkthroughPlayer({
   eyeRef,
   lampRef,
   cameraView,
+  inputAttached,
+  onSpawned,
+  onFirstFrame,
+  onFailed,
 }: {
   mode: WalkthroughNavigationMode
   vehiclePresetId: VehiclePresetId
@@ -112,6 +133,16 @@ export function WalkthroughPlayer({
   /** PR-6: the body's lamp point (truck headlights, cap lamp, drone front)
    * in Three coordinates, updated every frame — the headlamp beam origin */
   lampRef: { current: Vector3 }
+  /** acceptance A2: the body is in the physics world at its spawn */
+  onSpawned?: () => void
+  /** acceptance A2: the physics world has stepped with the body in it and a
+   * frame was drawn from the body's own position — the entry is walkable */
+  onFirstFrame?: () => void
+  /** follow-up A2: the key listeners of this entry are attached */
+  inputAttached: { current: boolean }
+  /** follow-up A2: a physics step or a frame of this body threw — the first
+   * error, once, in the browser's words; nothing is stepped after it */
+  onFailed?: (detail: string) => void
 }) {
   const body = useRef<RapierRigidBody>(null)
   const colliderRef = useRef<RapierCollider>(null)
@@ -131,21 +162,31 @@ export function WalkthroughPlayer({
   const firstPersonOffset = useMemo(() => firstPersonEyeOffset(mode, preset), [mode, preset])
   const lampBodyOffset = useMemo(() => lampOffset(mode, preset), [mode, preset])
 
-  const controller = useMemo(() => {
-    const c = world.createCharacterController(0.05)
-    c.setUp({ x: 0, y: 1, z: 0 })
-    c.setSlideEnabled(true)
-    c.setMaxSlopeClimbAngle((locomotion.maxSlopeClimbDeg * Math.PI) / 180)
-    c.setMinSlopeSlideAngle((locomotion.minSlopeSlideDeg * Math.PI) / 180)
-    c.setApplyImpulsesToDynamicBodies(false)
-    if (locomotion.autostepMaxHeightM > 0) {
-      c.enableAutostep(locomotion.autostepMaxHeightM, locomotion.autostepMinWidthM, false)
-    }
-    if (locomotion.snapToGroundM > 0) c.enableSnapToGround(locomotion.snapToGroundM)
-    return c
-  }, [world, locomotion])
-  useEffect(() => () => world.removeCharacterController(controller), [world, controller])
+  // follow-up A2: made and given back by THIS effect — a setup, a cleanup
+  // and a second setup (StrictMode) end with one live controller in the ref
+  const controllerRef = useRef<ReturnType<typeof world.createCharacterController> | null>(null)
+  useEffect(() => mountCharacterController(world, locomotion, controllerRef), [world, locomotion])
+  // the first exception of a step or a frame stops this body and is reported
+  const onFailedRef = useRef(onFailed)
+  useEffect(() => {
+    onFailedRef.current = onFailed
+  })
+  const [guard] = useState(() =>
+    createStepGuard((where, error) => {
+      console.error(`[walk] the ${where} of the body failed; the body is stopped`, error)
+      onFailedRef.current?.(`${where}: ${failureText(error)}`)
+    }),
+  )
 
+  // acceptance A2: physics steps taken with this body placed at its spawn.
+  // Readiness is what HAPPENED (the world stepped), never a waiting time
+  const stepsAtSpawn = useRef(0)
+  const announcedFirstFrame = useRef(false)
+  useEffect(() => {
+    onSpawned?.()
+    // reported once per mount of the body
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const appliedReset = useRef(-1)
   const heading = useRef(spawn.yaw)
   const orbit = useRef<OrbitState>({ yaw: spawn.yaw, pitch: defaultPitch })
@@ -193,11 +234,14 @@ export function WalkthroughPlayer({
   }
 
   // locomotion runs once per physics step with the fixed step length
-  useBeforePhysicsStep((physics) => {
+  const physicsStep = (timestep: number) => {
     const rb = body.current
     const collider = colliderRef.current
-    if (!rb || !collider) return
-    const dt = Math.min(physics.timestep, MAX_STEP_S)
+    const controller = controllerRef.current
+    // no controller (between a cleanup and the next setup): nothing is
+    // computed and nothing is counted as a step
+    if (!rb || !collider || !controller) return
+    const dt = Math.min(timestep, MAX_STEP_S)
     if (resetSignal.current !== appliedReset.current) {
       appliedReset.current = resetSignal.current
       // R -> entry spawn; teleport -> the requested station pose
@@ -279,13 +323,41 @@ export function WalkthroughPlayer({
       rb.setNextKinematicRotation({ x: qx, y: qy, z: qz, w: qw })
     }
     speed.current = Math.hypot(mv.x, mv.y, mv.z) / dt
+    stepsAtSpawn.current += 1
     void prevYaw
+  }
+  useBeforePhysicsStep((physics) => {
+    guard.run(() => physicsStep(physics.timestep), 'physics step')
   })
 
+  // acceptance A2: the first frame drawn from the body's own position AFTER the
+  // physics world stepped with it (two steps: the spawn pose is applied in
+  // the first). Follow-up A2: decided by `whyNotWalkable` — the controller of
+  // this mount, the body, its collider and the key listeners exist, THAT
+  // controller computed the steps, and this frame put the camera within the
+  // view's reach of the body's eye. A finite position is the only thing
+  // asked of the coordinates — the origin is a valid place.
+  const announceFirstFrame = (eye: Vec3, cameraReachM: number) => {
+    if (announcedFirstFrame.current) return
+    const why = whyNotWalkable({
+      controller: controllerRef.current !== null,
+      body: body.current !== null,
+      collider: colliderRef.current !== null,
+      input: inputAttached.current,
+      failed: guard.failed,
+      steps: stepsAtSpawn.current,
+      eye,
+      camera: [camera.position.x, camera.position.y, camera.position.z],
+      cameraReachM,
+    })
+    if (why !== null) return
+    announcedFirstFrame.current = true
+    onFirstFrame?.()
+  }
   // camera, avatar facing, eye point and telemetry follow the body each frame
   const anchor = useMemo(() => new Vector3(), [])
   const lookTarget = useMemo(() => new Vector3(), [])
-  useFrame(() => {
+  const drawFrame = () => {
     const rb = body.current
     if (!rb) return
     const t = rb.translation()
@@ -307,6 +379,7 @@ export function WalkthroughPlayer({
       lookTarget.set(pose.lookAt[0], pose.lookAt[1], pose.lookAt[2])
       camera.lookAt(lookTarget)
       telemetry.write(t.x, t.y, t.z, heading.current, speed.current, mode)
+      announceFirstFrame(eye, CAMERA_REACH_MARGIN_M)
       return
     }
     anchor.set(t.x, t.y + eyeOffset, t.z)
@@ -341,6 +414,10 @@ export function WalkthroughPlayer({
     lookTarget.set(pose.lookAt[0], pose.lookAt[1], pose.lookAt[2])
     camera.lookAt(lookTarget)
     telemetry.write(t.x, t.y, t.z, heading.current, speed.current, mode)
+    announceFirstFrame([anchor.x, anchor.y, anchor.z], chaseReachM(chase) + CAMERA_REACH_MARGIN_M)
+  }
+  useFrame(() => {
+    guard.run(drawFrame, 'frame')
   })
 
   const halfHeight = Math.max(nav.bodyHeightM / 2 - nav.bodyRadiusM, 0.01)

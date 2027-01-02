@@ -32,6 +32,30 @@ describe('walkthrough temporal context (rules 111/112, §32)', () => {
     expect(s.walkthroughReturnMode).toBe('4D')
   })
 
+  it('4D -> Walk stops playback at the snapshot day, and the way back shows that day', () => {
+    // acceptance A2: the day that was walked is the day 4D returns to
+    useTimelineStore.getState().hydrate('rev-1', 0, 1000)
+    useViewerStore.getState().setMode('4D')
+    useTimelineStore.getState().setCurrentDay(420.5)
+    useTimelineStore.getState().play()
+    useViewerStore.getState().setMode('WALKTHROUGH')
+    expect(useTimelineStore.getState().playing).toBe(false)
+    expect(useViewerStore.getState().walkthroughSnapshotDay).toBe(420.5)
+    // back in 4D the timeline control mounts again for the same artifact
+    useViewerStore.getState().setMode('4D')
+    useTimelineStore.getState().hydrate('rev-1', 0, 1000)
+    expect(useTimelineStore.getState().currentDay).toBe(420.5)
+    expect(useTimelineStore.getState().playing).toBe(false)
+  })
+
+  it('a static Walk entry leaves the 4D clock alone', () => {
+    useTimelineStore.getState().play()
+    useViewerStore.getState().setMode('DESIGN')
+    useViewerStore.getState().setMode('WALKTHROUGH')
+    expect(useTimelineStore.getState().playing).toBe(true)
+    useTimelineStore.getState().pause()
+  })
+
   it('HARD snapshot gate: later timeline changes never move the captured day', () => {
     useViewerStore.getState().setMode('4D')
     useTimelineStore.setState({ currentDay: 420.5 })

@@ -2,12 +2,14 @@ import { CuboidCollider, RigidBody } from '@react-three/rapier'
 import type { ApertureBarrierPiece } from './apertureBarrier'
 
 /**
- * Temporal aperture barriers (Phase 20D.2, rule 187): fixed runtime
- * cuboids along the ramp wall line over every declared RAMP_ACCESS
- * aperture of the TIMELINE_SNAPSHOT walkthrough, plus the same subtle dark
- * face the frontier barrier uses — "temporal traversal boundary: the
- * branch is not modelled at this day". Access-control geometry only:
- * never a bulkhead, never excavation geometry, never persisted.
+ * Aperture barriers (Phase 20D.2, rule 187): fixed runtime cuboids along the
+ * ramp wall line over every declared RAMP_ACCESS aperture behind which
+ * nothing is collided — every aperture of a TIMELINE_SNAPSHOT whose branch is
+ * not ACTIVE at that day, and (acceptance A2) every aperture of a
+ * STATIC_FINAL walk that has no development mesh — plus the same subtle dark
+ * face the frontier barrier uses: "the branch is not walkable here".
+ * Access-control geometry only: never a bulkhead, never excavation geometry,
+ * never persisted.
  */
 export function ApertureBarrierSet({ pieces }: { pieces: readonly ApertureBarrierPiece[] }) {
   return (

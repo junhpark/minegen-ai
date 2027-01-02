@@ -39,6 +39,7 @@ from tests.evaluation_support import (
 WHAT_IF = "/analysis/what-if"
 SENSITIVITY = "/analysis/sensitivity"
 CAPACITY = "/analysis/capacity"
+FILL_CYCLES = "/analysis/fill-cycle-comparison"
 
 #: the five requests of the directive's reference (§7.1)
 WHAT_IFS: dict[str, dict[str, float]] = {
@@ -56,6 +57,8 @@ READS = (
     "",
     "/analysis",
     "/analysis/timeseries",
+    "/analysis/playback",
+    "/analysis/schedule-facts",
     "/analysis/economics-config",
     "/analysis/layout-comparison",
     SENSITIVITY,
@@ -86,6 +89,13 @@ def test_a1_09_accepted_requests_leave_every_file_as_it_was(
             assert r.json()["scheduleRebuilt"] is (label in ("D120", "M120", "MIX"))
         r = mine.client.post(mine.url(CAPACITY), json=LIMITS)
         assert r.status_code == 200 and r.json()["status"] == "AVAILABLE", r.text[:300]
+        # acceptance B2: the other fill cycle is generated in memory and dropped
+        r = mine.client.post(mine.url(FILL_CYCLES), json={"mode": "PER_CUT_V1"})
+        if name == "cut_fill_v2":
+            assert r.status_code == 200 and r.json()["persisted"] is False, r.text[:300]
+            assert r.json()["alternative"]["status"] == "SUCCESS"
+        else:
+            assert (r.status_code, _code(r)) == (422, "FILL_CYCLE_COMPARISON_INVALID")
     assert state(mine) == evaluation_mines.built_state(name)
 
 

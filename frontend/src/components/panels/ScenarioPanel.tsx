@@ -24,6 +24,7 @@ import { activateScenario, scenarioEpoch } from '@/stores/scenarioSession'
 import { useScenarioStore } from '@/stores/scenarioStore'
 import { useViewerStore } from '@/stores/viewerStore'
 import { fmtMeters } from '@/utils/format'
+import { orebodyScopeNotice, wordedText } from '@/components/panels/productionSupport'
 import { tr } from '@/i18n/t'
 
 const INPUT =
@@ -56,6 +57,18 @@ export function SetupPanel() {
   const [advancedOpen, setAdvancedOpen] = useState(false)
 
   const list = useQuery({ queryKey: ['scenarios'], queryFn: api.listScenarios })
+  // acceptance A3: what a mine of this orebody type will be able to do — the
+  // backend registry's table, said when the preset is CHOSEN. The orebody
+  // type is the edited draft's when there is one, else the preset's own
+  const support = useQuery({
+    queryKey: ['mining', 'production-support'],
+    queryFn: api.getProductionSupport,
+    staleTime: Infinity,
+  })
+  const scope = orebodyScopeNotice(
+    support.data,
+    draft?.orebody.orebodyType ?? support.data?.presetOrebodyTypes[preset],
+  )
 
   const realize = useMutation({
     mutationFn: () => api.realizeScenario(realizeRequest({ preset, seed, faultCount })),
@@ -161,11 +174,19 @@ export function SetupPanel() {
             >
               {SCENARIO_PRESETS.map((p) => (
                 <option key={p} value={p}>
-                  {presetLabel(p)}
+                  {tr(presetLabel(p))}
                 </option>
               ))}
             </select>
           </label>
+          {scope ? (
+            <p
+              className="mb-2 rounded-sm border border-warn/40 bg-rock-900/60 px-2 py-1.5 text-[11px] leading-relaxed text-chalk-dim"
+              data-testid="preset-production-scope"
+            >
+              {wordedText(scope, tr)}
+            </p>
+          ) : null}
           <div className="mb-2 grid grid-cols-[1fr_auto_auto] items-end gap-2">
             <label className="block">
               <span className="mb-1 block text-[11px] text-chalk-dim">{tr('Seed')}</span>

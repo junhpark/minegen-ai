@@ -15,8 +15,12 @@ import type {
   CapacityRequest,
   EconomicsConfig,
   EconomicsConfigResponse,
+  FillCycleChoice,
+  FillCycleComparisonPayload,
   LayoutComparisonPayload,
   MineAnalysisPayload,
+  PlaybackPayload,
+  ScheduleFactsPayload,
   SensitivityPayload,
   TimeseriesPayload,
   WhatIfFactors,
@@ -55,6 +59,7 @@ import type {
   ResetResult,
   SensorPayload,
   ShaftsPayload,
+  ProductionSupportTable,
   ShaftMeshReport,
   CollarSuggestion,
   SliceAxis,
@@ -213,6 +218,9 @@ async function requestNoContent(path: string, init: RequestInit): Promise<void> 
 export const api = {
   health: () => request<HealthResponse>('/health'),
   listScenarios: () => request<ScenarioSummary[]>('/scenarios'),
+  /** acceptance A3: which mining methods generate production for which
+   * orebody types, and the orebody type of every preset (read-only) */
+  getProductionSupport: () => request<ProductionSupportTable>('/mining/production-support'),
   /** hardening PR-2 H4: the baked demo catalogue (a demo is then OPENED
    * through the ordinary scenario routes, read-only in place) */
   listDemos: () => request<DemoCatalog>('/demos'),
@@ -248,6 +256,11 @@ export const api = {
       { method: 'POST' },
     ),
   getJob: (jobId: string) => request<JobRecord>(`/jobs/${jobId}`),
+  /** acceptance A1: the jobs the server knows for a mine, newest first
+   * (records without their result) — a panel that lost a job id finds the
+   * job that is still running instead of submitting a second one */
+  listJobs: (scenarioId: string) =>
+    request<JobRecord[]>(`/jobs?scenario_id=${encodeURIComponent(scenarioId)}`),
   jobSocketUrl: (jobId: string) => `${API_BASE_URL.replace(/^http/, 'ws')}/ws/jobs/${jobId}`,
   getDecline: (id: string) => request<DeclinePayload>(`/scenarios/${id}/design/decline`),
   /** Submits an asynchronous smoothing job (202, kind SMOOTH). */
@@ -444,6 +457,21 @@ export const api = {
         bucketDays === undefined ? '' : `?bucketDays=${String(bucketDays)}`
       }`,
     ),
+  /** acceptance C1: the READ-ONLY point-in-time playback of the stored
+   * baseline schedule — every cumulative quantity at its change points */
+  getPlayback: (id: string) => request<PlaybackPayload>(`/scenarios/${id}/analysis/playback`),
+  /** acceptance B1: the READ-ONLY facts of the stored baseline schedule —
+   * milestones, the chain that ends it, and the fill cycles of Cut & Fill */
+  getScheduleFacts: (id: string) =>
+    request<ScheduleFactsPayload>(`/scenarios/${id}/analysis/schedule-facts`),
+  /** acceptance B2: the stored schedule beside the schedule of another fill
+   * cycle on the same mine — generated in memory, nothing is written */
+  postFillCycleComparison: (id: string, choice: FillCycleChoice, signal?: AbortSignal) =>
+    request<FillCycleComparisonPayload>(`/scenarios/${id}/analysis/fill-cycle-comparison`, {
+      method: 'POST',
+      body: JSON.stringify(choice),
+      signal: signal ?? null,
+    }),
   getEconomicsConfig: (id: string) =>
     request<EconomicsConfigResponse>(`/scenarios/${id}/analysis/economics-config`),
   putEconomicsConfig: (id: string, config: EconomicsConfig) =>

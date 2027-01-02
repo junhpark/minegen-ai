@@ -1215,6 +1215,148 @@ of the answer that is on the screen — this response, unchanged; no second
 document is built in the browser. A change of the stored state between two
 requests is a new answer, never a mix of two.
 
+### Acceptance A · B · C (rule 240)
+
+What the manual acceptance of Phase 24 added to the API. Every route below is
+a READ of the stored mine (the demo guard lets the one POST through): nothing
+is generated into the store, rescheduled or persisted because it is asked.
+Measurements and the before/after of each are in
+`docs/findings/acceptance-abc.md`.
+
+| request | answer |
+| --- | --- |
+| `GET /api/v1/mining/production-support` | 200 — one verdict per orebody type × mining method, and the orebody type of every preset |
+| `POST /api/v1/scenarios/{id}/design/production` | as before, and **422 `PRODUCTION_UNSUPPORTED_FOR_OREBODY`** when the method generates no production for the mine's orebody type |
+| `GET /api/v1/scenarios/{id}/analysis/schedule-facts` | 200 `ScheduleFactsPayload` |
+| `POST /api/v1/scenarios/{id}/analysis/fill-cycle-comparison` | 200 `FillCycleComparisonPayload`, or 422 `FILL_CYCLE_COMPARISON_INVALID` |
+| `GET /api/v1/scenarios/{id}/analysis/playback` | 200 `PlaybackPayload` |
+| `GET /api/v1/jobs/{jobId}` | as before, with `progressAt`, `serverTime` and the step fields of a mesh job |
+
+The three analysis routes read ONE bound snapshot of the mine, like
+`GET …/analysis`: `availability` and `reason` say when the mine has no
+schedule to read (200), and a source file that moves while it is read is
+409 `READ_SNAPSHOT_CHANGED`.
+
+**Production support.** A row is `{orebodyType, method, methodName, supported,
+code, supportedOrebodyTypes, blockedStages, message}`; `code` is `SUPPORTED`,
+`PRODUCTION_UNSUPPORTED_FOR_OREBODY` or `UNSUPPORTED_METHOD` (a reserved
+method). The scene's mining-method block carries the row of the stored mine
+and of every method. The 422 of the production route carries the same row
+under `detail.support`, with `detail.stage = "PRODUCTION"`; it is answered
+before any prerequisite is looked at and writes nothing. Compatibility: a
+WARPED_VEIN mine used to answer 422 `UNSUPPORTED_OREBODY_FOR_LEGACY_LAYOUT`
+here, and an ELLIPSOID mine used to answer 200 and store a FAILED production;
+both answer this 422 now and store nothing. The legacy layout routes keep
+their own refusal (rule 123).
+
+**Mesh job progress.** `progress.step` is `SWEEP`, `JUNCTIONS`, `RENDER`,
+`GLB` or `PUBLISH`; `step_index` / `step_count` place it among the steps;
+`step_done` / `step_total` count the step's OWN units (`step_total` 0: the
+step has no count) and `level_id` names the unit in work, which is not counted
+done. There is no whole-job fraction. `progressAt` is when the work last
+reported and `serverTime` the server's clock when the record was read — ages
+are differences of the server's own two clocks.
+
+**Schedule facts.** `facts.milestones`: `startDay`, `firstProductionDay` (the
+first STOPING start), `lastDevelopmentDay`, `lastStopingDay`,
+`lastMuckingDay`, `lastBackfillDay`, `lastCureDay`, `endDay`, `durationDays`
+— a task type the schedule does not have is `null`, never 0.
+`facts.criticalPath`: the chain walked back from the task that ends last
+through the dependency that ends last (`targetTaskId`, `taskCount`,
+`daysByTaskType`, `taskDays`, `gapDays`, `tiedChoices`, and `reconciles` —
+whether the parts add up to the duration). `facts.fillCycles` (Cut & Fill
+only, else `null`): `mode`, block / panel / lift / cut / fill-cycle counts,
+the preparation and cure durations the tasks carry, and `concurrency` — the
+declared panel limit beside the peak of panels occupied and of panels being
+stoped, over half-open intervals. `facts.taskCounts` counts every task by
+type.
+
+**Fill-cycle comparison.** The body is the OTHER fill cycle:
+`{"mode": "PER_CUT_V1"}` or `{"mode": "PANEL_LIFT_V2",
+"preparationDaysPerCycle": …, "maxCycleStrikeM": …}` — both numbers are
+required for `PANEL_LIFT_V2` and nothing is defaulted. Each is a finite
+positive JSON NUMBER, whole or fractional (`5` and `5.0` are the same
+request); nothing is converted into one — `true`, `false`, `"5"`, `null`, a
+missing field, `0` and a negative number are 422 `VALIDATION_ERROR`, answered
+where the request is read, before anything is generated. `PER_CUT_V1` has no
+number and is refused with one. 422 `FILL_CYCLE_COMPARISON_INVALID`: the mine
+is not Cut & Fill, or the body is the fill cycle the mine is stored with.
+
+The SAME question asked again while it is being answered — the same mine, the
+same observed files (the planning economics included) and the same
+alternative — is not computed again: the request waits and is handed that
+answer, or that failure (two tabs, or a request sent again after its first
+was given up, used to start the engines twice). Nothing is kept once it is
+answered: the next request computes on what it reads then, and a failure is
+retried by asking again. Another alternative, or the same one after a file of
+the mine changed, is computed for itself.
+
+It is computed for itself IN ITS TURN. The comparison is a limited path:
+**one comparison of a mine at a time, two in the process** (the size of the
+design job pool — it runs the same production and timeline engines, in
+memory). A request for a different alternative waits for its turn, in the
+order of arrival; the request simply takes longer, and what was read when it
+arrived is checked again when it is computed (409 `READ_SNAPSHOT_CHANGED` if
+a file moved while it waited). Three alternatives of one mine asked together
+used to be three computations in the engines at the same moment.
+
+* **429 `FILL_CYCLE_COMPARISON_BUSY`** — eight comparisons are already
+  waiting for their turn. Nothing was queued for this request; `running` and
+  `waiting` say how many there are. Ask again when one has ended.
+* **A request whose client goes away is taken off.** The server notices a
+  closed connection within a quarter of a second. A comparison that has not
+  started gives its turn up and never reaches the engines; one that is being
+  computed stops before its next stage (the world is loaded, then two
+  production plans and two timelines are generated — it is asked between
+  them). If another request still waits for the same comparison it goes on
+  and that request is answered. A proxy that keeps the connection to the
+  server open hides the client's going; the comparison then runs to its end
+  and frees its place as every other. The request that went away is answered
+  499 `FILL_CYCLE_COMPARISON_GIVEN_UP`, which nobody reads.
+
+The answer:
+
+* `baselineReproduced` — the stored fill cycle, generated through the same
+  path, reproduces the stored production and timeline. When it does not,
+  nothing is compared (`availability` says so).
+* `baseline` and `alternative` — `{origin: STORED | IN_MEMORY, fillCycle,
+  status, failureReason, facts, productionTonnes, backfillM3,
+  cementedBackfillM3, economics}`. An alternative that cannot be generated (a
+  declared strike limit the panels exceed) is `status: FAILED` with the
+  generator's reason; the stored side is reported regardless.
+* `sameMine` — `{equivalent, cutIds, cutGeometry, cutTonnes, backfillVolumes,
+  backfillCemented, panelsAndLifts, developmentTasks, differences}`, decided
+  BEFORE a number of the other side is priced. When the two sides are not the
+  same mine, `alternative` and `differences` are `null`.
+* `differences` — alternative − stored: `endDay`, `firstProductionDay`,
+  `lastDevelopmentDay`, `fillCycleCount`, `criticalPathDays` by task type,
+  `preparationDays`, `cureDays`, and with economics `planningNpv`,
+  `undiscountedNetCashflow`, `fixedOperatingCost`, and the two parts the NPV
+  difference is the sum of: `planningNpvFromFixedCost` (the discounted fixed
+  operating cost of a schedule of another length) and `planningNpvFromTiming`
+  (the same revenue and other costs on other days).
+* `persisted` is always `false`.
+
+To make the alternative the mine's fill cycle, write it into the scenario
+(the method card's "Apply method") and regenerate; the comparison never does.
+
+**Playback.** Each quantity of `series` — `developmentLengthM`,
+`developmentExcavationM3`, `developmentTonnes`, `productionTonnes`,
+`backfillM3`, `cementedBackfillM3`, `cost`, `revenue`, `netCashflow` — is
+`{days, cumulative, ratePerDay}` or `null`: `cumulative[i]` is the value AT
+`days[i]`, the events of that day included, and `ratePerDay[i]` the change
+per day until `days[i + 1]`. The value at a day is
+`cumulative[i] + ratePerDay[i] × (day − days[i])` for the last `days[i] ≤ day`
+(clamped to the first and the last day). `totals` is every series at `endDay`.
+`null` is an absent value with its reason beside it
+(`developmentTonnes.status`, `economics.availability` / `reason`) and is never
+0. `identity` is one value over every source revision — the schedule and the
+planning economics — and `timelineSourceRevision` is the `sourceRevision` the
+timeline document carries, which a reader holds for the timeline it draws.
+`semantics`, `allocation` (`LINEAR_OVER_TASK_WINDOW`) and `schedule`
+(`STORED_BASELINE`) are constants. The amounts are the ones
+`GET …/analysis/timeseries` buckets; that route and its answers are unchanged.
+
 ## Reading a persisted artifact (AC-01F)
 
 Every persisted derived artifact is read through ONE validated read authority

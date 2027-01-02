@@ -26,6 +26,7 @@ from minegen.api import (
     health,
     infrastructure,
     jobs,
+    mining,
     network,
     results,
     scenarios,
@@ -168,6 +169,8 @@ def create_app(
     api = APIRouter(prefix=API_PREFIX)
     api.include_router(health.router)
     api.include_router(demos.router)
+    # acceptance A3: the registry's production-support table (no scenario, read-only)
+    api.include_router(mining.router)
     # hardening PR-2 H4: every scenario-scoped router refuses writes to a
     # baked demo through ONE dependency (api/demo_guard.py)
     demo_guard = [Depends(refuse_demo_writes)]

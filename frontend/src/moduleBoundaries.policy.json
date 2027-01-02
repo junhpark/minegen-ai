@@ -115,8 +115,12 @@
   "comparison": {
     "modules": [
       "components/panels/CapacityPanel.tsx",
+      "components/panels/FillCycleComparisonBody.tsx",
+      "components/panels/ScheduleFactsSection.tsx",
       "components/panels/capacityRun.ts",
-      "stores/capacityStore.ts"
+      "stores/capacityStore.ts",
+      "stores/fillCycleCompare.ts",
+      "stores/fillCycleCompareStore.ts"
     ],
     "reserved": ["experiments/**"],
     "mountedBy": ["components/panels/AnalysisPanel.tsx", "components/panels/ExperimentsMount.tsx"],
@@ -146,8 +150,14 @@
       "kind": "method",
       "of": "api",
       "names": "^post[A-Z]\\w*$",
-      "except": ["postCapacity", "postExperiment", "postExperimentRun", "postExperimentRunCancel"],
-      "why": "a comparison POSTs only the read-only capacity comparison and the experiment store's own requests"
+      "except": [
+        "postCapacity",
+        "postExperiment",
+        "postExperimentRun",
+        "postExperimentRunCancel",
+        "postFillCycleComparison"
+      ],
+      "why": "a comparison POSTs only the read-only capacity comparison, the read-only fill-cycle comparison and the experiment store's own requests"
     },
     {
       "kind": "store",

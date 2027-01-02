@@ -1,10 +1,11 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { JobProgress } from '@/components/panels/JobProgress'
-import { api, ApiError } from '@/api/client'
+import { api, API_BASE_URL, ApiError } from '@/api/client'
 import { developmentMeshScope } from '@/components/panels/developmentMeshScope'
 import { levelCoverageLines } from '@/components/panels/levelCoverage'
-import { useJobPoll } from '@/components/panels/useJobPoll'
+import { meshSceneLine, type MeshSceneLine } from '@/components/panels/meshSceneState'
+import { useMeshJob } from '@/components/panels/useMeshJob'
 import type { DesignTab } from '@/components/panels/workflowTabs'
 import { ActionButton } from '@/components/ui/ActionButton'
 import { artifactTone, nextActionVariant } from '@/components/ui/presentation'
@@ -14,11 +15,19 @@ import { MethodChangeDialog } from '@/components/panels/MethodChangeDialog'
 import { MiningMethodCard } from '@/components/panels/MiningMethodCard'
 import { FILL_CYCLE_LABEL } from '@/components/panels/miningDraft'
 import {
+  dependentStageNotice,
+  productionSupportChoice,
+  productionSupportNotice,
+  wordedText,
+} from '@/components/panels/productionSupport'
+import { presetLabel } from '@/scenario/builder'
+import {
   PRODUCTION_ACTION,
   PRODUCTION_UNIT_NOUN,
   productionKindOf,
   productionSummary,
 } from '@/scene/production'
+import { useMeshAssetStore } from '@/scene/meshAssets'
 import { activateScenarioRevision } from '@/stores/scenarioSession'
 import {
   afterCapabilityGraphRegen,
@@ -30,9 +39,11 @@ import {
   afterStopesRegen,
   afterTimelineRegen,
 } from '@/scene/invalidation'
+import { useFillCycleOfferStore } from '@/stores/fillCycleOfferStore'
+import type { FillCycleChoice } from '@/types/analysis'
 import { useScenarioStore } from '@/stores/scenarioStore'
 import { useViewerStore } from '@/stores/viewerStore'
-import type { MiningConfig, ScenarioCreate } from '@/types/api'
+import type { MiningConfig, ScenarioCreate, ScenarioPreset } from '@/types/api'
 import type {
   CapabilityGraphPayload,
   DevelopmentMeshReport,
@@ -42,6 +53,7 @@ import type {
   NetworkPayload,
   ProductionKind,
   ProductionPayload,
+  ProductionSupportTable,
   ShaftMeshReport,
   ShaftsPayload,
   TimelinePayload,
@@ -69,8 +81,11 @@ export function DesignPanel({ view }: { view: DesignTab }) {
   // no longer active.
   const applyScene = useScenarioStore((s) => s.applyScene)
   const epoch = useScenarioStore((s) => s.epoch)
-  const jobs = useScenarioStore((s) => s.jobs)
-  const setJob = useScenarioStore((s) => s.setJob)
+  // acceptance B2: a fill cycle handed over from the comparison is the method
+  // card's draft for ONE scenario revision (this identity) — never applied here
+  const scenarioIdentity = `${scenarioDoc?.id ?? ''}:${epoch}`
+  const fillCycleOffer = useFillCycleOfferStore((s) => s.offer)
+  const clearFillCycleOffer = useFillCycleOfferStore((s) => s.clearOffer)
   const setLayerVisible = useViewerStore((s) => s.setLayerVisible)
   const setScene = useScenarioStore((s) => s.setScene)
   // Phase 20A: `smoothedDecline` is the ACTIVE effective ramp (legacy or layout-v2)
@@ -80,19 +95,9 @@ export function DesignPanel({ view }: { view: DesignTab }) {
   const developmentMesh = scene?.developmentMesh ?? null
   const rampReady = smoothed !== null && smoothed.status !== 'FAILED'
   // Phase 06 tunnel-mesh job: submit → poll → apply tunnelMesh report
-  const tunnelJobId = jobs.tunnel
-  const generateTunnel = useMutation({
-    mutationFn: async () => {
-      if (!scene) throw new Error('activate a ramp first')
-      const started = epoch
-      const job = await api.submitTunnel(scene.scenarioId)
-      setJob('tunnel', job.jobId, started)
-    },
-  })
-  const tunnelJob = useJobPoll('tunnel', tunnelJobId, epoch, 400)
-  const tunnelRunning = tunnelJob.data?.status === 'QUEUED' || tunnelJob.data?.status === 'RUNNING'
+  const tunnelMeshJob = useMeshJob('tunnel', 'MESH', api.submitTunnel)
   useEffect(() => {
-    const rec = tunnelJob.data
+    const rec = tunnelMeshJob.job
     if (rec?.status === 'SUCCEEDED' && rec.result) {
       applyScene(epoch, (current) =>
         current.tunnelMesh === rec.result
@@ -101,7 +106,7 @@ export function DesignPanel({ view }: { view: DesignTab }) {
       )
       setLayerVisible('tunnelMesh', true)
     }
-  }, [tunnelJob.data, epoch, applyScene, setLayerVisible])
+  }, [tunnelMeshJob.job, epoch, applyScene, setLayerVisible])
 
   // Phase 08 levels: synchronous deterministic developments (rules 71–74).
   const levels = scene?.levels ?? null
@@ -120,20 +125,9 @@ export function DesignPanel({ view }: { view: DesignTab }) {
   })
 
   // closeout v3 §4: development mesh job (LEVEL_ACCESS / DRIFT / CROSSCUT)
-  const devMeshJobId = jobs.developmentMesh
-  const generateDevelopmentMesh = useMutation({
-    mutationFn: async () => {
-      if (!scene) throw new Error('generate levels first')
-      const started = epoch
-      const job = await api.submitDevelopmentMesh(scene.scenarioId)
-      setJob('developmentMesh', job.jobId, started)
-    },
-  })
-  const devMeshJob = useJobPoll('developmentMesh', devMeshJobId, epoch, 400)
-  const devMeshRunning =
-    devMeshJob.data?.status === 'QUEUED' || devMeshJob.data?.status === 'RUNNING'
+  const devMeshJob = useMeshJob('developmentMesh', 'DEVELOPMENT_MESH', api.submitDevelopmentMesh)
   useEffect(() => {
-    const rec = devMeshJob.data
+    const rec = devMeshJob.job
     if (rec?.status === 'SUCCEEDED' && rec.result) {
       applyScene(epoch, (current) =>
         current.developmentMesh === rec.result
@@ -142,13 +136,21 @@ export function DesignPanel({ view }: { view: DesignTab }) {
       )
       setLayerVisible('developmentMesh', true)
     }
-  }, [devMeshJob.data, epoch, applyScene, setLayerVisible])
+  }, [devMeshJob.job, epoch, applyScene, setLayerVisible])
 
   // Phase 09 → 21B/C production: ONE active production artifact for the
   // scenario's mining method (stopes / cuts + backfills / rooms + pillars),
   // generated through the method-generic route (rules 75–80).
   const production = scene?.stopes ?? null
   const miningMethod = scene?.miningMethod ?? null
+  // acceptance A3: the presets a closed production can be planned with — read
+  // only when the scene says production is closed for this orebody and method
+  const supportTable = useQuery({
+    queryKey: ['mining', 'production-support'],
+    queryFn: api.getProductionSupport,
+    staleTime: Infinity,
+    enabled: scene?.miningMethod?.productionSupport?.supported === false,
+  })
   const generateProduction = useMutation({
     mutationFn: async () => {
       if (!scene) throw new Error('generate levels first')
@@ -271,6 +273,29 @@ export function DesignPanel({ view }: { view: DesignTab }) {
     },
   })
 
+  // acceptance A1: what the scene did with the generated files, and the
+  // viewer state that explains a mesh that is correctly not drawn
+  const meshSlots = useMeshAssetStore((s) => s.slots)
+  const retryMeshLoad = useMeshAssetStore((s) => s.retry)
+  const visibleLayers = useViewerStore((s) => s.visibleLayers)
+  const viewerMode = useViewerStore((s) => s.mode)
+  const sceneShown = viewerMode !== 'ANALYSIS'
+  // a job the server forgot: READ what it has now — never a regeneration
+  const readMeshState = useMutation({
+    mutationFn: async (which: 'tunnel' | 'developmentMesh') => {
+      if (!scene) throw new Error('open a mine first')
+      const started = epoch
+      const fresh = await api.getScene(scene.scenarioId)
+      applyScene(started, (current) => ({
+        ...current,
+        tunnelMesh: fresh.tunnelMesh,
+        developmentMesh: fresh.developmentMesh,
+      }))
+      if (which === 'tunnel') tunnelMeshJob.dismissLost()
+      else devMeshJob.dismissLost()
+    },
+  })
+
   const levelsReady = levels !== null && levels.status !== 'FAILED'
   // the development mesh sweeps whatever the owning artifacts hold: level
   // accesses (layout-v2) and/or level developments — an implicit body with
@@ -284,8 +309,8 @@ export function DesignPanel({ view }: { view: DesignTab }) {
     e instanceof ApiError ? `${e.code}: ${e.message}` : e ? (e as Error).message : null
   const developError =
     message(generateLevels.error) ??
-    message(generateDevelopmentMesh.error) ??
-    message(generateTunnel.error) ??
+    message(devMeshJob.error) ??
+    message(tunnelMeshJob.error) ??
     message(generateShafts.error) ??
     message(generateShaftMesh.error)
   const networkError = message(generateNetwork.error) ?? message(generateCapabilityGraph.error)
@@ -319,20 +344,57 @@ export function DesignPanel({ view }: { view: DesignTab }) {
         levelsEnabled={rampReady && !generateLevels.isPending}
         onGenerateLevels={() => generateLevels.mutate()}
         developmentMesh={developmentMesh}
-        developmentMeshJob={devMeshJob.data ?? null}
-        developmentMeshBusy={generateDevelopmentMesh.isPending || devMeshRunning}
+        developmentMeshJob={devMeshJob.job}
+        developmentMeshBusy={devMeshJob.busy}
         developmentMeshEnabled={
-          developmentMeshReady &&
-          !generateDevelopmentMesh.isPending &&
-          !devMeshRunning &&
-          !generateLevels.isPending
+          developmentMeshReady && !devMeshJob.busy && !generateLevels.isPending
         }
-        onGenerateDevelopmentMesh={() => generateDevelopmentMesh.mutate()}
+        onGenerateDevelopmentMesh={devMeshJob.start}
+        developmentMeshFollow={{
+          receivedAtMs: devMeshJob.receivedAtMs,
+          pollFailing: devMeshJob.pollFailing,
+          awaiting: devMeshJob.awaiting,
+          submitting: devMeshJob.startPending,
+          lost: devMeshJob.lost,
+          onReadServerState: () => readMeshState.mutate('developmentMesh'),
+          readingServerState: readMeshState.isPending,
+        }}
+        developmentMeshScene={meshSceneLine({
+          url:
+            developmentMesh?.status === 'SUCCESS' && developmentMesh.meshUrl
+              ? `${API_BASE_URL}${developmentMesh.meshUrl}`
+              : null,
+          state: meshSlots.developmentMesh,
+          layerVisible: visibleLayers.has('developmentMesh'),
+          temporal: viewerMode === '4D',
+          sceneShown,
+        })}
+        onRetryDevelopmentMeshLoad={() => retryMeshLoad('developmentMesh')}
         tunnel={tunnel}
-        tunnelJob={tunnelJob.data ?? null}
-        tunnelBusy={generateTunnel.isPending || tunnelRunning}
-        tunnelEnabled={rampReady && !generateTunnel.isPending && !tunnelRunning}
-        onGenerateTunnel={() => generateTunnel.mutate()}
+        tunnelJob={tunnelMeshJob.job}
+        tunnelBusy={tunnelMeshJob.busy}
+        tunnelEnabled={rampReady && !tunnelMeshJob.busy}
+        onGenerateTunnel={tunnelMeshJob.start}
+        tunnelFollow={{
+          receivedAtMs: tunnelMeshJob.receivedAtMs,
+          pollFailing: tunnelMeshJob.pollFailing,
+          awaiting: tunnelMeshJob.awaiting,
+          submitting: tunnelMeshJob.startPending,
+          lost: tunnelMeshJob.lost,
+          onReadServerState: () => readMeshState.mutate('tunnel'),
+          readingServerState: readMeshState.isPending,
+        }}
+        tunnelScene={meshSceneLine({
+          url:
+            tunnel?.status === 'SUCCESS' && tunnel.meshUrl
+              ? `${API_BASE_URL}${tunnel.meshUrl}`
+              : null,
+          state: meshSlots.tunnelMesh,
+          layerVisible: visibleLayers.has('tunnelMesh'),
+          temporal: viewerMode === '4D',
+          sceneShown,
+        })}
+        onRetryTunnelLoad={() => retryMeshLoad('tunnelMesh')}
         shafts={shafts}
         shaftSpecCount={shaftSpecCount}
         shaftsPending={generateShafts.isPending}
@@ -364,15 +426,20 @@ export function DesignPanel({ view }: { view: DesignTab }) {
         }
         onGenerateCapabilityGraph={() => generateCapabilityGraph.mutate()}
         miningMethod={miningMethod}
-        scenarioIdentity={`${scenarioDoc?.id ?? ''}:${epoch}`}
+        scenarioIdentity={scenarioIdentity}
+        fillCycleOffer={fillCycleOffer?.identity === scenarioIdentity ? fillCycleOffer : null}
+        onFillCycleOfferTaken={clearFillCycleOffer}
         methodPending={applyMethod.isPending}
         methodEnabled={scenarioDoc !== null && scene !== null && !applyMethod.isPending}
         onApplyMethod={(mining) => (scene ? openMethodChange(mining) : applyMethod.mutate(mining))}
         production={production}
+        productionSupportTable={supportTable.data}
         productionPending={generateProduction.isPending}
         productionEnabled={
           levelsReady &&
           miningMethod?.implementationStatus === 'IMPLEMENTED' &&
+          // acceptance A3: the backend's verdict for this orebody and method
+          miningMethod.productionSupport?.supported !== false &&
           !generateProduction.isPending &&
           !generateLevels.isPending &&
           !applyMethod.isPending
@@ -398,6 +465,134 @@ export function DesignPanel({ view }: { view: DesignTab }) {
   )
 }
 
+/** how a mesh job is being followed (acceptance A1, `useMeshJob`) */
+export interface MeshJobFollow {
+  receivedAtMs: number | undefined
+  pollFailing: boolean
+  /** a job was submitted and no status of it has been read yet */
+  awaiting: boolean
+  /** the submission itself is on its way: no record shown is this job's */
+  submitting: boolean
+  /** the server no longer knows the job that was being followed */
+  lost: boolean
+  onReadServerState: () => void
+  readingServerState: boolean
+}
+
+/**
+ * Acceptance A1 — everything a mesh card says below its button: the job while
+ * it runs (or after it failed), a job the server forgot, and — once the
+ * server has published a mesh — what the SCENE did with the file. The server
+ * finishing and the mesh being on the screen are separate lines.
+ */
+export function MeshJobState({
+  job,
+  busy,
+  follow,
+  scene,
+  onRetryLoad,
+  testId,
+}: {
+  job: JobRecord | null
+  busy: boolean
+  follow: MeshJobFollow | undefined
+  scene: MeshSceneLine | null
+  onRetryLoad: (() => void) | undefined
+  testId: string
+}) {
+  // while a submission is on its way, the record the panel still holds is the
+  // job BEFORE it: a finished (or failed) job is not shown over a new request
+  const submitting = follow?.submitting ?? false
+  const showJob = job !== null && !submitting && (busy || job.status === 'FAILED')
+  const tone =
+    scene?.tone === 'failed'
+      ? 'text-danger'
+      : scene?.tone === 'ok'
+        ? 'text-ore'
+        : scene?.tone === 'busy'
+          ? 'text-lamp'
+          : 'text-mute'
+  // submitted, and nothing is known of it yet: said, not left as a free button
+  const awaiting = !submitting && job === null && (follow?.awaiting ?? false)
+  if (!showJob && !submitting && !awaiting && !follow?.lost && scene === null) return null
+  return (
+    <div data-testid={testId}>
+      {submitting ? (
+        <p
+          className="readout mt-2 text-[11px] text-chalk-dim"
+          role="status"
+          data-testid="job-submitting"
+        >
+          {tr('Submitting the job to the server…')}
+        </p>
+      ) : null}
+      {showJob ? (
+        <JobProgress
+          job={job}
+          {...(follow?.receivedAtMs !== undefined ? { receivedAtMs: follow.receivedAtMs } : {})}
+          pollFailing={follow?.pollFailing ?? false}
+        />
+      ) : null}
+      {awaiting ? (
+        <div
+          className="readout mt-2 text-[11px] text-chalk-dim"
+          role="status"
+          data-testid="job-awaiting-status"
+        >
+          <p>{tr('The job was submitted. Reading its status from the server…')}</p>
+          {follow?.pollFailing ? (
+            <p className="mt-1 text-warn" data-testid="job-progress-poll-failing">
+              {tr(
+                'The status check is not answering and is being retried. This says nothing about the job: it may still be running.',
+              )}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {follow?.lost ? (
+        <div className="readout mt-2 text-[11px] text-warn" role="status" data-testid="job-lost">
+          <p>
+            {tr(
+              'The server no longer knows the job that was being followed (it was restarted; running jobs are kept in memory only). Nothing is regenerated by reading: the mesh on the server is what the last finished generation published.',
+            )}
+          </p>
+          <button
+            type="button"
+            className="plate mt-1 rounded-sm border border-edge px-2 py-0.5 hover:border-lamp disabled:opacity-50"
+            onClick={follow.onReadServerState}
+            disabled={follow.readingServerState}
+          >
+            {tr('Read the server’s current state')}
+          </button>
+        </div>
+      ) : null}
+      {!busy && scene ? (
+        <div
+          className={`readout mt-2 text-[11px] ${tone}`}
+          role={scene.tone === 'failed' ? 'alert' : 'status'}
+          data-testid="mesh-scene-state"
+          data-mesh-scene-tone={scene.tone}
+        >
+          <p>{tr(scene.text, scene.vars)}</p>
+          {scene.detail ? <p className="text-mute">{scene.detail}</p> : null}
+          {scene.needsRegeneration ? (
+            <p className="text-mute">{tr('Loading the file again cannot repair this.')}</p>
+          ) : null}
+          {scene.action === 'RETRY_LOAD' && onRetryLoad ? (
+            <button
+              type="button"
+              className="plate mt-1 rounded-sm border border-edge px-2 py-0.5 hover:border-lamp"
+              onClick={onRetryLoad}
+            >
+              {tr('Load the file again')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 export interface DesignPanelBodyProps {
   /** which Design workflow context to render (§4) */
   view: DesignTab
@@ -415,12 +610,19 @@ export interface DesignPanelBodyProps {
   developmentMeshBusy: boolean
   developmentMeshEnabled: boolean
   onGenerateDevelopmentMesh: () => void
+  /** acceptance A1: how the job is being followed, and the mesh in the scene */
+  developmentMeshFollow?: MeshJobFollow
+  developmentMeshScene?: MeshSceneLine | null
+  onRetryDevelopmentMeshLoad?: () => void
 
   tunnel: TunnelMeshReport | null
   tunnelJob: JobRecord | null
   tunnelBusy: boolean
   tunnelEnabled: boolean
   onGenerateTunnel: () => void
+  tunnelFollow?: MeshJobFollow
+  tunnelScene?: MeshSceneLine | null
+  onRetryTunnelLoad?: () => void
 
   shafts: ShaftsPayload | null
   shaftSpecCount: number
@@ -451,8 +653,15 @@ export interface DesignPanelBodyProps {
   methodPending: boolean
   methodEnabled: boolean
   onApplyMethod: (mining: MiningConfig) => void
+  /** acceptance B2: the fill cycle handed over from the comparison for this
+   * scenario revision — the method card takes it as an unapplied draft */
+  fillCycleOffer?: { choice: FillCycleChoice; serial: number } | null
+  onFillCycleOfferTaken?: ((serial: number) => void) | undefined
   /** the ACTIVE production artifact, typed by method */
   production: ProductionPayload | null
+  /** acceptance A3: the registry's production-support table (the presets a
+   * closed production can be planned with); absent until it is needed */
+  productionSupportTable?: ProductionSupportTable | null | undefined
   productionPending: boolean
   productionEnabled: boolean
   onGenerateProduction: () => void
@@ -628,10 +837,14 @@ function DevelopView(p: DesignPanelBodyProps) {
           </ActionButton>
         }
         progress={
-          p.developmentMeshJob &&
-          (p.developmentMeshBusy || p.developmentMeshJob.status === 'FAILED') ? (
-            <JobProgress job={p.developmentMeshJob} />
-          ) : null
+          <MeshJobState
+            job={p.developmentMeshJob}
+            busy={p.developmentMeshBusy}
+            follow={p.developmentMeshFollow}
+            scene={p.developmentMeshScene ?? null}
+            onRetryLoad={p.onRetryDevelopmentMeshLoad}
+            testId="development-mesh-state"
+          />
         }
         details={
           developmentMesh ? (
@@ -679,9 +892,14 @@ function DevelopView(p: DesignPanelBodyProps) {
           </ActionButton>
         }
         progress={
-          p.tunnelJob && (p.tunnelBusy || p.tunnelJob.status === 'FAILED') ? (
-            <JobProgress job={p.tunnelJob} />
-          ) : null
+          <MeshJobState
+            job={p.tunnelJob}
+            busy={p.tunnelBusy}
+            follow={p.tunnelFollow}
+            scene={p.tunnelScene ?? null}
+            onRetryLoad={p.onRetryTunnelLoad}
+            testId="tunnel-mesh-state"
+          />
         }
         details={
           tunnel ? (
@@ -1024,6 +1242,15 @@ function MiningView(p: DesignPanelBodyProps) {
   const implemented = miningMethod?.implementationStatus === 'IMPLEMENTED'
   const summary =
     production && production.status === 'SUCCESS' ? productionSummary(production) : null
+  // acceptance A3: whether this method generates production for this orebody
+  // is the backend's verdict; the cards say it BEFORE anything is asked for
+  const support = miningMethod?.productionSupport ?? null
+  const productionClosed = support !== null && !support.supported
+  const closedNotice = productionSupportNotice(support)
+  const choice = productionSupportChoice(support, p.productionSupportTable, (preset) =>
+    presetLabel(preset as ScenarioPreset),
+  )
+  const scheduleNotice = dependentStageNotice(support, 'SCHEDULE')
   return (
     <>
       <StageSlot stages={['METHOD', 'PRODUCTION', 'SCHEDULE']}>
@@ -1037,6 +1264,8 @@ function MiningView(p: DesignPanelBodyProps) {
           pending={p.methodPending}
           enabled={p.methodEnabled}
           onApply={p.onApplyMethod}
+          fillCycleOffer={p.fillCycleOffer ?? null}
+          onFillCycleOfferTaken={p.onFillCycleOfferTaken}
         />
       ) : null}
 
@@ -1048,21 +1277,28 @@ function MiningView(p: DesignPanelBodyProps) {
         summary={summary}
         failure={production && production.status !== 'SUCCESS' ? production.failureReason : null}
         notice={
-          miningMethod && !implemented
-            ? `${miningMethod.displayName} production is not implemented in this version: no production geometry is generated and nothing is substituted from another method.`
-            : null
+          closedNotice ? (
+            <span data-testid="production-support-notice" data-code={support?.code}>
+              {wordedText(closedNotice, tr)}
+              {choice ? ` ${wordedText(choice, tr)}` : null}
+            </span>
+          ) : miningMethod && !implemented ? (
+            `${miningMethod.displayName} production is not implemented in this version: no production geometry is generated and nothing is substituted from another method.`
+          ) : null
         }
         action={
           <ActionButton
             variant={nextActionVariant(production !== null, p.productionEnabled)}
-            disabled={!p.productionEnabled || !implemented || kind === null}
+            disabled={!p.productionEnabled || !implemented || kind === null || productionClosed}
             onClick={p.onGenerateProduction}
           >
             {p.productionPending
               ? 'Generating…'
-              : implemented && kind !== null
-                ? PRODUCTION_ACTION[kind]
-                : 'Not implemented'}
+              : !implemented || kind === null
+                ? 'Not implemented'
+                : productionClosed
+                  ? 'Not available for this orebody'
+                  : PRODUCTION_ACTION[kind]}
           </ActionButton>
         }
         details={production ? <Metrics rows={productionRows(production)} /> : null}
@@ -1083,6 +1319,11 @@ function MiningView(p: DesignPanelBodyProps) {
           ) : null
         }
         failure={timeline && timeline.status !== 'SUCCESS' ? timeline.failureReason : null}
+        notice={
+          scheduleNotice ? (
+            <span data-testid="schedule-support-notice">{wordedText(scheduleNotice, tr)}</span>
+          ) : null
+        }
         action={
           <ActionButton
             variant={nextActionVariant(timeline !== null, p.timelineEnabled)}

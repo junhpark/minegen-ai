@@ -339,6 +339,78 @@ must be 0 — and holds every file of the mines and of the experiment store
 (path, size, `mtime_ns`, SHA-256) before and after. The second form checks a
 collected file again without a store.
 
+## Acceptance A · B · C (rule 240)
+
+No new gate, marker or authority rule. What the manual acceptance of Phase 24
+asked for, where each part is proved, and in which tier. The measurements are
+in `docs/findings/acceptance-abc.md`.
+
+| part | what is proved | where | tier |
+| --- | --- | --- | --- |
+| A1 mesh | the batched junction cut gives the same bits as the single questions (both halves of the single-row rule); the steps a job reports, in order, each with its own count; progress never changes a result | `backend/tests/test_mesh_exactness.py`, `test_development_mesh.py`, `test_jobs.py`, `test_tunnel_api.py` | FAST / slow |
+| A1 panel | the job named by its kind, a running step below 100 %, server ages never two clocks subtracted; a submitted job with no status read yet is followed and busy, the record of the job before is not shown over a new submission; what the scene did with a generated file | `frontend/src/components/panels/jobProgressView.test.ts`, `JobProgress.test.tsx`, `meshSceneState.test.ts`, `scene/meshAssets.test.ts` | frontend |
+| A2 Walk | one entry's state from what happened; no input before ready, a held key not acted on later; the failures and the return | `frontend/src/walkthrough/*.test.ts(x)`; `test_shell_e2e.py::test_a2_…` (three tests, real WebGL and physics) | frontend, e2e gate |
+| A3 support | one verdict per orebody type × method; production asks it first and writes nothing; the cards say it beforehand | `backend/tests/test_production_support.py`; `test_shell_e2e.py::test_a3_…` | FAST, e2e gate |
+| B1 facts | milestones, the chain that ends the schedule (ties, waiting, reconciliation), fill cycles, panel concurrency on half-open intervals; the precedence rules of both fill cycles at 1, 2 and 3 concurrent panels | `backend/tests/test_schedule_facts.py`, `test_schedule_playback_api.py`, `test_fill_cycle_comparison.py::test_b1_…` | FAST, e2e tier |
+| B2 comparison | the stored cycle reproduces the stored files or nothing is compared; the same mine item by item or no number of the other side; a failed alternative; nothing written; the NPV parts add up | `backend/tests/test_fill_cycle_comparison.py`, `test_read_only_requests.py`, `test_demos_api.py`; `frontend/src/stores/fillCycleCompare.test.ts`, `components/panels/fillCycle.test.tsx` | e2e tier, FAST, frontend |
+| C1 ledger | the series are the bucketed amounts read at their change points; the events of a day included; the last day is the totals | `backend/tests/test_playback.py`, `test_schedule_playback_api.py` | FAST, e2e tier |
+| C2 card | the lookup mirrors `value_at`; "up to the day" apart from the whole schedule; an absent value is not 0; figures of another schedule or of other assumptions are not shown; the axes are direct children of their chart; the day axis | `frontend/src/timeline/playbackSeries.test.ts`, `dayAxis.test.ts`, `components/timeline/FourDResults.test.tsx` | frontend |
+| I01 · I02 | a mesh generated while 4D plays, then Walk on the last day and back; a slow submission, a status check that does not answer, another mine opened meanwhile, a refused submission, a retry — one job per click, none overlapping | `test_shell_e2e.py::test_i01_i02_…` | e2e gate |
+| I05 · I06 | compare, a failed alternative, cancel, the capacity comparison and the experiments beside it — every stored file the same; hand-over as a draft; Apply, regeneration, the schedule the comparison described | `test_shell_e2e.py::test_i05_i06_…` | e2e gate |
+| I07 | the card at the twelve days against the backend's reading; the day line on the chart's own axis at two days, after a resize and a zoom; a looped playback asks for nothing of the mine | `test_shell_e2e.py::test_i07_…`, `test_collector_…` | e2e gate |
+| I08 | no assumptions, first assumptions, other assumptions; an answer of the assumptions before that arrives late; nothing else written, no mesh loaded again | `test_shell_e2e.py::test_i08_…` | e2e gate |
+| I09 | Korean and English at 1280 and 1100 px: the 4D controls and charts in reach, the reasons readable, no other host | `test_shell_e2e.py::test_i09_…` | e2e gate |
+| collector | the twelve days from the timeline alone, the card's number format, usage errors, no expected value in the source | `backend/tests/test_acceptance_abc_collect_script.py` | FAST |
+
+The four findings of the independent review of PR #73, each reproduced by
+its test on the code before the fix (the numbers in brackets are what that
+code gave):
+
+| finding | what is proved | where | tier |
+| --- | --- | --- | --- |
+| R1 | the 4D day field writes a day only when one was typed and confirmed: a visit without typing leaves day 450.26 what it is [450.3] and the last day the schedule's own end, Escape drops what was typed [650 was written], Enter and a normal blur write once — on the day the card is read at, the day line of all four charts and the amounts | `test_shell_e2e.py::test_review73_r1_…`; `frontend/src/timeline/dayEdit.test.ts` | e2e gate, frontend |
+| R2 | a comparison whose tab is left is given up: back on the tab nothing is pending [1 pending, the button closed], the typed numbers are kept and it is asked again at once; Cancel is the same clean-up; another mine opened meanwhile shows nothing of it; a clean-up that arrives late clears nothing of a newer request, and a late answer is not an answer | `test_shell_e2e.py::test_review73_r2_…`; `frontend/src/stores/fillCycleCompare.test.ts` ("PR #73 R2") | e2e gate, frontend |
+| R3 | identical comparisons asked together reach the engine once [3 times] and are answered identically; a failure fails everyone who waited [the others were answered] and occupies nothing; another alternative and other files are computed for themselves, and the computation that was running when a file changed answers 409 | `backend/tests/test_fill_cycle_comparison.py::test_review73_r3_…` (three tests); `backend/tests/test_shared_computation.py` | e2e tier; FAST |
+| R4 | a `PANEL_LIFT_V2` number that is `true`, `false`, `null`, missing, `0`, negative or a text is 422 and the engine is not called [`true` and `"5"` were generated]; `5` / `60` and fractional numbers are taken as they are; `PER_CUT_V1` is unchanged | `backend/tests/test_fill_cycle_comparison.py::test_review73_r4_…`; `backend/tests/test_fill_cycle_choice.py` | e2e tier; FAST |
+
+**Manual acceptance follow-up** (PR #73, after `8ce132e`): the manual
+acceptance was held on a Walk entry that never became ready on the
+development server, and the review's R3 had a second half.
+
+| finding | what is proved | where | tier |
+| --- | --- | --- | --- |
+| A2 (follow-up) | on the DEVELOPMENT SERVER (React StrictMode) and on the production bundle: from 3D the entry becomes ready [never: stage SPAWN after 120 s, 7,155 page errors, the first "Cannot read properties of undefined (reading 'computeColliderMovement')"], a key held since before it moves nothing, a new press moves the body and a release stops it, each navigation mode is entered and moves, three more entries start at the start point and move, and Walk entered from a 4D day returns to that day; one character controller while a body is in Walk and none outside it; an error of the page alone fails the test | `test_shell_e2e.py::test_followup73_walk_…[dev]`, `…[production]` | e2e gate |
+| A2 (follow-up) | the controller lifecycle without a browser: a setup, a cleanup and a second setup leave one live controller that can be called [the first one cannot]; a late cleanup never empties a later mount's slot; a step that throws is reported once and nothing runs after it; a body is walkable only with controller, body, collider and input, real steps of that controller and a camera within the view's reach of the body; the failed entry says its stage and the first error and offers the entry again | `frontend/src/walkthrough/characterController.test.ts`, `WalkEntryNotice.test.tsx`, `walkReadiness.test.ts`, `chaseCamera.test.ts` | frontend |
+| R3 (follow-up) | preparation days 4, 5 and 6 of one mine asked together enter the engine ONE at a time, in the order asked, each answered with its own alternative [all three were in the engine at once]; two mines are compared beside each other and a third waits; a request that went away gives its turn up without reaching the engine, a running comparison nobody waits for stops at its next stage, and one that another request still waits for is computed to its end; too many waiting is 429 `FILL_CYCLE_COMPARISON_BUSY` with nothing queued or written | `backend/tests/test_fill_cycle_comparison.py::test_followup73_r3_…` (five tests); `backend/tests/test_shared_computation.py` (17) | e2e tier; FAST |
+
+### The external check
+
+The reference values and their comparator are NOT in the repository
+(`MineGen_AI_Acceptance_ABC_Reference.json`, `…_Check.py`, handed over with
+the directive). With `PKG` the directory they were extracted to:
+
+```bash
+set -eu
+: "${PKG:?Set PKG to the extracted package directory}"
+OUT=$(mktemp -d)
+export MINEGEN_DATA_DIR="$OUT/isolated"
+export MINEGEN_DEMOS_AUTOBAKE=0
+python "$PKG/MineGen_AI_Acceptance_ABC_Check.py" --selftest
+python scripts/e2_compare_capacity.py --output-dir "$OUT/e2"
+python scripts/acceptance_abc_collect.py \
+  --store "$OUT/e2/store" --work "$OUT/work" --output "$OUT/collected.json"
+python "$PKG/MineGen_AI_Acceptance_ABC_Check.py" "$OUT/collected.json"
+```
+
+`acceptance_abc_collect.py` needs `node` and the frontend's `node_modules`
+(it bundles the frontend's lookup and its 4D card with esbuild and runs them
+under Node). It reads `--store` and never writes it (exit 1 if a file of it
+changed), refuses a `--work` that is not empty, exits 2 on a usage error and 1
+when a mine cannot be read, the card disagrees with the lookup, or the store
+moved. Its output records the commit, the command, the revisions of every
+mine and the store's digest before and after. The comparator judges the
+values only; provenance and the rendered card are read in the output.
+
 ## Release authority (AC-01A)
 
 `fullAuthority` is a JUDGEMENT over the whole run, not "the mode was full and
@@ -534,15 +606,35 @@ component)`; the job adds about three minutes of setup):
 | `2bcff87` | pull request | passed | 40.3 |
 | `2430025` | pull request | passed | 42.4 |
 | `debe0e4` | push `main` (the same tree as `2430025`) | **cut off** | 57.1 + |
+| `9576934` | pull request (limit 90 from here on) | passed | 41.2 |
+| `63bc76c` | push `main` (the same tree as `9576934`) | passed | 32.3 |
+| `815c92c` | pull request (PR #73, 34 tests) | passed | 71.3 |
+| `8ce132e` | pull request (PR #73, 36 tests) | **cut off** | 89.3 + |
 
 One tree differs by a third between two runners (39.4 and 51.5 minutes), and
 the suite has grown to 23 tests (20 to 31 minutes on the development machine). A
 slow runner now needs more than the 57 minutes a 60-minute job leaves the
-gate. The limit is 90: the slowest measured run and half as much again. It is
-held between 90 and 120 by `test_the_e2e_job_has_a_time_limit_with_room_for_a_slow_runner`
-(`backend/tests/test_verification_workflows.py`); raise it — with a new row in
-this table — when a run that passes comes near it, and split the suite before
-the limit would pass two hours.
+gate. The limit became 90: the slowest measured run and half as much again,
+to be raised — with a new row in this table — when a run that passes comes
+near it, and the suite to be split before the limit would pass two hours.
+
+PR #73 grew the suite from 23 to 36 tests (36 to 39 minutes on the
+development machine). Its run at `815c92c` passed 34 of them in 71.3 minutes;
+its run at `8ce132e` (workflow run 53222898104) was cut off at the limit of
+90: **34 tests had passed after 88.0 minutes, none had failed, and the gate
+was in the 35th** — the echo described below says so, test by test. The
+runner of that run took 1.24 times as long for the same 34 tests as the one
+before it (5,277 s against 4,272 s); two runs of ONE tree (`9576934`,
+`63bc76c`) differ by 1.28. `FULL backend` had passed on the same revision, and
+`Release Authority` was withheld for the missing component alone.
+
+The limit is 120: a third above the limit that cut the suite off, and the
+most `test_the_e2e_job_has_a_time_limit_with_room_for_a_slow_runner`
+(`backend/tests/test_verification_workflows.py`) allows — it holds the limit
+between 113 and 120. What 120 leaves above the slowest run measured is the
+spread between two runners and no more. The next step is therefore to
+**split the suite** into two jobs, each with its own component summary for
+the release authority; it is not to raise the limit again.
 
 The cut-off run printed NOTHING of its gate: a gate's output goes to its log
 file and one line is printed when the gate has ended, so 57 minutes of a
