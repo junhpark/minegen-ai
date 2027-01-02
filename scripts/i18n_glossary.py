@@ -73,6 +73,8 @@ AREA_RULES: list[tuple[str, re.Pattern[str]]] = [
             r"Show or hide|Terrain|Scenario fault|Spatial-field|The active ramp|Level development:|"
             r"Shaft axes|Mine network nodes|Production geometry \(|Communication routers|"
             r"Generate a world first|Open a mine first|Not in Walk|Walk shows|This stage|A job is|"
+            r"Load a scenario first|Generate a successful|Generate a smoothed|Smoothed decline|"
+            r"Scenario ramp dimensions|Timeline does not map|No completed decline|"
             r"Delete the|Create or open|Mining method and|Access strategy:|Layout v2 candidates|"
             r"Excavation meshes|Plan the declared|Mine network:|Capability graph over|"
             r"Production geometry of|Schedule:|Communication placement|Gas sensor placement|"
